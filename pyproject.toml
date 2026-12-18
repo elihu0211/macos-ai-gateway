@@ -3,6 +3,7 @@ name = "macos-ocr-gateway"
 version = "0.1.0"
 description = "OpenAI-compatible local OCR gateway for Apple Silicon: Apple Vision and SikaDeer-OCR behind LiteLLM"
 readme = "README.md"
+license = "MIT"
 requires-python = "==3.13.*"
 dependencies = [
     "fastapi>=0.168.3",

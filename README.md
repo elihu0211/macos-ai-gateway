@@ -108,3 +108,7 @@ uv run --group client python client.py hybrid-ocr slip.jpg
 - Apple Vision 的信心只有 0.3、0.5、1.0 三檔，不能拿固定門檻判斷對錯。
 - Apple Vision 在 `zh-Hant` 設定下仍可能輸出簡體或異體字形。
 - SikaDeer-OCR 不支援注音，直排文字錯字較多。
+
+## 授權
+
+本倉庫的程式以 [MIT License](LICENSE) 釋出。相依套件依各自授權；SikaDeer-OCR 與其模型權重是 Apache 2.0，使用權重另須遵守 [OpenFormosa 可接受使用政策](https://openformosa.com/acceptable-use/)。
