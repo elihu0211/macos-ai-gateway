@@ -1,8 +1,7 @@
 [project]
-name = "macos-ocr-gateway"
+name = "ocr-service"
 version = "0.1.0"
-description = "OpenAI-compatible local OCR gateway for Apple Silicon: Apple Vision and SikaDeer-OCR behind LiteLLM"
-readme = "README.md"
+description = "OCR service: Apple Vision and SikaDeer-OCR behind an OpenAI-compatible interface"
 license = "MIT"
 requires-python = "==3.13.*"
 dependencies = [
@@ -10,6 +9,7 @@ dependencies = [
     "numpy>=2",
     "pillow>=13",
     "pydantic>=2",
+    "pyobjc-framework-quartz>=13.1",
     "pyobjc-framework-vision>=13.1",
     "sikadeer-ocr",
     "torch>=2.4",

@@ -1,0 +1,11 @@
+# Publishing the API through Cloudflare Tunnel instead of Caddy (no extra software but cloudflared).
+# Copy, set the hostname, and pass it to cloudflared. Also set in settings.env:
+#   PUBLIC_URL=https://ai.example.com
+#
+# Only the calling paths are published. The Admin UI and management routes stay off the internet:
+# reach them over an SSH tunnel.
+ingress:
+  - hostname: ai.example.com
+    path: ^/(v1/chat/completions|v1/models|health/liveliness)$
+    service: http://127.0.0.1:4000
+  - service: http_status:404

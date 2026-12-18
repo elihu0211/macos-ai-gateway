@@ -1,5 +1,5 @@
 #!/bin/bash
-# 備份資料庫、保留最近 14 份，並截短過大的服務日誌。
+# Back up the database, keep the latest 14, and trim oversized service logs.
 source "$(dirname "$0")/env.sh"
 umask 077
 
@@ -12,7 +12,7 @@ mkdir -p "$BACKUP_DIR"
 file="$BACKUP_DIR/litellm-$(date +%Y%m%d-%H%M%S).dump"
 PGPASSWORD="${rest%%@*}" pg_dump -h "${address%:*}" -p "${address##*:}" -U litellm -d litellm -Fc -f "$file.partial"
 mv "$file.partial" "$file"
-echo "已備份到 $file"
+echo "backed up to $file"
 
 ls -1t "$BACKUP_DIR"/litellm-*.dump | tail -n +15 | while read -r old; do rm -- "$old"; done
 

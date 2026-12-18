@@ -234,45 +234,6 @@ wheels = [
 ]
 
 [[package]]
-name = "macos-ocr-gateway"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "fastapi" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "pydantic" },
-    { name = "pyobjc-framework-vision" },
-    { name = "sikadeer-ocr" },
-    { name = "torch" },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-client = [
-    { name = "openai" },
-    { name = "pypdfium2" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", specifier = ">=0.168.3" },
-    { name = "numpy", specifier = ">=2" },
-    { name = "pillow", specifier = ">=13" },
-    { name = "pydantic", specifier = ">=2" },
-    { name = "pyobjc-framework-vision", specifier = ">=13.1" },
-    { name = "sikadeer-ocr", git = "https://github.com/OpenFormosa/sikadeer-ocr?rev=efee55f0efcf879573e4a2f77547783ec98de104" },
-    { name = "torch", specifier = ">=2.4" },
-    { name = "uvicorn", specifier = ">=0.58" },
-]
-
-[package.metadata.requires-dev]
-client = [
-    { name = "openai", specifier = ">=2" },
-    { name = "pypdfium2", specifier = ">=5" },
-]
-
-[[package]]
 name = "markdown-it-py"
 version = "4.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -330,6 +291,47 @@ sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/9a/01a332ebb0899ddb14d782f86ed66d080463e5387a8778029462d1902019/numpy-2.5.5-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:7e71ac4284c700afa654e2d15b1b174166710dca932f24045e5dc92001b5bda0", size = 10744599, upload-time = "2026-11-15T21:30:36.23Z" },
     { url = "https://files.pythonhosted.org/packages/03/bd/a1a721ab8da5632c811caf56b7735646a440eddbbf6e57817ae1a900c9c9/numpy-2.5.5-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:e0cf407a83118faf0463ade48a4533982f1737c7c58aac29e08855f7d9ad2977", size = 5508218, upload-time = "2026-11-15T21:30:38.357Z" },
+]
+
+[[package]]
+name = "ocr-service"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "fastapi" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "pyobjc-framework-quartz" },
+    { name = "pyobjc-framework-vision" },
+    { name = "sikadeer-ocr" },
+    { name = "torch" },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+client = [
+    { name = "openai" },
+    { name = "pypdfium2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.168.3" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pillow", specifier = ">=13" },
+    { name = "pydantic", specifier = ">=2" },
+    { name = "pyobjc-framework-quartz", specifier = ">=13.1" },
+    { name = "pyobjc-framework-vision", specifier = ">=13.1" },
+    { name = "sikadeer-ocr", git = "https://github.com/OpenFormosa/sikadeer-ocr?rev=efee55f0efcf879573e4a2f77547783ec98de104" },
+    { name = "torch", specifier = ">=2.4" },
+    { name = "uvicorn", specifier = ">=0.58" },
+]
+
+[package.metadata.requires-dev]
+client = [
+    { name = "openai", specifier = ">=2" },
+    { name = "pypdfium2", specifier = ">=5" },
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-"""SikaDeer-OCR 推論。跑在 worker 開出來的模型程序裡，每個程序各載一份模型、一次處理一件。"""
+"""SikaDeer-OCR inference. Runs in the model processes; each holds one copy of the model."""
 import fcntl
 import logging
 import os
@@ -16,7 +16,7 @@ loaded = {}
 def get_model():
     if not loaded:
         device = "mps" if torch.backends.mps.is_available() else "cpu"
-        # 多個程序依序載入：避免同時寫 transformers 的程式快取，記憶體尖峰也不會疊在一起
+        # load one process at a time: shared transformers cache, and no stacked memory peaks
         with open(os.path.join(MODEL_DIR, ".load.lock"), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             loaded["model"], loaded["charset"] = load(MODEL_DIR, device=device)
@@ -25,14 +25,16 @@ def get_model():
 
 
 def preload():
-    """只載入不回傳：模型物件不能（也不該）跨程序傳回。"""
+    """Load only: the model cannot (and should not) be sent back to the parent."""
     get_model()
 
 
-def read_image(pixels, task):
+def read_image(job):
+    pixels, task = job
     model, charset = get_model()
     if task == "text":
-        # 不用 read() 的 text 模式：它對白底影像會加跑逐行複查，字距大的手寫行被拆成單字，讀出不相干的內容。
+        # not read(task="text"): on white paper it re-checks line by line and splits widely spaced
+        # handwriting into single characters
         text, info = llm_read(model, [pixels], "text")[0]
         return {"text": text, "stop": info["stop"]}
     result = read(model, charset, pixels, task=task)
@@ -42,6 +44,7 @@ def read_image(pixels, task):
     return output
 
 
-def read_crops(crops, vertical):
+def read_crops(crops):
+    """[(pixels, vertical)] -> one reading per crop; crops may come from several requests."""
     model, charset = get_model()
-    return read_lines(model, crops, vertical, charset)
+    return read_lines(model, [pixels for pixels, _ in crops], [vertical for _, vertical in crops], charset)

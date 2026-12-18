@@ -1,23 +1,39 @@
 #!/bin/bash
-# launchd 常駐服務：worker、gateway、每日備份。
-# 用法：scripts/service.sh install | uninstall | restart | status
+# launchd services: one per model service, the gateway, the daily backup, and the TLS proxy when
+# PROXY_HOSTNAME is set.
+# Usage: scripts/service.sh install | uninstall | restart | status
 source "$(dirname "$0")/env.sh"
 
 AGENT_DIR="${AGENT_DIR:-$HOME/Library/LaunchAgents}"
-PREFIX=local.macos-ocr-gateway
-NAMES=(worker gateway backup)
+PREFIX=local.macos-ai-gateway
 DOMAIN="gui/$(id -u)"
 
+long_running="$(services) gateway${PROXY_HOSTNAME:+ proxy}"
+
 plist() { echo "$AGENT_DIR/$PREFIX.$1.plist"; }
+installed() {
+  local file
+  for file in "$AGENT_DIR/$PREFIX".*.plist; do
+    [ -f "$file" ] && basename "$file" .plist | sed "s/^$PREFIX\.//"
+  done
+}
 
 write_plist() {
-  local name="$1" script schedule
+  local name="$1" script extra
+  case "$name" in
+  backup) script=scripts/backup.sh ;;
+  gateway) script=gateway/run.sh ;;
+  proxy) script=scripts/proxy.sh ;;
+  *) script="services/$name/run.sh" ;;
+  esac
   if [ "$name" = backup ]; then
-    script=backup.sh
-    schedule="<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>"
+    extra="<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>"
   else
-    script="run-$name.sh"
-    schedule="<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer>"
+    # Interactive: without it launchd throttles the CPU and I/O of a job. The default limit of
+    # 256 open files is too low for a server.
+    extra="<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>8192</integer></dict>"
   fi
   cat >"$(plist "$name")" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,7 +41,7 @@ write_plist() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$PREFIX.$name</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/scripts/$script</string></array>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/$script</string></array>
   <key>EnvironmentVariables</key><dict>
     <key>PGPORT</key><string>$PGPORT</string>
     <key>LOG_DIR</key><string>$LOG_DIR</string>
@@ -33,7 +49,7 @@ write_plist() {
     <key>KEYCHAIN_PREFIX</key><string>${KEYCHAIN_PREFIX:-}</string>
     <key>SETTINGS_FILE</key><string>$SETTINGS_FILE</string>
   </dict>
-  $schedule
+  $extra
   <key>StandardOutPath</key><string>$LOG_DIR/$name.log</string>
   <key>StandardErrorPath</key><string>$LOG_DIR/$name.log</string>
 </dict>
@@ -44,50 +60,61 @@ XML
 
 unload() {
   launchctl bootout "$DOMAIN/$PREFIX.$1" 2>/dev/null || return 0
-  # bootout 是非同步的，等它真的卸載才能再 bootstrap
+  # bootout is asynchronous; wait until it is gone before bootstrapping again
   while launchctl print "$DOMAIN/$PREFIX.$1" >/dev/null 2>&1; do sleep 1; done
+}
+
+remove_all() {
+  local name
+  for name in $(installed); do
+    unload "$name"
+    rm -f "$(plist "$name")"
+  done
 }
 
 case "${1:-}" in
 install)
   case "$ROOT/" in
   "$HOME/Documents/"* | "$HOME/Desktop/"* | "$HOME/Downloads/"*)
-    die "launchd 服務讀不到 Documents、Desktop、Downloads（macOS 隱私保護），請把專案移到別處，例如 ~/macos-ocr-gateway"
+    die "launchd cannot read Documents, Desktop or Downloads (macOS privacy protection); move the project, for example to ~/macos-ai-gateway"
     ;;
   esac
-  [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "尚未安裝，先執行 scripts/setup.sh"
+  [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
   mkdir -p "$AGENT_DIR" "$LOG_DIR"
-  for name in "${NAMES[@]}"; do
-    unload "$name"
+  # start from nothing, so that a removed service or a disabled proxy leaves no job behind
+  remove_all
+  for name in $long_running backup; do
     write_plist "$name"
     launchctl bootstrap "$DOMAIN" "$(plist "$name")"
   done
-  echo "已安裝。用 scripts/service.sh status 確認，日誌在 $LOG_DIR"
+  echo "Installed. Check with scripts/service.sh status; logs are in $LOG_DIR"
   ;;
 uninstall)
-  for name in "${NAMES[@]}"; do
-    unload "$name"
-    rm -f "$(plist "$name")"
-  done
-  echo "已移除服務；資料庫、金鑰與備份保留"
+  remove_all
+  echo "Services removed; the database, secrets and backups stay."
   ;;
 restart)
-  for name in worker gateway; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
+  for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
   ;;
 status)
-  for name in "${NAMES[@]}"; do
+  for name in $long_running backup; do
     printf '%-8s ' "$name"
     if ! info="$(launchctl print "$DOMAIN/$PREFIX.$name" 2>/dev/null)"; then
-      echo "未安裝"
+      echo "not installed"
       continue
     fi
     awk -F'= ' '/^\tstate =/{s=$2} /^\tpid =/{p=$2} /^\tlast exit code =/{e=$2} END{print s, (p ? "pid " p : ""), (e ? "last exit " e : "")}' <<<"$info"
   done
-  printf 'readiness: '
-  curl -s -m 5 http://127.0.0.1:4000/health/readiness || printf '沒有回應'
+  for name in $(services); do
+    printf '%s health: ' "$name"
+    curl -s -m 5 "http://127.0.0.1:$(port_of "$name")/health" || printf 'no answer'
+    echo
+  done
+  printf 'gateway readiness: '
+  curl -s -m 5 http://127.0.0.1:4000/health/readiness || printf 'no answer'
   echo
   ;;
 *)
-  die "用法：scripts/service.sh install | uninstall | restart | status"
+  die "usage: scripts/service.sh install | uninstall | restart | status"
   ;;
 esac

@@ -27,6 +27,17 @@ wheels = [
 ]
 
 [[package]]
+name = "ai-gateway-proxy"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "litellm", extra = ["extra-proxy", "proxy"] },
+]
+
+[package.metadata]
+requires-dist = [{ name = "litellm", extras = ["proxy", "extra-proxy"], specifier = "==1.113.7" }]
+
+[[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1001,17 +1012,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/b7/66/f4e70b8d808a2037a
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a4/c8/5bea80223386acf99f9d75ae287f1890cb37db747682fcfe41a07017af6c/litellm_proxy_extras-0.4.123.post2-py3-none-any.whl", hash = "sha256:feaf5c80f9ade7a92916a1b7a6e9a823c7c6b4965f5cea1bcfacbc7b6d99da48", size = 278122, upload-time = "2026-12-13T04:21:31.929Z" },
 ]
-
-[[package]]
-name = "macos-ocr-gateway-proxy"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "litellm", extra = ["extra-proxy", "proxy"] },
-]
-
-[package.metadata]
-requires-dist = [{ name = "litellm", extras = ["proxy", "extra-proxy"], specifier = "==1.113.7" }]
 
 [[package]]
 name = "mako"
