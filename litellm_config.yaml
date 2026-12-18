@@ -20,3 +20,22 @@ model_list:
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  database_connection_pool_limit: 10
+  # Admin UI 可新增模型與憑證；憑證以 LITELLM_SALT_KEY 加密後存資料庫
+  store_model_in_db: true
+  # 影像與辨識結果是敏感資料：請求紀錄只留用量與狀態
+  store_prompts_in_spend_logs: false
+  maximum_spend_logs_retention_period: 90d
+  # 呼叫端直連、前面沒有反向代理：登入限速依來源位址計
+  trusted_proxy_ranges: []
+
+# 單一本機 worker：失敗時重送只會重跑一次同樣的重運算
+router_settings:
+  num_retries: 0
+
+litellm_settings:
+  num_retries: 0
+  turn_off_message_logging: true
+  request_timeout: 600
+  json_logs: true

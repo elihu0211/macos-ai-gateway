@@ -1,0 +1,12 @@
+[project]
+name = "macos-ocr-gateway-proxy"
+version = "0.1.0"
+description = "Pinned LiteLLM Proxy environment with Admin UI and PostgreSQL support"
+requires-python = "==3.13.*"
+dependencies = [
+    "litellm[proxy,extra-proxy]==1.113.7",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]

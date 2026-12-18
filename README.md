@@ -1,12 +1,14 @@
 # macos-ocr-gateway
 
-OpenAI-compatible local OCR gateway for Apple Silicon Macs: Apple Vision and [SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) behind [LiteLLM Proxy](https://docs.litellm.ai/docs/simple_proxy).
+OpenAI-compatible local OCR gateway for Apple Silicon Macs: Apple Vision and [SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) behind [LiteLLM Proxy](https://docs.litellm.ai/docs/simple_proxy), with its Admin UI backed by PostgreSQL. Native macOS services (Homebrew, launchd, Keychain), no containers.
 
-在 Apple Silicon Mac 上自建繁體中文 OCR 服務。影像留在本機，呼叫端用 OpenAI SDK，以 `model` 參數選引擎。
+在 Apple Silicon Mac 上自建繁體中文 OCR 服務。影像留在本機，呼叫端用 OpenAI SDK，以 `model` 參數選引擎；金鑰、模型與用量在 LiteLLM 的管理介面維護。全部原生執行，不用容器。
 
 ```mermaid
 flowchart LR
-  C["呼叫端<br/>OpenAI SDK"] -->|"4000 埠"| L["LiteLLM Proxy"]
+  C["呼叫端<br/>OpenAI SDK"] -->|"4000 埠"| L["LiteLLM Proxy<br/>Admin UI"]
+  A["管理者瀏覽器"] -->|"/ui"| L
+  L <--> D[("PostgreSQL<br/>金鑰、模型、用量")]
   L -->|"8001 埠"| W["FastAPI worker"]
   W -->|"apple-vision"| V["Apple Vision"]
   W -->|"sikadeer-ocr"| S["SikaDeer-OCR 整張辨識"]
@@ -42,24 +44,39 @@ flowchart LR
 
 ## 需求
 
-- Apple Silicon Mac
-- [uv](https://docs.astral.sh/uv/)（Python 3.13 由它取得）
+- Apple Silicon Mac，[Homebrew](https://brew.sh/)
+- `uv`（Python 3.13 由它取得）、`postgresql@18`、`node`（Prisma CLI 要用）
 - Hugging Face 帳號（SikaDeer-OCR 權重要申請；只用 `apple-vision` 不需要）
 
 ## 安裝
 
 ```bash
-git clone https://github.com/elihu0211/macos-ocr-gateway.git
-cd macos-ocr-gateway
-uv sync
-uv tool install --python 3.13 "litellm[proxy]==1.114.1"
+brew install uv postgresql@18 node
 ```
-
-產生 LiteLLM 主金鑰，存進 Keychain：
 
 ```bash
-printf 'add-generic-password -a "%s" -s LITELLM_MASTER_KEY -U -w "sk-%s"\n' "$USER" "$(openssl rand -hex 32)" | security -i
+brew services start postgresql@18
 ```
+
+```bash
+git clone https://github.com/elihu0211/macos-ocr-gateway.git ~/macos-ocr-gateway
+```
+
+```bash
+cd ~/macos-ocr-gateway && scripts/setup.sh
+```
+
+不要放在 `~/Documents`、`~/Desktop`、`~/Downloads`：macOS 的隱私保護讓 launchd 服務讀不到。
+
+`setup.sh` 可以重複執行，既有的金鑰與資料不會被換掉。它做四件事：
+
+1. 依兩份鎖檔安裝相依：worker 在 `.venv`，LiteLLM 在 `gateway/.venv`，間接相依也固定。
+2. 產生 Prisma client。
+3. 在 Keychain 產生 `LITELLM_MASTER_KEY`、`LITELLM_SALT_KEY`、`LITELLM_UI_PASSWORD`、`LITELLM_DATABASE_URL`。
+4. 建立沒有超級使用者權限的角色 `litellm` 與它擁有的資料庫，密碼只以 SCRAM 雜湊送進 SQL。
+
+> [!IMPORTANT]
+> 把 `LITELLM_SALT_KEY` 另存一份到密碼管理器。資料庫裡的模型憑證用它加密，遺失後無法解密。
 
 ### 下載 SikaDeer-OCR 權重
 
@@ -82,28 +99,70 @@ HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run hf
 
 ## 啟動
 
-第一個終端機跑 worker：
+常駐服務（開機登入後自動啟動、當掉自動重啟、每天 03:30 備份資料庫）：
 
 ```bash
-uv run uvicorn worker:app --host 127.0.0.1 --port 8001
+scripts/service.sh install
 ```
 
-第二個終端機跑 LiteLLM：
+```bash
+scripts/service.sh status
+```
+
+除錯時改用前景執行，兩個終端機各一支：
 
 ```bash
-LITELLM_MASTER_KEY="$(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)" litellm --config litellm_config.yaml --host 127.0.0.1 --port 4000
+scripts/run-worker.sh
+```
+
+```bash
+scripts/run-gateway.sh
+```
+
+LaunchAgent 在**使用者登入後**才啟動（`brew services` 的 PostgreSQL 也是）。當伺服器用時要讓該帳號維持登入；開啟 FileVault 的 Mac 重開機後需要有人解鎖一次。
+
+## 管理介面
+
+網址 <http://127.0.0.1:4000/ui>，帳號 `admin`，密碼用這行讀出：
+
+```bash
+security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
+```
+
+| 做什麼 | 在哪 |
+| :--- | :--- |
+| 發虛擬金鑰給呼叫端，限定模型、預算與期限 | Virtual Keys |
+| 看每筆請求的狀態與耗時 | Logs |
+| 看用量 | Usage |
+| 新增模型與憑證（加密存資料庫） | Model Management |
+| 使用者與團隊 | Internal Users、Teams |
+
+`litellm_config.yaml` 裡的三個 OCR 模型在介面上唯讀；介面新增的模型存在資料庫，重啟後仍在。
+
+`admin` 是共用的啟動帳號，介面會持續提示。改用個人帳號：
+
+1. Internal Users → Invite User，角色選 `proxy_admin`，開邀請連結設密碼。
+2. 登出，確認新帳號能登入。
+3. 在 `litellm_config.yaml` 的 `general_settings` 加 `disable_env_credential_login: true`，執行 `scripts/service.sh restart`。
+
+順序不能反：還沒有個人帳號就停用，會登不進介面（拿掉那一行重啟即可復原）。
+
+從別台電腦管理時，用 SSH 通道，不必把服務開給區網：
+
+```bash
+ssh -L 4000:127.0.0.1:4000 使用者@伺服器
 ```
 
 ## 呼叫
 
 ```bash
-export OCR_API_KEY="$(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)"
+read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY
 uv run --group client python client.py sikadeer-ocr note.jpg
 uv run --group client python client.py hybrid-ocr form.jpg
 uv run --group client python client.py apple-vision screenshot.png
 ```
 
-走 `/v1/chat/completions`，每個請求放一張 base64 data URI 影像。
+呼叫端用管理介面發的虛擬金鑰；master key 只留給管理。走 `/v1/chat/completions`，每個請求放一張 base64 data URI 影像。
 
 | 欄位 | 值 | 作用 |
 | :--- | :--- | :--- |
@@ -116,11 +175,72 @@ uv run --group client python client.py apple-vision screenshot.png
 
 `sikadeer-ocr` 的 `text` 只跑主解碼器、不加標記：函式庫內建的逐行複查會把字距大的白底手寫行拆成單字，讀出不相干的內容。`kv` 在手寫填寫表單上常漏欄位值（回傳 `status` 為 `invalid`），`markdown`、`json` 的錯字也比 `text` 多；`kv` 的 `bbox` 是 0–999 的相對座標。
 
+## 維運
+
+| 要做的事 | 指令 |
+| :--- | :--- |
+| 看服務與資料庫狀態 | `scripts/service.sh status` |
+| 重啟（改設定後） | `scripts/service.sh restart` |
+| 立即備份 | `scripts/backup.sh` |
+| 移除服務（資料與金鑰保留） | `scripts/service.sh uninstall` |
+
+日誌在 `~/Library/Logs/macos-ocr-gateway/`。備份在 `~/Library/Application Support/macos-ocr-gateway/backups/`，保留最近 14 份；要異地保存請讓 Time Machine 或同步工具涵蓋它。
+
+還原。換機器時，先把原本的 `LITELLM_SALT_KEY` 放進 Keychain，否則 `setup.sh` 會產生新的、舊憑證解不開：
+
+```bash
+read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
+```
+
+接著依序執行（`postgresql@18` 是 keg-only，第一行讓 shell 找得到它的工具）：
+
+```bash
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+```
+
+```bash
+scripts/service.sh uninstall
+```
+
+```bash
+dropdb --if-exists litellm && scripts/setup.sh
+```
+
+```bash
+pg_restore --no-owner --role=litellm -d litellm "備份檔路徑"
+```
+
+```bash
+scripts/service.sh install
+```
+
+升級 LiteLLM：改 `gateway/pyproject.toml` 的版本，然後依序執行。資料表遷移在啟動時自動套用。
+
+```bash
+uv lock --project gateway
+```
+
+```bash
+scripts/backup.sh && scripts/setup.sh && scripts/service.sh restart
+```
+
 ## 安全
 
-- LiteLLM 預設聽所有網路介面，`--host 127.0.0.1` 要寫。要開給區網時只改 LiteLLM；worker 沒有驗證，維持 `127.0.0.1`。
-- LiteLLM 版本固定寫死。1.82.7、1.82.8、1.107.0 是[惡意版本](https://github.com/advisories/GHSA-92x9-889m-jgmw)；升級前先看[安全公告](https://github.com/BerriAI/litellm/security/advisories)（查證於 2026-12）。
+- 兩個服務只聽 `127.0.0.1`。開給區網用 `GATEWAY_HOST=0.0.0.0 scripts/service.sh install`，此時金鑰與密碼以明文 HTTP 傳輸；worker 沒有驗證，永遠只聽本機。
+- 請求紀錄只存用量與狀態，不存影像與辨識結果，保留 90 天。
+- 資料庫中斷時一律拒絕請求（503），不放行。
+- Homebrew 的 PostgreSQL 本機連線預設免密碼（`trust`）。多人共用的機器要改成 `scram-sha-256`，改完後超級使用者也要輸入密碼。
+- 版本固定寫死。1.82.7、1.82.8、1.107.0 是[惡意版本](https://github.com/advisories/GHSA-92x9-889m-jgmw)；升級前先看[安全公告](https://github.com/BerriAI/litellm/security/advisories)（查證於 2026-12）。
 - worker 只接受內嵌的 data URI，不代抓遠端網址。
+
+## 已處理的坑
+
+| 狀況 | 原因 | 本倉庫的做法 |
+| :--- | :--- | :--- |
+| `/ui` 回 404 | LiteLLM 1.114.x 的 PyPI wheel 沒附 Admin UI（[BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358)，查證於 2026-12） | 釘 1.113.7；`setup.sh` 檢查 UI 檔案是否存在 |
+| pip 安裝後接不上資料庫 | Prisma 不在 `proxy` extra 裡 | 另裝 `extra-proxy` 並執行 `prisma generate` |
+| 統計用的 view 建不起來 | LiteLLM 比對英文錯誤訊息，繁中環境的 PostgreSQL 回中文 | 只對 `litellm` 資料庫設 `lc_messages = 'C'` |
+| 同一個失敗請求記三次 | OpenAI SDK 預設重送兩次 | `client.py` 設 `max_retries=0` |
 
 ## 限制
 

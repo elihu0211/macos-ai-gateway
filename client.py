@@ -10,6 +10,9 @@ from openai import OpenAI
 client = OpenAI(
     base_url=os.environ.get("OCR_BASE_URL", "http://127.0.0.1:4000/v1"),
     api_key=os.environ["OCR_API_KEY"],
+    # OCR 失敗時重送只會重跑一次同樣的運算；長文件的單頁可能要數分鐘
+    max_retries=0,
+    timeout=600,
 )
 
 

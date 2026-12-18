@@ -7,3 +7,6 @@ models/
 *.pem
 *.key
 .DS_Store
+
+# 本機產生的 Prisma 引擎
+var/
