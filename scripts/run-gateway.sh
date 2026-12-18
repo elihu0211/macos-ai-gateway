@@ -23,4 +23,14 @@ export LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS=True
 export LITELLM_LOCAL_AUTOROUTER_PRESETS=True
 export LITELLM_TELEMETRY_DISABLED=true
 
-exec litellm --config litellm_config.yaml --host "${GATEWAY_HOST:-127.0.0.1}" --port 4000
+# 建好個人管理員帳號後，在 settings.env 設 DISABLE_ENV_LOGIN=true 停用共用的 admin。
+# LiteLLM 只從設定檔讀這個開關，所以產生一份到 var/，版控裡的設定檔維持不動。
+config=litellm_config.yaml
+if [ "${DISABLE_ENV_LOGIN:-}" = true ]; then
+  mkdir -p var
+  awk '{print} /^general_settings:$/ {print "  disable_env_credential_login: true"}' "$config" >var/litellm_config.yaml
+  config=var/litellm_config.yaml
+  grep -q '^  disable_env_credential_login: true$' "$config" || die "無法加入 disable_env_credential_login"
+fi
+
+exec litellm --config "$config" --host "${GATEWAY_HOST:-127.0.0.1}" --port 4000
