@@ -1,0 +1,25 @@
+[project]
+name = "macos-ocr-gateway"
+version = "0.1.0"
+description = "OpenAI-compatible local OCR gateway for Apple Silicon: Apple Vision and SikaDeer-OCR behind LiteLLM"
+readme = "README.md"
+requires-python = "==3.13.*"
+dependencies = [
+    "fastapi>=0.168.3",
+    "numpy>=2",
+    "pillow>=13",
+    "pydantic>=2",
+    "pyobjc-framework-vision>=13.1",
+    "sikadeer-ocr",
+    "torch>=2.4",
+    "uvicorn>=0.58",
+]
+
+[dependency-groups]
+client = ["openai>=2", "pypdfium2>=5"]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+sikadeer-ocr = { git = "https://github.com/OpenFormosa/sikadeer-ocr", rev = "efee55f0efcf879573e4a2f77547783ec98de104" }

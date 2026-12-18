@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+models/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.DS_Store

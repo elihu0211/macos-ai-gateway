@@ -1,0 +1,22 @@
+# api_key 是 LiteLLM 打 worker 用的佔位值，worker 不驗證。
+model_list:
+  - model_name: apple-vision
+    litellm_params:
+      model: openai/apple-vision
+      api_base: http://127.0.0.1:8001/v1
+      api_key: unused
+  - model_name: sikadeer-ocr
+    litellm_params:
+      model: openai/sikadeer-ocr
+      api_base: http://127.0.0.1:8001/v1
+      api_key: unused
+      timeout: 600
+  - model_name: hybrid-ocr
+    litellm_params:
+      model: openai/hybrid-ocr
+      api_base: http://127.0.0.1:8001/v1
+      api_key: unused
+      timeout: 600
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
