@@ -49,7 +49,7 @@ flowchart TB
 | 模型清單、紀錄保留天數等所有機器共用的 | 開發端改、提交、推送，伺服器 `scripts/update.sh` |
 | 金鑰、使用者、預算 | 管理介面 |
 
-不要直接改伺服器上的版控檔案，`update.sh` 會拒絕執行。可用的變數見[參考](reference.md#settingsenv)。
+不要直接改伺服器上的版控檔案，`update.sh` 會拒絕執行。可用的變數見[設定](configuration.md#settingsenv)。
 
 ## 調整併發
 
@@ -139,15 +139,9 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 3. 執行 `scripts/setup.sh`，複製舊機器的備份檔、`models/sikadeer-ocr` 與 `settings.env`。
 4. 照[還原資料庫](#還原資料庫)匯入。虛擬金鑰、使用者與用量隨資料庫帶過去；`admin` 密碼是新機器產生的。
 
-## 升級 LiteLLM
+## 升級相依
 
-在開發端做，不在伺服器上改。1.82.7、1.82.8、1.107.0 是[惡意版本](https://github.com/advisories/GHSA-92x9-889m-jgmw)，先看[安全公告](https://github.com/BerriAI/litellm/security/advisories)（查證於 2026-12），再改 `gateway/pyproject.toml` 的版本後重產鎖檔：
-
-```bash
-uv lock --project gateway
-```
-
-本機跑 `scripts/setup.sh` 確認管理介面檔案還在、服務能啟動，提交推送，再到伺服器 `scripts/update.sh`。
+在開發端做，見[開發](development.md#升級-litellm)；推送後伺服器只執行 `scripts/update.sh`。
 
 ## 移除
 

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# 這台機器專屬的設定（清單見 docs/reference.md），不進版控
+# 這台機器專屬的設定（清單見 docs/configuration.md），不進版控
 SETTINGS_FILE="${SETTINGS_FILE:-$HOME/Library/Application Support/macos-ocr-gateway/settings.env}"
 if [ -f "$SETTINGS_FILE" ]; then
   set -a

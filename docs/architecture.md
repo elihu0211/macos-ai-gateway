@@ -1,6 +1,6 @@
 # 架構
 
-給要維護或評估這套服務的人：元件怎麼串、請求怎麼走、為什麼這樣設計。要動手架設看[伺服器部署](deploy-server.md)；欄位與設定值查[參考](reference.md)。
+給要維護或評估這套服務的人：元件怎麼串、請求怎麼走、為什麼這樣設計。要動手架設看[伺服器部署](deploy-server.md)；欄位查 [API](api.md)，設定值查[設定](configuration.md)。
 
 ## 元件
 
@@ -37,12 +37,14 @@ flowchart LR
 
 對外只有閘道。worker 沒有驗證，靠只聽本機保護。
 
-| 元件 | 負責 | 不負責 |
-| :--- | :--- | :--- |
-| LiteLLM Proxy | 金鑰、權限、用量、管理介面 | OCR |
-| worker 前端 | HTTP、影像解碼、Apple Vision、排版順序、佇列 | 模型推論 |
-| 模型程序 | 各載一份 SikaDeer-OCR，一次處理一件 | HTTP |
-| PostgreSQL | 閘道的狀態 | 影像與辨識結果（不落地） |
+| 元件 | 負責 | 不負責 | 在倉庫的哪裡 |
+| :--- | :--- | :--- | :--- |
+| LiteLLM Proxy | 金鑰、權限、用量、管理介面 | OCR | `litellm_config.yaml`、`gateway/`、`scripts/run-gateway.sh` |
+| worker 前端 | HTTP、影像解碼、Apple Vision、排版順序、佇列 | 模型推論 | `worker.py` |
+| 模型程序 | 各載一份 SikaDeer-OCR，一次處理一件 | HTTP | `engine.py` |
+| PostgreSQL | 閘道的狀態 | 影像與辨識結果（不落地） | `scripts/setup.sh`、`scripts/backup.sh` |
+
+其餘：`scripts/service.sh` 管 launchd 服務，`scripts/update.sh` 部署，`client.py` 與 `bench.py` 是呼叫端工具。
 
 ## 伺服器上的部署
 
@@ -121,11 +123,7 @@ sequenceDiagram
 
 ## 設計決定
 
-### 三個模型，沒有一個通吃
-
-`apple-vision` 不用下載模型又快，但手寫容易讀錯。`sikadeer-ocr` 讀手寫很準，但把整張影像縮到長邊 1280 px，整頁密排的小字會糊掉。`hybrid-ocr` 用 Vision 找行的位置、在原解析度的裁切上逐行重讀，表單與密排最好；代價是 Vision 沒框到的字不會出現，字距極寬時框會被切散。分流依據是[辨識評測](evaluation.md)。
-
-Vision 常把同一行手寫字切成好幾框，逐框重讀會讓模型只看到片段，所以同列相鄰的框先併起來。直書的欄不併，並改由右到左排。
+三個模型為什麼分流、混合模式的取捨，見[模型選擇](models.md)。
 
 ### 併發：多程序、有界佇列、退回
 

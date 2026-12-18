@@ -22,8 +22,8 @@
 | 400 `image_url 只接受 data:...` | 給了網址 | 改傳 base64 data URI |
 | 400 `影像無法解碼` | 格式不支援（例如 HEIC）或檔案損壞 | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | 金鑰錯或過期 | 在管理介面查虛擬金鑰 |
-| 403 | 這把金鑰沒有該模型權限 | 改金鑰的模型清單 |
-| 404 `沒有這個模型` | `model` 拼錯 | 只有 `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` |
+| 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱只有 `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` |
+| 400 `Invalid model name passed in` | 用 master key 呼叫且 `model` 拼錯 | 修正名稱 |
 | 429 `OCR 佇列已滿` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
 | 503 `找不到模型資料夾` | 沒下載權重 | 做[部署第 6 步](deploy-server.md#6-下載-sikadeer-ocr-權重)後重啟 |
 | 503 `模型程序異常結束` | 多半是記憶體不足 | 降低 `OCR_WORKERS`，重送 |
