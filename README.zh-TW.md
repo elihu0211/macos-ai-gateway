@@ -2,8 +2,6 @@
   <img src="docs/assets/banner.zh-TW.svg" alt="macos-ocr-gateway：在 Apple Silicon Mac 上自建繁體中文 OCR 服務" width="100%">
 </p>
 
-<h1 align="center">macos-ocr-gateway</h1>
-
 <p align="center">
   <a href="README.md">English</a> · <b>繁體中文</b>
 </p>

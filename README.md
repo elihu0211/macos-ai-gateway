@@ -2,8 +2,6 @@
   <img src="docs/assets/banner.en.svg" alt="macos-ocr-gateway: local OCR for Traditional Chinese on Apple Silicon" width="100%">
 </p>
 
-<h1 align="center">macos-ocr-gateway</h1>
-
 <p align="center">
   <b>English</b> · <a href="README.zh-TW.md">繁體中文</a>
 </p>
