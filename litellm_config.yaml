@@ -33,6 +33,8 @@ general_settings:
 # 單一本機 worker：失敗時重送只會重跑一次同樣的重運算
 router_settings:
   num_retries: 0
+  # 每個模型只有一個後端：冷卻只會讓一次 429 或 503 變成整段時間全部拒絕
+  disable_cooldowns: true
 
 litellm_settings:
   num_retries: 0

@@ -3,6 +3,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 這台機器專屬的設定（OCR_WORKERS、OCR_QUEUE、GATEWAY_HOST、PGPORT），不進版控
+SETTINGS_FILE="${SETTINGS_FILE:-$HOME/Library/Application Support/macos-ocr-gateway/settings.env}"
+if [ -f "$SETTINGS_FILE" ]; then
+  set -a
+  . "$SETTINGS_FILE"
+  set +a
+fi
 LOG_DIR="${LOG_DIR:-$HOME/Library/Logs/macos-ocr-gateway}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/Library/Application Support/macos-ocr-gateway/backups}"
 PGPORT="${PGPORT:-5432}"

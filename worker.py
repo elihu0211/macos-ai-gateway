@@ -1,49 +1,77 @@
 """OpenAI 相容的本機 OCR worker：apple-vision、sikadeer-ocr、hybrid-ocr。"""
+import asyncio
 import base64
 import binascii
 import io
 import json
 import logging
+import multiprocessing
 import os
-import threading
 import time
 import uuid
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import numpy as np
 import objc
-import torch
 import Vision
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from Foundation import NSData
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel
-from sikadeer_ocr import load, read
-from sikadeer_ocr.infer import llm_read, mark, read_lines
+from sikadeer_ocr.infer import mark
 
-MODEL_DIR = os.environ.get("SIKADEER_MODEL_DIR", "models/sikadeer-ocr")
+import engine
+
 LANGUAGES = os.environ.get("OCR_LANGUAGES", "zh-Hant,en-US").split(",")
 MODELS = ("apple-vision", "sikadeer-ocr", "hybrid-ocr")
 CROP_PAD = 0.18
 ROW_GAP = 0.6
+# 模型程序數（各載一份模型），以及全部在忙時最多排幾件
+WORKERS = int(os.environ.get("OCR_WORKERS", "1"))
+QUEUE = int(os.environ.get("OCR_QUEUE", "32"))
 
 log = logging.getLogger("uvicorn.error")
-gpu_lock = threading.Lock()
-sikadeer = {}
+state = {"pool": None, "pending": 0}
 
 
-def get_sikadeer():
-    """呼叫端須持有 gpu_lock。第一次用到才載入，apple-vision 不佔模型記憶體。"""
-    if not sikadeer:
-        if not os.path.isdir(MODEL_DIR):
-            raise HTTPException(503, f"找不到模型資料夾 {MODEL_DIR}，請先下載 SikaDeer-OCR")
-        device = "mps" if torch.backends.mps.is_available() else "cpu"
-        sikadeer["model"], sikadeer["charset"] = load(MODEL_DIR, device=device)
-        log.info("SikaDeer-OCR loaded on %s", device)
-    return sikadeer["model"], sikadeer["charset"]
+def report_preload(future):
+    if not future.cancelled() and future.exception():
+        log.error("模型預載失敗：%s", future.exception())
+
+
+def new_pool():
+    pool = ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("spawn"))
+    if os.path.isdir(engine.MODEL_DIR):
+        # 一開始就把模型載進每個程序，不讓第一批請求等
+        for _ in range(WORKERS):
+            pool.submit(engine.preload).add_done_callback(report_preload)
+    return pool
+
+
+async def infer(job, *args):
+    """交給空閒的模型程序；都在忙就排隊，隊伍滿了回 429，讓呼叫端退避重試。"""
+    if not os.path.isdir(engine.MODEL_DIR):
+        raise HTTPException(503, f"找不到模型資料夾 {engine.MODEL_DIR}，請先下載 SikaDeer-OCR")
+    if state["pending"] >= WORKERS + QUEUE:
+        raise HTTPException(429, f"OCR 佇列已滿（{state['pending']} 件），請稍後重試", headers={"Retry-After": "5"})
+    state["pending"] += 1
+    pool = state["pool"]
+    try:
+        return await asyncio.wrap_future(pool.submit(job, *args))
+    except BrokenProcessPool as error:
+        # 模型程序被系統結束（例如記憶體不足）後整個 pool 不能再用，換一個新的
+        if state["pool"] is pool:
+            log.error("模型程序異常結束，重建 pool")
+            state["pool"] = new_pool()
+        raise HTTPException(503, "模型程序異常結束，已重建，請重試") from error
+    finally:
+        state["pending"] -= 1
 
 
 def decode_image(url: str) -> Image.Image:
@@ -132,26 +160,15 @@ def run_apple_vision(image):
     return {"text": "\n".join(l["text"] for l in lines), "lines": lines}
 
 
-def run_sikadeer(image, task):
-    pixels = np.array(image)
-    with gpu_lock:
-        model, charset = get_sikadeer()
-        if task == "text":
-            # 不用 read() 的 text 模式：它對白底影像會加跑逐行複查，字距大的手寫行被拆成單字，讀出不相干的內容。
-            text, info = llm_read(model, [pixels], "text")[0]
-            return {"text": text, "stop": info["stop"]}
-        result = read(model, charset, pixels, task=task)
-    output = {"text": result.get("marked") or result["text"], "stop": result["stop"]}
-    if "status" in result:
-        output["status"] = result["status"]
-    return output
+async def run_sikadeer(image, task):
+    return await infer(engine.read_image, np.array(image), task)
 
 
-def run_hybrid(image):
+async def run_hybrid(image):
     """Apple Vision 只負責找行的位置；文字一律由 SikaDeer-OCR 在原解析度的裁切上重讀。"""
-    lines = merge_rows(vision_lines(image))
+    lines = merge_rows(await run_in_threadpool(vision_lines, image))
     if not lines:
-        return {**run_sikadeer(image, "text"), "fallback": "whole-image"}
+        return {**await run_sikadeer(image, "text"), "fallback": "whole-image"}
     width, height = image.size
     pixels = np.array(image)
     crops, vertical = [], []
@@ -160,9 +177,7 @@ def run_hybrid(image):
         pad = int(min(x1 - x0, y1 - y0) * CROP_PAD)
         crops.append(pixels[max(0, y0 - pad):min(height, y1 + pad), max(0, x0 - pad):min(width, x1 + pad)])
         vertical.append(is_column(line))
-    with gpu_lock:
-        model, charset = get_sikadeer()
-        readings = read_lines(model, crops, vertical, charset)
+    readings = await infer(engine.read_crops, crops, vertical)
     for line, reading in zip(lines, readings):
         line["vision_text"] = line["text"]
         line["text"] = reading["text"]
@@ -200,7 +215,9 @@ class ChatRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     vision_lines(Image.new("RGB", (64, 64), "white"))
+    state["pool"] = new_pool()
     yield
+    state["pool"].shutdown(wait=False, cancel_futures=True)
 
 
 app = FastAPI(title="local-ocr-worker", lifespan=lifespan)
@@ -210,7 +227,8 @@ app = FastAPI(title="local-ocr-worker", lifespan=lifespan)
 def openai_error(_: Request, error: HTTPException):
     """LiteLLM 只轉出 OpenAI 格式的 error.message，FastAPI 預設的 detail 會被丟掉。"""
     kind = "invalid_request_error" if error.status_code < 500 else "server_error"
-    return JSONResponse({"error": {"message": error.detail, "type": kind}}, status_code=error.status_code)
+    return JSONResponse({"error": {"message": error.detail, "type": kind}},
+                        status_code=error.status_code, headers=error.headers)
 
 
 @app.exception_handler(RequestValidationError)
@@ -220,13 +238,18 @@ def openai_validation_error(request: Request, error: RequestValidationError):
     return openai_error(request, HTTPException(422, f"{where}: {first['msg']}"))
 
 
+@app.get("/health")
+async def health():
+    return {"workers": WORKERS, "queue": QUEUE, "pending": state["pending"]}
+
+
 @app.get("/v1/models")
 def list_models():
     return {"object": "list", "data": [{"id": name, "object": "model", "owned_by": "local"} for name in MODELS]}
 
 
 @app.post("/v1/chat/completions")
-def chat_completions(body: ChatRequest):
+async def chat_completions(body: ChatRequest):
     name = body.model.removeprefix("openai/")
     if name not in MODELS:
         raise HTTPException(404, f"沒有這個模型：{body.model}；可用：{', '.join(MODELS)}")
@@ -239,15 +262,15 @@ def chat_completions(body: ChatRequest):
     ]
     if len(urls) != 1:
         raise HTTPException(400, f"每個請求要剛好一張影像，收到 {len(urls)} 張")
-    image = decode_image(urls[0])
+    image = await run_in_threadpool(decode_image, urls[0])
 
     started = time.perf_counter()
     if name == "apple-vision":
-        result = run_apple_vision(image)
+        result = await run_in_threadpool(run_apple_vision, image)
     elif name == "sikadeer-ocr":
-        result = run_sikadeer(image, body.task)
+        result = await run_sikadeer(image, body.task)
     else:
-        result = run_hybrid(image)
+        result = await run_hybrid(image)
     result.update(engine=name, width=image.width, height=image.height,
                   seconds=round(time.perf_counter() - started, 3))
 

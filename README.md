@@ -11,9 +11,10 @@ flowchart LR
   L <--> D[("PostgreSQL<br/>金鑰、模型、用量")]
   L -->|"8001 埠"| W["FastAPI worker"]
   W -->|"apple-vision"| V["Apple Vision"]
-  W -->|"sikadeer-ocr"| S["SikaDeer-OCR 整張辨識"]
   W -->|"hybrid-ocr"| B["Apple Vision 找行框<br/>同列相鄰框併起來"]
-  B --> R["SikaDeer-OCR 逐行辨識"]
+  W -->|"sikadeer-ocr"| Q["共用佇列<br/>滿了回 429"]
+  B --> Q
+  Q --> M["模型程序 × N<br/>各載一份 SikaDeer-OCR"]
 ```
 
 | 模型 | 做法 | 適用 | 代價 |
@@ -97,6 +98,44 @@ HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run hf
 
 `--revision` 要固定：權重 repo 的 `barbet/` 內含載入時會執行的 Python 程式。下載後執行期不需要 token；部署到另一台 Mac 時直接複製 `models/sikadeer-ocr` 即可。透過 SSH 操作時，先執行 `security unlock-keychain` 才讀得到 Keychain。
 
+## 併發與記憶體
+
+做法是「多個模型程序共用一個佇列，滿了就退回」：
+
+| 環節 | 行為 |
+| :--- | :--- |
+| 模型程序 | N 個，各載一份模型、一次處理一件；啟動時依序預載 |
+| 排隊 | 全在忙時最多排 `OCR_QUEUE` 件（預設 32） |
+| 過載 | 回 429 與 `Retry-After`；`client.py` 由 OpenAI SDK 退避重送 |
+| 程序被系統結束 | 那一批回 503，pool 自動重建並重新預載 |
+| `apple-vision` | 不進模型佇列；實測併發 2 就飽和，再加只拉長延遲（查證於 2026-12） |
+
+跨請求合批沒有採用：函式庫只把縮放後格點完全相同的影像併成一批，不同尺寸的整頁併不起來。單一 `hybrid-ocr` 請求內的各行本來就合批。
+
+N 預設依實體記憶體決定：`(GB − 16) ÷ 10`，介於 1 到 4。48 GB 的機器是 3 個：
+
+| 用途 | 約略記憶體 |
+| :--- | :--- |
+| 模型程序 3 個（單一程序尖峰約 9 GB） | 27 GB |
+| LiteLLM 閘道 | 1.5 GB |
+| worker 前端（HTTP、Vision） | 0.6 GB |
+| 系統、PostgreSQL 與餘裕 | 其餘約 19 GB |
+
+記憶體不是吞吐的瓶頸，所有模型程序共用同一顆 GPU，塞滿記憶體不會比較快。**多開程序能提高多少吞吐還沒有用真實權重量過**，請在部署機上壓測決定：改 `OCR_WORKERS`、重啟，各跑一次，挑吞吐最高且 p95 可接受的值。
+
+```bash
+read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY
+uv run --group client python bench.py hybrid-ocr sample1.jpg sample2.jpg -c 8 -n 40
+```
+
+機器專屬設定放 `~/Library/Application Support/macos-ocr-gateway/settings.env`（不進版控），改完執行 `scripts/service.sh restart`：
+
+```bash
+OCR_WORKERS=2
+OCR_QUEUE=32
+GATEWAY_HOST=127.0.0.1
+```
+
 ## 啟動
 
 常駐服務（開機登入後自動啟動、當掉自動重啟、每天 03:30 備份資料庫）：
@@ -175,11 +214,30 @@ uv run --group client python client.py apple-vision screenshot.png
 
 `sikadeer-ocr` 的 `text` 只跑主解碼器、不加標記：函式庫內建的逐行複查會把字距大的白底手寫行拆成單字，讀出不相干的內容。`kv` 在手寫填寫表單上常漏欄位值（回傳 `status` 為 `invalid`），`markdown`、`json` 的錯字也比 `text` 多；`kv` 的 `bbox` 是 0–999 的相對座標。
 
+## 部署與更新
+
+git 是程式、設定、鎖檔與服務定義的唯一來源。金鑰在 Keychain，機器設定在 `settings.env`，資料在 PostgreSQL 與 `models/`。
+
+```bash
+scripts/update.sh
+```
+
+它依序做：拒絕有本機變更的工作目錄、拉取並列出新提交、備份資料庫、套用（依鎖檔安裝、重裝服務）、健康檢查；失敗就退回原版本。資料表遷移無法倒退，跨版本退回時要用備份還原。
+
+刻意不做的兩件事：
+
+- **不用 Argo CD、Flux 這類 GitOps 控制器**：它們對齊的是 Kubernetes 叢集。這裡是單一台 Mac，而且 macOS 上的 Linux 容器用不到 Metal 與 Apple Vision。
+- **不排程自動拉取**：公開倉庫的內容一進來就在伺服器上執行，套用時機由人決定。
+
+OCR 模型定義留在 `litellm_config.yaml`（進版控）；管理介面只用來發金鑰、管使用者與預算。
+
 ## 維運
 
 | 要做的事 | 指令 |
 | :--- | :--- |
 | 看服務與資料庫狀態 | `scripts/service.sh status` |
+| 更新到最新版 | `scripts/update.sh` |
+| 看佇列 | `curl http://127.0.0.1:8001/health` |
 | 重啟（改設定後） | `scripts/service.sh restart` |
 | 立即備份 | `scripts/backup.sh` |
 | 移除服務（資料與金鑰保留） | `scripts/service.sh uninstall` |
@@ -226,7 +284,7 @@ scripts/backup.sh && scripts/setup.sh && scripts/service.sh restart
 
 ## 安全
 
-- 兩個服務只聽 `127.0.0.1`。開給區網用 `GATEWAY_HOST=0.0.0.0 scripts/service.sh install`，此時金鑰與密碼以明文 HTTP 傳輸；worker 沒有驗證，永遠只聽本機。
+- 兩個服務只聽 `127.0.0.1`。開給區網在 `settings.env` 設 `GATEWAY_HOST=0.0.0.0`，此時金鑰與密碼以明文 HTTP 傳輸；worker 沒有驗證，永遠只聽本機。
 - 請求紀錄只存用量與狀態，不存影像與辨識結果，保留 90 天。
 - 資料庫中斷時一律拒絕請求（503），不放行。
 - Homebrew 的 PostgreSQL 本機連線預設免密碼（`trust`）。多人共用的機器要改成 `scram-sha-256`，改完後超級使用者也要輸入密碼。
@@ -240,7 +298,7 @@ scripts/backup.sh && scripts/setup.sh && scripts/service.sh restart
 | `/ui` 回 404 | LiteLLM 1.114.x 的 PyPI wheel 沒附 Admin UI（[BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358)，查證於 2026-12） | 釘 1.113.7；`setup.sh` 檢查 UI 檔案是否存在 |
 | pip 安裝後接不上資料庫 | Prisma 不在 `proxy` extra 裡 | 另裝 `extra-proxy` 並執行 `prisma generate` |
 | 統計用的 view 建不起來 | LiteLLM 比對英文錯誤訊息，繁中環境的 PostgreSQL 回中文 | 只對 `litellm` 資料庫設 `lc_messages = 'C'` |
-| 同一個失敗請求記三次 | OpenAI SDK 預設重送兩次 | `client.py` 設 `max_retries=0` |
+| 一次 429 或 503 之後整段時間全部被拒 | LiteLLM 會冷卻失敗的後端，而每個模型只有一個 | `disable_cooldowns: true` |
 
 ## 限制
 

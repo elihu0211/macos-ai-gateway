@@ -31,7 +31,7 @@ write_plist() {
     <key>LOG_DIR</key><string>$LOG_DIR</string>
     <key>BACKUP_DIR</key><string>$BACKUP_DIR</string>
     <key>KEYCHAIN_PREFIX</key><string>${KEYCHAIN_PREFIX:-}</string>
-    <key>GATEWAY_HOST</key><string>${GATEWAY_HOST:-127.0.0.1}</string>
+    <key>SETTINGS_FILE</key><string>$SETTINGS_FILE</string>
   </dict>
   $schedule
   <key>StandardOutPath</key><string>$LOG_DIR/$name.log</string>

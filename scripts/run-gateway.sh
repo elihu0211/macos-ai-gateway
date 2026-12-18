@@ -1,5 +1,5 @@
 #!/bin/bash
-# LiteLLM Proxy 與 Admin UI。GATEWAY_HOST=0.0.0.0 才會開給區網。
+# LiteLLM Proxy 與 Admin UI。settings.env 設 GATEWAY_HOST=0.0.0.0 才會開給區網。
 source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 [ -x gateway/.venv/bin/litellm ] || die "尚未安裝，先執行 scripts/setup.sh"
