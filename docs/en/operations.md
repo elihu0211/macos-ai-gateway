@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/operations.md)
 
-For running a server set up with [Server deployment](deploy-server.md). Run commands in `~/macos-ocr-gateway`; over SSH, run `security unlock-keychain` first.
+For running a server set up with [Server deployment](deploy-server.md). Run commands in `~/macos-ai-gateway`; over SSH, run `security unlock-keychain` first.
 
 ## Daily checks
 
@@ -10,11 +10,9 @@ For running a server set up with [Server deployment](deploy-server.md). Run comm
 scripts/service.sh status
 ```
 
-```bash
-curl -s http://127.0.0.1:8001/health
-```
+In a service's health, `pending` staying near `slots + queue` or a growing `rejected` means the server cannot keep up. Logs are in `~/Library/Logs/macos-ai-gateway/`.
 
-If `pending` stays near `workers + queue`, the server cannot keep up. Logs are in `~/Library/Logs/macos-ocr-gateway/`.
+Nothing here sends alerts. Point an uptime monitor at `/health/readiness`, and check now and then that new backups appear.
 
 ## Update
 
@@ -34,12 +32,12 @@ flowchart TB
   N -->|"no"| E["Stop"]
   N -->|"yes"| B["List commits, back up the database"]
   B --> A["Apply: install dependencies, reinstall services"]
-  A --> H{"Health check<br/>passes?"}
+  A --> H{"Health and smoke<br/>tests pass?"}
   H -->|"yes"| OK["Done"]
   H -->|"no"| R["Return to the old version and apply again"]
 ```
 
-Database migrations cannot be reversed. If the gateway misbehaves after going back, [restore](#restore-the-database) the backup taken just before the update.
+The smoke test runs one real recognition per engine, so an update that starts but cannot recognize is rolled back too. Database migrations cannot be reversed. If the gateway misbehaves after going back, [restore](#restore-the-database) the backup taken just before the update.
 
 The service is down while applying, so pick a quiet time.
 
@@ -47,7 +45,7 @@ The service is down while applying, so pick a quiet time.
 
 | What | Where |
 | :--- | :--- |
-| Concurrency, listen address and other machine settings | `~/Library/Application Support/macos-ocr-gateway/settings.env`, then `scripts/service.sh restart` |
+| Concurrency, listen address and other machine settings | `~/Library/Application Support/macos-ai-gateway/settings.env`, then `scripts/service.sh restart` |
 | Model list, log retention and other shared settings | Change, commit and push from a development machine, then `scripts/update.sh` on the server |
 | Keys, users, budgets | Admin UI |
 
@@ -55,7 +53,7 @@ Do not edit tracked files on the server; `update.sh` will refuse to run. The var
 
 ## Tune concurrency
 
-Load test with your own images. Set `OCR_WORKERS` to 1, 2 and 3 and run once for each after restarting:
+Load test with your own images. Change one setting at a time (`OCR_VISION_WORKERS` for `apple-vision`, `OCR_WORKERS` for the SikaDeer models), restart, and run again:
 
 ```bash
 read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
@@ -66,16 +64,16 @@ scripts/service.sh restart
 ```
 
 ```bash
-uv run --group client python bench.py hybrid-ocr sample1.jpg sample2.jpg -c 8 -n 40
+uv run --project services/ocr --group client python services/ocr/bench.py hybrid-ocr sample1.jpg sample2.jpg -c 8 -n 40
 ```
 
-Pick the highest throughput with an acceptable p95. Wait until the models have loaded after a restart (see `worker.log`). Watch peak memory too:
+Pick the highest throughput with an acceptable p95. Wait until the models have loaded after a restart (see `ocr.log`). Watch peak memory too:
 
 ```bash
 footprint $(pgrep -f spawn_main) | grep phys_footprint
 ```
 
-Keep concurrent requests within `OCR_WORKERS + OCR_QUEUE`; anything beyond gets a 429.
+Every process holds its own copy of its engine, so watch the total. Requests beyond processes plus queue get a 429: `OCR_VISION_WORKERS + OCR_VISION_QUEUE` for `apple-vision`, `OCR_WORKERS + OCR_QUEUE` for the SikaDeer models.
 
 ## Switch to a personal admin account
 
@@ -86,7 +84,7 @@ Keep concurrent requests within `OCR_WORKERS + OCR_QUEUE`; anything beyond gets 
 3. Disable the shared account:
 
 ```bash
-echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ocr-gateway/settings.env"
+echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
 ```
 
 ```bash
@@ -97,13 +95,13 @@ Do not reverse the order: disabling it without a personal account locks you out 
 
 ## Backups
 
-The database is backed up daily at 03:30 to `~/Library/Application Support/macos-ocr-gateway/backups/`, keeping the latest 14. To run one now:
+The database is backed up daily at 03:30 to `~/Library/Application Support/macos-ai-gateway/backups/`, keeping the latest 14. To run one now:
 
 ```bash
 scripts/backup.sh
 ```
 
-Only the database is included. For off-machine copies, let Time Machine or a sync tool cover the backup folder; keep the salt key in a password manager; `models/` can be downloaded again.
+Only the database is included, and it sits on the same disk. For off-machine copies, let Time Machine or a sync tool cover the backup folder; keep the salt key in a password manager; `models/` can be downloaded again.
 
 ## Restore the database
 

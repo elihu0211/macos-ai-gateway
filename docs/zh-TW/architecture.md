@@ -2,7 +2,7 @@
 
 [English](../en/architecture.md) · **繁體中文**
 
-給要維護或評估這套服務的人：元件怎麼串、請求怎麼走、為什麼這樣設計。要動手架設看[伺服器部署](deploy-server.md)；欄位查 [API](api.md)，設定值查[設定](configuration.md)。
+給要維護或評估本閘道的人：元件怎麼接、請求怎麼走、為什麼這樣設計。安裝步驟見[伺服器部署](deploy-server.md)，請求欄位見 [API](api.md)，設定值見[設定](configuration.md)。
 
 ## 元件
 
@@ -14,39 +14,45 @@ config:
 flowchart LR
   C["呼叫端<br/>OpenAI SDK"]
   A["管理者瀏覽器"]
-  subgraph gw["閘道：LiteLLM Proxy（4000 埠）"]
-    L["驗證金鑰、模型權限<br/>記錄用量"]
-    U["Admin UI"]
+  E["Caddy 或 Cloudflare Tunnel<br/>選用，TLS"]
+  subgraph gw["閘道：LiteLLM Proxy，4000 埠"]
+    L["驗金鑰與模型權限<br/>記用量"]
+    U["管理介面"]
   end
-  subgraph wk["OCR worker：FastAPI（8001 埠，只聽本機）"]
-    W["解碼影像、依 model 分流"]
-    V["Apple Vision"]
-    Q["共用佇列<br/>滿了回 429"]
+  subgraph sv["OCR 服務，8001 埠，只聽本機"]
+    W["HTTP、上限、佇列"]
+    V["Vision 程序 × N<br/>Apple Vision"]
     M["模型程序 × N<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>金鑰、模型、用量")]
-  C --> L
+  C --> E --> L
   A --> U
   L --> D
   U --> D
   L --> W
   W -->|"apple-vision、hybrid-ocr 找行框"| V
-  W -->|"sikadeer-ocr、hybrid-ocr 逐行"| Q
-  Q --> M
+  W -->|"sikadeer-ocr、hybrid-ocr 讀行"| M
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
-  style wk fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
 
-對外只有閘道。worker 沒有驗證，靠只聽本機保護。
+只有閘道面向呼叫端。服務沒有驗證機制，靠只聽本機保護。
 
-| 元件 | 負責 | 不負責 | 在倉庫的哪裡 |
+| 元件 | 做什麼 | 不做什麼 | 倉庫位置 |
 | :--- | :--- | :--- | :--- |
-| LiteLLM Proxy | 金鑰、權限、用量、管理介面 | OCR | `litellm_config.yaml`、`gateway/`、`scripts/run-gateway.sh` |
-| worker 前端 | HTTP、影像解碼、Apple Vision、排版順序、佇列 | 模型推論 | `worker.py` |
-| 模型程序 | 各載一份 SikaDeer-OCR，一次處理一件 | HTTP | `engine.py` |
-| PostgreSQL | 閘道的狀態 | 影像與辨識結果（不落地） | `scripts/setup.sh`、`scripts/backup.sh` |
+| LiteLLM Proxy | 金鑰、權限、用量、管理介面 | 推論 | `gateway/` |
+| 服務前端 | HTTP、大小上限、入場控管、佇列、看管工作程序 | 辨識 | `services/ocr/worker.py`、`lib/aigw/queueing.py` |
+| Vision 程序 | 解碼影像、跑 Apple Vision、排閱讀順序 | HTTP | `services/ocr/vision.py` |
+| 模型程序 | 各載一份 SikaDeer-OCR | HTTP | `services/ocr/engine.py` |
+| PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
-其餘：`scripts/service.sh` 管 launchd 服務，`scripts/update.sh` 部署，`client.py` 與 `bench.py` 是呼叫端工具。
+```text
+gateway/          LiteLLM 設定與啟動腳本
+services/<name>/  一個模型服務一個資料夾：程式、相依、埠號、冒煙測試
+lib/aigw/         各服務共用的排隊元件
+scripts/          建置、常駐服務、更新、備份、TLS 代理
+deploy/           Caddy 與 Cloudflare Tunnel 設定
+```
 
 ## 伺服器上的部署
 
@@ -56,39 +62,39 @@ config:
   look: neo
 ---
 flowchart TB
-  R["GitHub 倉庫<br/>程式、設定、鎖檔、服務定義"]
-  subgraph lan["呼叫端電腦"]
+  R["GitHub 倉庫<br/>程式、設定、lockfile"]
+  subgraph lan["呼叫端"]
     C["應用程式"]
-    A["管理者（SSH 通道）"]
+    A["管理者，走 SSH tunnel"]
   end
-  subgraph srv["Mac 伺服器（使用者已登入）"]
+  subgraph srv["Mac 伺服器，使用者已登入"]
     subgraph ld["launchd LaunchAgents"]
-      G["gateway<br/>常駐"]
-      W["worker<br/>常駐"]
+      P["proxy，選用<br/>Caddy"]
+      G["gateway"]
+      S["每個服務一個<br/>ocr"]
       B["backup<br/>每天 03:30"]
     end
-    P[("PostgreSQL<br/>brew services")]
-    K["登入 Keychain<br/>四個金鑰"]
-    F["models/ 權重<br/>logs/、backups/"]
+    DB[("PostgreSQL<br/>brew services")]
+    K["登入 Keychain<br/>四筆密鑰"]
+    F["models/、logs/、backups/"]
     H["GPU（Metal）<br/>Neural Engine"]
   end
-  R -->|"update.sh：人執行時拉取"| srv
-  C -->|"4000 埠"| G
+  R -->|"update.sh：由你執行時拉取"| srv
+  C -->|"HTTPS"| P
+  P --> G
   A -->|"4000 埠 /ui"| G
-  G --> W
-  G --> P
-  B --> P
+  G --> S
+  G --> DB
+  B --> DB
   G --> K
-  B --> K
-  W --> F
-  B --> F
-  W --> H
+  S --> F
+  S --> H
   style lan fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
   style srv fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style ld fill:transparent,stroke:#10b981,stroke-width:1.5px,stroke-dasharray: 5 5
 ```
 
-機器上的東西分三類：來自 git 的（可重建）、秘密（Keychain）、資料（PostgreSQL、權重、備份）。
+機器上的東西分三類：git 來的（可重建）、密鑰（Keychain）、資料（PostgreSQL、權重、備份）。
 
 ## 一個 `hybrid-ocr` 請求
 
@@ -100,90 +106,108 @@ config:
 sequenceDiagram
   autonumber
   participant C as 呼叫端
-  participant L as LiteLLM
-  participant D as PostgreSQL
-  participant W as worker 前端
+  participant L as 閘道
+  participant S as OCR 服務
+  participant V as Vision 程序
   participant M as 模型程序
   C->>L: 影像（data URI）與虛擬金鑰
-  L->>D: 查金鑰與模型權限
-  L->>W: 轉送請求
-  W->>W: Apple Vision 找行框，併同列相鄰框
-  alt 佇列未滿
-    W->>M: 各行裁切影像（一批）
-    M-->>W: 各行文字與一致度
-    W-->>L: 依版面順序組成結果
-    L->>D: 記錄狀態與耗時，不含內容
+  L->>L: 驗金鑰與模型權限
+  L->>S: 轉送請求
+  alt 兩條佇列都有位置
+    S->>V: 影像
+    V-->>S: 各行裁圖
+    S->>M: 裁圖，與其他等待中的請求併批
+    M-->>S: 每行文字與一致度
+    S-->>L: 依閱讀順序的結果
     L-->>C: OpenAI 格式回應
   else 佇列已滿
-    W-->>L: 429 與 Retry-After
+    S-->>L: 429
     L-->>C: 429
     Note over C: OpenAI SDK 退避後重送
   end
 ```
 
-資料庫連不上時第 2 步就失敗，閘道回 503，不放行。
+閘道只記狀態與耗時，不記內容。資料庫連不到時驗金鑰失敗，閘道回 503，不會放行。
 
-## 設計決定
+## 設計取捨
 
-三個模型為什麼分流、混合模式的取捨，見[模型選擇](models.md)。
+OCR 為什麼有三個模型見[模型怎麼選](ocr-models.md)。
 
-### 併發：多程序、有界佇列、退回
+### 排隊
 
-模型一次讀一件。N 個程序各載一份，共用一個佇列；佇列有上限，滿了立刻回 429，讓呼叫端退避，而不是無限堆積到逾時。模型跑在子程序還有一個好處：它被系統結束時，HTTP 服務還在，換一組程序就好。
+- **先入場再做事。** 請求在解碼任何像素之前就要拿到位置，過載時立刻回 429，不做事後要丟掉的工。
+- **兩條車道。** Vision 與模型的工作分開排隊，慢的手寫頁不擋印刷頁。
+- **一個工作者一個程序。** 當掉、卡住（`OCR_JOB_TIMEOUT`）或記憶體不足被殺，只損失一個工作；該程序換新，HTTP 服務照常回應。
+- **呼叫端走了就不做。** 等待中斷線的請求直接丟棄。
+- **併批。** 同時在等的 `hybrid-ocr` 行裁圖併成一次模型呼叫，上限 `OCR_BATCH_LINES`。整張影像不併批。真實權重下的加速幅度尚未量測。
+- **不冷卻。** LiteLLM 預設把失敗的後端暫停一段時間。這裡每個模型只有一個後端，暫停等於全部拒絕。
 
-沒有做跨請求合批。函式庫只把縮放後格點完全相同的影像併成一批，解碼器不能左側補齊，不同尺寸的整頁併不起來。單一 `hybrid-ocr` 請求內的各行本來就合批。
+### 用程序，不用執行緒
 
-LiteLLM 預設會暫停呼叫失敗的後端。這裡每個模型只有一個後端，暫停等於全部拒絕，所以關閉。
+Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用，加程序才有（M4 Pro、8 個效能核心、合成頁面、只量 Vision，查證於 2026-12）：
 
-### 記憶體：按尖峰分配，不追求塞滿
+| Vision 程序數 | 1 | 2 | 4 | 6 | 8 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 每分鐘頁數 | 210 | 390 | 700 | 960 | 1160 |
 
-N 預設是 `(實體記憶體 GB − 16) ÷ 10`，介於 1 到 4。單一模型程序尖峰約 9 GB（查證於 2026-12），保留的 16 GB 給系統、閘道、資料庫與突波。48 GB 的機器是 3 個：
+每個程序約 0.5 GB。預設取效能核心數的一半，其餘留給閘道、資料庫與解碼。
 
-| 用途 | 約略記憶體 |
+### 像素直接交給 Vision
+
+把照片編碼成 PNG 再交給 Vision，花的時間比辨識還多。改把解碼後的像素包成 `CGImage`：1200 萬像素照片從 0.89 秒降到 0.33 秒，結果完全相同（查證於 2026-12）。
+
+### 記憶體：按峰值配，不塞滿
+
+模型程序數預設 `(實體記憶體 GB − 16) ÷ 10`，1 到 4。一個峰值約 9 GB（查證於 2026-12）。48 GB 的機器：
+
+| 用途 | 約需記憶體 |
 | :--- | :--- |
 | 模型程序 3 個 | 27 GB |
+| Vision 程序（每個約 0.5 GB） | 3 GB |
 | LiteLLM 閘道 | 1.5 GB |
-| worker 前端（HTTP、Vision） | 0.6 GB |
-| 系統、PostgreSQL 與餘裕 | 其餘約 19 GB |
+| 系統、PostgreSQL 與餘裕 | 剩約 16 GB |
 
-記憶體不是吞吐的瓶頸：所有模型程序共用同一顆 GPU，多開不保證更快。**多程序對吞吐的效益還沒有用真實權重量過**，要在部署機上照[維運](operations.md#調整併發)壓測決定。`apple-vision` 不另開副本，它在併發 2 就飽和（查證於 2026-12）。
+所有模型程序共用一顆 GPU，程序多不代表一定快。這個增益尚未用真實權重量過，請在部署機上[壓測](operations.md#調整併發)。
 
-### 原生執行，不用容器
+### 原生、不用容器
 
-macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision。所以用 Homebrew 裝相依、launchd 管常駐、Keychain 放秘密。
+macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision。所以相依走 Homebrew、服務走 launchd、密鑰走 Keychain。
 
 ### LaunchAgent 而不是 LaunchDaemon
 
-秘密放在使用者的登入 Keychain，服務因此以 LaunchAgent 跑在該使用者的登入工作階段。代價是開機後要有人登入才會啟動；伺服器上的取捨見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復)。
+密鑰存在使用者的登入 Keychain，服務因此以該使用者 session 裡的 LaunchAgent 執行。工作標為 `Interactive`（否則 launchd 會節流 CPU 與 I/O），可開檔案數設為 8192（預設 256）。代價是重開機後要有人登入，見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復)。
 
-### git 是唯一來源，但不用 GitOps 控制器
+### 以 git 為唯一事實來源，不用 GitOps 控制器
 
-程式、設定、鎖檔與服務定義都在 git，機器差異只在 `settings.env`。更新由人在伺服器執行 `update.sh`，失敗退回原版本。
+程式、設定、lockfile、服務定義都在 git；機器差異只放 `settings.env`。由人在伺服器上執行 `update.sh`。每個服務實際推論一次通過，才算更新成功，否則退回。
 
 | 做法 | 採用 | 原因 |
 | :--- | :--- | :--- |
-| 人執行 `update.sh` 拉取 | 是 | 單機可回退、可追溯，不必多養元件 |
-| Argo CD、Flux 這類控制器 | 否 | 對齊對象是 Kubernetes 叢集 |
-| 排程自動拉取 | 否 | 公開倉庫的內容一進來就在伺服器上執行 |
+| 由人執行 `update.sh` 拉取 | 是 | 單機上可回滾、可追溯，不多任何常駐元件 |
+| Argo CD、Flux 等控制器 | 否 | 它們調和的是 Kubernetes 叢集 |
+| 排程自動拉取 | 否 | 推上公開倉庫的內容會直接在伺服器上執行 |
 
-OCR 模型定義留在 `litellm_config.yaml`；管理介面只用來發金鑰、管使用者與預算。
+### TLS 是獨立的一塊
 
-### 相依上已處理的問題
+閘道只聽本機。面向其他機器的東西放在它前面：區網用內附的 Caddy，網際網路用 Cloudflare Tunnel。見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。
 
-| 狀況 | 原因 | 本倉庫的做法 |
+### 已處理掉的相依問題
+
+| 問題 | 原因 | 本倉庫的做法 |
 | :--- | :--- | :--- |
-| `/ui` 回 404 | LiteLLM 1.114.x 的 PyPI wheel 沒附 Admin UI（[BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358)，查證於 2026-12） | 釘 1.113.7；`setup.sh` 檢查 UI 檔案是否存在 |
-| pip 安裝後接不上資料庫 | Prisma 不在 `proxy` extra 裡 | 另裝 `extra-proxy` 並執行 `prisma generate` |
-| 統計用的 view 建不起來 | LiteLLM 比對英文錯誤訊息，繁中環境的 PostgreSQL 回中文 | 只對 `litellm` 資料庫設 `lc_messages = 'C'` |
+| `/ui` 回 404 | LiteLLM 1.114.x 的 PyPI 套件沒帶管理介面（[BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358)，查證於 2026-12） | 釘 1.113.7；`setup.sh` 會檢查介面檔案在不在 |
+| pip 裝完連不上資料庫 | `proxy` extra 不含 Prisma | 加裝 `extra-proxy` 並 `prisma generate` |
+| 報表 view 建不起來 | LiteLLM 以英文錯誤訊息判斷，非英文語系的 PostgreSQL 回自己的語言 | 只把 `litellm` 資料庫的 `lc_messages` 設為 `C` |
 
 ## 安全邊界
 
-| 邊界 | 做法 |
+| 邊界 | 措施 |
 | :--- | :--- |
-| 網路 | 兩個服務預設只聽 `127.0.0.1`；區網開放只開閘道，且是明文 HTTP |
-| 身分 | 呼叫端用虛擬金鑰；master key 只給管理 |
-| 秘密 | Keychain 保存，不寫進檔案或程序參數 |
+| 網路 | 閘道與服務只聽 `127.0.0.1`；TLS 由 Caddy 或 Cloudflare Tunnel 提供 |
+| 管理面 | Caddy 只讓 `PROXY_ADMIN_RANGES`（預設本機）開管理介面與管理路由；範例 tunnel 設定只公開呼叫路徑；API 文件預設關閉（`API_DOCS=true` 才開） |
+| 身分 | 呼叫端用虛擬金鑰；主金鑰只做管理 |
+| 密鑰 | 存 Keychain，不寫進檔案或行程參數 |
 | 資料庫 | 專用的非超級使用者角色；模型憑證以 salt key 加密 |
-| 內容 | 不記影像與辨識結果；用量紀錄保留 90 天 |
-| 輸入 | worker 只收 data URI，不代抓遠端網址 |
-| 供應鏈 | 版本與雜湊寫在鎖檔；權重固定 revision，因為其中有載入時會執行的程式 |
+| 內容 | 輸入與結果不寫紀錄；用量紀錄留 90 天 |
+| 輸入 | 只收 data URI、不抓網址；請求上限 32 MB、影像上限 5000 萬像素 |
+| 供應鏈 | 版本與雜湊鎖定；權重固定 revision，因為它帶有載入時執行的程式碼 |

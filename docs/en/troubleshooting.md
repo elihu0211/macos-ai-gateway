@@ -2,33 +2,44 @@
 
 **English** · [繁體中文](../zh-TW/troubleshooting.md)
 
-Start from what you see. Messages from the scripts and the worker are in Traditional Chinese and are quoted as they appear. Logs are in `~/Library/Logs/macos-ocr-gateway/`: `worker.log`, `gateway.log`, `backup.log`.
+Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.log`, `gateway.log`, `proxy.log`, `backup.log`.
 
 ## Install and start
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| `錯誤：PostgreSQL 沒有在埠 5432 回應` (no reply on the port) | Not running, or on another port | `brew services start postgresql@18`; for another port set `PGPORT` in `settings.env` |
-| `錯誤：launchd 服務讀不到 Documents、Desktop、Downloads` (launchd cannot read these) | macOS privacy protection | Move the project, for example to `~/macos-ocr-gateway`, and run `scripts/setup.sh` again |
+| `error: PostgreSQL does not answer on port 5432` | Not running, or on another port | `brew services start postgresql@18`; for another port set `PGPORT` in `settings.env` |
+| `error: launchd cannot read Documents, Desktop or Downloads` | macOS privacy protection | Move the project, for example to `~/macos-ai-gateway`, and run `scripts/setup.sh` again |
 | `service.sh install` prints `Bootstrap failed` | The account is not logged in to the desktop | Log in through Screen Sharing and run it again |
 | `User interaction is not allowed` | The Keychain is locked in SSH | `security unlock-keychain` |
-| `資料庫 litellm 已存在但 Keychain 沒有 LITELLM_SALT_KEY` (database exists, salt key missing) | Different account, or the item was deleted | Put the original value back as in [Move to another machine](operations.md#move-to-another-machine) |
+| `error: database litellm exists but the Keychain has no LITELLM_SALT_KEY` | Different account, or the item was deleted | Put the original value back as in [Move to another machine](operations.md#move-to-another-machine) |
+| `error: PROXY_HOSTNAME is set but caddy is missing` | Caddy not installed | `brew install caddy` |
 | The gateway keeps restarting | It cannot reach the database at start | Start PostgreSQL; launchd retries |
 | `/ui` returns 404 | A LiteLLM version without the Admin UI | Run `scripts/setup.sh` again with the locked versions |
 | Services are gone after a reboot | Nobody has logged in | See [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot) |
+
+## Calls from other machines
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| Certificate error | The caller does not trust Caddy's root | Trust `root.crt` there, or set `SSL_CERT_FILE` for Python |
+| 403 `Forbidden` on `/ui` through Caddy | Your address is not in `PROXY_ADMIN_RANGES` | Use an SSH tunnel to port 4000, or add the address |
+| 524 through Cloudflare | No answer within 125 seconds | Send smaller pages, lower concurrency, or call over the LAN |
 
 ## Status codes
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| 400 `image_url 只接受 data:...` (data URIs only) | A URL was sent | Send a base64 data URI |
-| 400 `影像無法解碼` (cannot decode image) | Unsupported format such as HEIC, or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `image_url must be an inline data:...;base64, URI` | A URL was sent | Send a base64 data URI |
+| 400 `cannot decode image` | Unsupported format such as HEIC, or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
 | 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `sikadeer-ocr`, `hybrid-ocr` |
 | 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
-| 429 `OCR 佇列已滿` (queue full) | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
-| 503 `找不到模型資料夾` (model folder not found) | Weights not downloaded | [Download the weights](deploy-server.md#6-download-the-sikadeer-ocr-weights) and restart |
-| 503 `模型程序異常結束` (a model process exited) | Usually out of memory | Lower `OCR_WORKERS` and retry |
+| 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
+| 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
+| 503 `model weights not found` | Weights not downloaded | [Download the weights](deploy-server.md#6-download-the-sikadeer-ocr-weights) and restart |
+| 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_WORKERS` |
+| 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |
 | Every request is 503 and so is `/health/readiness` | The database is down | Start PostgreSQL; it recovers within seconds |
 
 ## Recognition results
@@ -46,6 +57,6 @@ Start from what you see. Messages from the scripts and the worker are in Traditi
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| `錯誤：工作目錄有本機變更` (local changes) | A tracked file was edited on the server | Look with `git status`; move machine settings to `settings.env`, commit other changes from a development machine |
-| `錯誤：遠端歷史與本機分岔` (histories diverged) | Local commits, or rewritten remote history | Resolve by hand |
-| `套用失敗，退回` (apply failed, rolling back) | The new version does not start | Read the logs, fix and push, then update again |
+| `error: the checkout has local changes` | A tracked file was edited on the server | Look with `git status`; move machine settings to `settings.env`, commit other changes from a development machine |
+| `error: local and remote histories diverged` | Local commits, or rewritten remote history | Resolve by hand |
+| `apply failed, rolling back` | The new version does not start or fails the smoke test | Read the logs, fix and push, then update again |

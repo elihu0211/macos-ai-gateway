@@ -1,6 +1,6 @@
-"""併發壓測：python bench.py <模型> <影像>... [-c 併發數] [-n 請求數]
+"""Load test. Usage: bench.py <model> <images>... [-c concurrency] [-n requests]
 
-在部署機上改 OCR_WORKERS 重啟後各跑一次，挑吞吐最高、p95 可接受的值。
+Change the OCR_* settings, restart, run again, and keep the highest throughput with an acceptable p95.
 """
 import argparse
 import asyncio
@@ -27,7 +27,7 @@ def data_uri(path):
 
 async def main():
     args = parser.parse_args()
-    # 不重送：被退回的請求要如實算在結果裡
+    # no retries: rejected requests must show up in the result
     client = AsyncOpenAI(
         base_url=os.environ.get("OCR_BASE_URL", "http://127.0.0.1:4000/v1"),
         api_key=os.environ["OCR_API_KEY"],
@@ -55,10 +55,10 @@ async def main():
     await asyncio.gather(*(one(i) for i in range(args.requests)))
     wall = time.perf_counter() - started
     latencies.sort()
-    print(f"併發 {args.concurrency}，請求 {args.requests}：{dict(outcomes)}，總時間 {wall:.1f}s")
+    print(f"concurrency {args.concurrency}, requests {args.requests}: {dict(outcomes)}, total {wall:.1f}s")
     if latencies:
         p50, p95 = (latencies[min(len(latencies) - 1, int(len(latencies) * q))] for q in (0.5, 0.95))
-        print(f"吞吐 {len(latencies) / wall * 60:.1f} 張/分，延遲 p50 {p50:.1f}s、p95 {p95:.1f}s")
+        print(f"throughput {len(latencies) / wall * 60:.1f} images/min, latency p50 {p50:.2f}s, p95 {p95:.2f}s")
 
 
 asyncio.run(main())

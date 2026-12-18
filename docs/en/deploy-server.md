@@ -10,6 +10,8 @@ Commands run in zsh, the macOS default. Everything except steps 1 and 2 works ov
 
 In System Settings → General → Sharing, turn on **Remote Login** (SSH) and **Screen Sharing**.
 
+Under General → Software Update → Automatic updates, turn off **Install macOS updates**: an unattended restart leaves the services waiting for a login. Update in a maintenance window instead.
+
 Keep the machine awake and power it on after an outage (`autorestart` exists on desktop models only):
 
 ```bash
@@ -55,21 +57,37 @@ brew install uv postgresql@18 node
 brew services start postgresql@18
 ```
 
-Homebrew's PostgreSQL accepts local connections without a password (`trust`). On a shared machine switch to `scram-sha-256`; the superuser then needs a password too.
+Homebrew's PostgreSQL accepts local connections without a password (`trust`). On a machine others can log in to, require passwords: set one for yourself, store it in `~/.pgpass`, then change `trust` to `scram-sha-256` in `pg_hba.conf`. `setup.sh` reads `~/.pgpass`.
+
+```bash
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+```
+
+```bash
+psql -d postgres -c '\password'
+```
+
+```bash
+read -rs "PW?Same password again: " && echo && printf '*:*:*:%s:%s\n' "$USER" "$PW" >> ~/.pgpass && chmod 600 ~/.pgpass; unset PW
+```
+
+```bash
+sed -i '' -E 's/trust$/scram-sha-256/' /opt/homebrew/var/postgresql@18/pg_hba.conf && brew services restart postgresql@18
+```
 
 ## 5. Get the code and build
 
 ```bash
-git clone https://github.com/elihu0211/macos-ocr-gateway.git ~/macos-ocr-gateway
+git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 ```
 
 Do not put it in `~/Documents`, `~/Desktop` or `~/Downloads`; launchd services cannot read those.
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/setup.sh
+cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-It installs from the lockfiles, creates four Keychain items and the `litellm` database, and ends with `完成。` (done). It is safe to run again; existing keys and data are kept.
+It installs from the lockfiles, creates four Keychain items and the `litellm` database, and ends with `Done.` It is safe to run again; existing keys and data are kept.
 
 **Save the salt key in your password manager now.** Without it, model credentials stored in the database cannot be decrypted:
 
@@ -88,11 +106,11 @@ read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_
 About 2.5 GB. Keep `--revision` pinned: `barbet/` in the weights repository contains Python code that runs on load.
 
 ```bash
-cd ~/macos-ocr-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
+cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run --project services/ocr hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
 ```
 
 ```bash
-cd ~/macos-ocr-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
+cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
 ```
 
 Every line should say `OK`. If another machine already has the weights, just copy `models/sikadeer-ocr`.
@@ -102,25 +120,19 @@ Every line should say `OK`. If another machine already has the weights, just cop
 With the account logged in to the desktop:
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh install
+cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
 The first start loads the models. Wait a minute or two, then:
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh status
+cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`worker` and `gateway` should be `running` and `readiness` should say `healthy`; `backup` not running is normal.
+`ocr` and `gateway` should be `running`, the OCR health should show `"status":"ok"` and `"model":"ready"`, and readiness `healthy`; `backup` not running is normal. In the health output, `slots` is the number of processes: 3 for `model` on a 48 GB machine.
 
 ```bash
-curl -s http://127.0.0.1:8001/health
-```
-
-`workers` is the number of model processes; 3 on a 48 GB machine.
-
-```bash
-grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ocr-gateway/worker.log
+grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 ```
 
 One line per model process, each ending in `on mps`.
@@ -139,39 +151,73 @@ The user is `admin`; read the password on the server:
 security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 ```
 
-Under **Virtual Keys**, create one key per caller with its models, budget and expiry. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
+Under **Virtual Keys**, create one key per caller with its models, budget, rate limit and expiry. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
 
 ## 9. Send a test image
 
-Put an image named `sample.png` on the server:
-
 ```bash
-cd ~/macos-ocr-gateway && read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
+cd ~/macos-ai-gateway && read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
 ```
 
 ```bash
-uv run --group client python client.py hybrid-ocr sample.png
+uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
 ```
 
-## 10. Open it to the LAN (if needed)
+## 10. Let other machines in
 
-The gateway listens on localhost only. To let the LAN call it directly:
+The gateway listens on loopback only. Skip this step if every caller runs on the server. Otherwise put TLS in front of it:
+
+| | Caddy (bundled) | Cloudflare Tunnel |
+| :--- | :--- | :--- |
+| Reach | LAN or VPN | Internet, no open ports |
+| Certificate | Caddy's own authority; callers must trust its root | Public, nothing to install |
+| Path of the data | Stays on your network | Passes through Cloudflare and is decrypted there |
+| Limits | Your own (32 MB) | 100 MB upload on Free and Pro, 125 s to answer ([Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), checked 2026-12) |
+
+One of the two is enough: with Cloudflare Tunnel you do not need Caddy.
+
+### Caddy, for a LAN
 
 ```bash
-mkdir -p "$HOME/Library/Application Support/macos-ocr-gateway" && echo 'GATEWAY_HOST=0.0.0.0' >> "$HOME/Library/Application Support/macos-ocr-gateway/settings.env"
+brew install caddy
 ```
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh restart
+mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOSTNAME=$(scutil --get LocalHostName).local" >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
 ```
 
-Keys, passwords and images then cross the LAN as plain HTTP. Use it only on a network you trust, and never expose it to the internet. Callers use `http://server-address:4000/v1` as `base_url`.
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh install
+```
+
+Copy `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` to each caller and trust it there. Callers use `https://<name>.local/v1`. Check from the server:
+
+```bash
+curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
+```
+
+Only the calling and health paths are open to everyone. The Admin UI and management routes answer 403 unless the source is in `PROXY_ADMIN_RANGES`; keep using the SSH tunnel, or add your computer's address.
+
+### Cloudflare Tunnel, for the internet
+
+Create the tunnel and its DNS name as in [Cloudflare's guide](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/), then copy `deploy/cloudflared.example.yml`, set your hostname, and run `cloudflared` with it. The example publishes only the calling paths, so the Admin UI stays off the internet. Tell the gateway there is a proxy on this machine:
+
+```bash
+mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOCAL_PROXY=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+```
+
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh restart
+```
+
+Callers use `https://your-hostname/v1`. Give every caller its own key with a rate limit: the endpoint is now reachable by anyone.
 
 ## 11. Acceptance
 
 | Check | Passes when |
 | :--- | :--- |
-| Reboot and recover as chosen in step 2 | `scripts/service.sh status` shows both services `running` |
+| Reboot and recover as chosen in step 2 | `scripts/service.sh status` shows every service `running` |
 | `scripts/backup.sh` | It prints the backup file path |
-| Run all three models on your real documents | The error rate is acceptable (the [evaluation](evaluation.md) numbers do not represent your documents) |
-| [Load test](operations.md#tune-concurrency) | You have settled on `OCR_WORKERS` |
+| Run the models on your real documents | The error rate is acceptable (the [evaluation](ocr-evaluation.md) numbers do not represent your documents) |
+| A call from another machine, if step 10 applies | It succeeds over `https://`, and `/ui` is refused |
+| [Load test](operations.md#tune-concurrency) | You have settled on the process counts |

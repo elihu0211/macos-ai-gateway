@@ -2,90 +2,113 @@
 
 [English](../en/api.md) · **繁體中文**
 
-給呼叫端開發者。介面相容 OpenAI 的 Chat Completions，任何 OpenAI SDK 指到 `http://<主機>:4000/v1` 即可。模型怎麼選見[模型選擇](models.md)。
+給寫呼叫端程式的人。介面是 OpenAI 相容的 Chat Completions：任何 OpenAI SDK 指向 `<base>/v1` 即可，在伺服器本機是 `http://127.0.0.1:4000`，其他機器用[對外公開](deploy-server.md#10-讓其他機器連入)的 `https://` 位址。OCR 用哪個模型見[模型怎麼選](ocr-models.md)。
 
 ## 端點
 
 | 位址 | 路徑 | 金鑰 | 說明 |
 | :--- | :--- | :--- | :--- |
-| 閘道 `:4000` | `POST /v1/chat/completions` | 要 | OCR |
+| 閘道 `:4000` | `POST /v1/chat/completions` | 要 | 推論 |
 | | `GET /v1/models` | 要 | 這把金鑰可用的模型 |
-| | `/ui` | 帳號密碼 | 管理介面 |
-| | `GET /health/readiness` | 免 | 含資料庫連線狀態 |
-| | `GET /health/liveliness` | 免 | 程序是否活著 |
-| worker `127.0.0.1:8001` | `GET /health` | 免 | `{"workers", "queue", "pending"}` |
-| | `POST /v1/chat/completions` | 免 | 只供閘道與本機除錯 |
+| | `/ui` | 帳密 | 管理介面 |
+| | `GET /health/readiness` | 否 | 含資料庫狀態 |
+| | `GET /health/liveliness` | 否 | 行程是否活著 |
+| OCR 服務 `127.0.0.1:8001` | `GET /health` | 否 | 工作程序與佇列；有一組啟動失敗回 503 |
+| | `POST /v1/chat/completions` | 否 | 只給閘道與本機除錯 |
 
-金鑰放在 `Authorization: Bearer <虛擬金鑰>`。虛擬金鑰在管理介面的 Virtual Keys 發，可限定模型、預算與期限。
+金鑰放 `Authorization: Bearer <虛擬金鑰>`。虛擬金鑰在管理介面的 **Virtual Keys** 建立，可限定模型、預算、速率與到期日。
+
+### 服務健康狀態
+
+```json
+{"status": "ok", "vision": "ready", "model": "ready",
+ "lanes": {"vision": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
+           "model": {"slots": 3, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+ "merged_jobs": 0}
+```
+
+| 欄位 | 意義 |
+| :--- | :--- |
+| `vision`、`model` | `ready`、`loading`、`absent`（沒有權重）或 `failed` |
+| `slots`、`queue` | 工作程序數與可等待的位置 |
+| `pending`、`done`、`rejected` | 目前在服務內的數量；啟動以來完成與退回的數量 |
+| `seconds` | 單一工作的移動平均耗時 |
+| `merged_jobs` | 與別的請求共用一次模型呼叫的請求數 |
 
 ## 請求
 
-每個請求剛好一張影像，以 base64 data URI 放在 `image_url`；不代抓網址。
+每個請求恰好一張影像，以 base64 data URI 放在 `image_url`。不抓網址。
 
 | 欄位 | 值 | 作用 |
 | :--- | :--- | :--- |
-| `model` | `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` | 選引擎 |
+| `model` | `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` | 挑引擎 |
 | `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | 只有 `sikadeer-ocr` 使用 |
-| `response_format` | `{"type": "json_object"}` | `content` 改回 JSON 字串，見下 |
+| `response_format` | `{"type": "json_object"}` | `content` 改為 JSON 字串，見下 |
 | `stream` | 不支援 | `true` 回 400 |
 
-PNG、JPEG 這類 Pillow 能讀的格式都可以，HEIC 不行。EXIF 方向會先轉正。
+影像格式為 Pillow 可讀者（PNG、JPEG 等），不含 HEIC；會先依 EXIF 轉正。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
 
 ## 回應
 
-標準的 `chat.completion`：辨識結果在 `choices[0].message.content`。
+標準的 `chat.completion`，辨識結果在 `choices[0].message.content`。
 
-- `finish_reason` 是 `length` 代表模型輸出重複或超長，該頁要覆核。
-- `usage` 的 token 數一律是 0。
+- `finish_reason` 為 `length` 代表模型輸出重複或超長，該頁要人工看。
+- `usage` 的 token 數固定是 0。
 
-### `response_format` 為 `json_object`
+### `response_format` 為 `json_object` 時
 
-`content` 是一個 JSON 字串，解析後：
+`content` 是 JSON 字串，解開後：
 
 ```json
 {
-  "text": "台北市信義區清運紀錄\n重量230公斤 覆核完成",
+  "text": "Delivery note No.2026-1219\nWeight 230 kg, checked\n覆核完成",
   "lines": [
-    {"text": "台北市信義區清運紀錄", "confidence": 1.0, "bbox": [41, 47, 560, 100]},
-    {"text": "重量230公斤 覆核完成", "confidence": 0.3, "bbox": [39, 141, 620, 196]}
+    {"text": "Delivery note No.2026-1219", "confidence": 0.5, "bbox": [37, 44, 649, 98]},
+    {"text": "Weight 230 kg, checked", "confidence": 0.5, "bbox": [37, 142, 544, 199]},
+    {"text": "覆核完成", "confidence": 0.5, "bbox": [641, 143, 819, 191]}
   ],
   "engine": "apple-vision",
   "width": 900,
   "height": 240,
-  "seconds": 0.047
+  "seconds": 0.054
 }
 ```
 
-| 欄位 | 內容 | 哪些模型有 |
+| 欄位 | 內容 | 出現在 |
 | :--- | :--- | :--- |
 | `text`、`engine`、`width`、`height`、`seconds` | 全文、引擎、影像尺寸、耗時 | 全部 |
-| `lines[].text`、`confidence`、`bbox` | 行文字、Vision 信心、像素座標 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`hybrid-ocr` |
-| `lines[].vision_text`、`marked`、`agreement` | Vision 原讀值、分歧標記、兩個辨識器的一致度 | `hybrid-ocr` |
-| `lines[].stop`、`stop` | `eos` 正常；`cap`、`loop` 是解碼被截斷 | `hybrid-ocr`（兩者）、`sikadeer-ocr`（只有 `stop`） |
-| `status` | 結構化輸出的檢查結果，`invalid` 代表不合 schema | `sikadeer-ocr` 的非 `text` 任務 |
-| `fallback` | `whole-image`：Vision 沒找到任何行，改整圖辨識 | `hybrid-ocr` |
+| `lines[].text`、`confidence`、`bbox` | 單行文字、Vision 信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`hybrid-ocr` |
+| `lines[].vision_text`、`marked`、`agreement` | Vision 原讀法、分歧標記、兩種解碼的一致度 | `hybrid-ocr` |
+| `lines[].stop`、`stop` | `eos` 正常；`cap`、`loop` 代表被中止 | `hybrid-ocr`（兩者）、`sikadeer-ocr`（只有 `stop`） |
+| `status` | 結構化輸出的檢查結果，`invalid` 代表不符 schema | `sikadeer-ocr` 且 `task` 非 `text` |
+| `fallback` | `whole-image`：Vision 找不到任何行，改整張辨識 | `hybrid-ocr` |
 
-上例第二行讀對了，`confidence` 卻是 0.3：信心值不能當正確與否的門檻。
+上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
-`⟦…⟧` 是要人工覆核的地方：`hybrid-ocr` 是 `⟦解碼器|CTC⟧`，`kv` 是對不上的欄位值 `⟦值|?⟧`，`kv` 的 `bbox` 是 0–999 的相對座標。`sikadeer-ocr` 的 `text` 不加標記。
+`⟦…⟧` 是要人工核對的位置：`hybrid-ocr` 為 `⟦解碼器|CTC⟧`，`kv` 的欄位值對不上時為 `⟦值|?⟧`。`kv` 的 `bbox` 用 0 到 999 的相對座標。`sikadeer-ocr` 的 `text` 任務不帶標記。
 
 ## 錯誤
 
 ```json
-{"error": {"message": "...", "type": "...", "code": "400"}}
+{"error": {"message": "...", "type": "...", "code": "429"}}
 ```
 
-worker 的中文訊息經閘道轉出時，前後會加上 LiteLLM 的說明，例如 `litellm.BadRequestError: OpenAIException - 不支援 stream，請設 stream=false`。比對錯誤時看狀態碼，不要比對整串訊息。
+閘道會包一層服務的訊息，例如 `litellm.RateLimitError: RateLimitError: OpenAIException - queue full (1 jobs), retry later`。程式請用狀態碼判斷，不要比對訊息。
 
-| 狀態碼 | 意義 | 呼叫端怎麼做 |
+| 狀態 | 意義 | 呼叫端怎麼做 |
 | :--- | :--- | :--- |
-| 400 | 請求或影像有問題 | 修正請求，不要重送 |
+| 400 | 請求或影像有問題 | 修正後再送，不要重試 |
 | 401 | 金鑰無效 | 換金鑰 |
-| 403 | 金鑰沒有該模型權限，或模型名稱不存在 | 改名稱或金鑰設定 |
+| 403 | 金鑰不准用該模型，或模型名稱不存在 | 改模型名或金鑰權限 |
+| 413 | 請求或影像超過上限 | 送小一點的影像 |
 | 429 | 佇列已滿 | 退避後重送 |
-| 503 | 缺權重、模型程序重建中或資料庫中斷 | 稍後重送；持續發生找管理者 |
+| 503 | 缺權重、工作程序換新中、或資料庫不通 | 稍後重送；持續就找維運 |
 
-各狀況的原因與解法見[故障排除](troubleshooting.md#呼叫時的狀態碼)。
+直接呼叫服務時，未知模型回 404，請求格式錯誤回 422。
+
+服務在 429 帶 `Retry-After`，但閘道會改名為 `llm_provider-retry-after`，SDK 不認得，呼叫端因此用自己的退避節奏（查證於 2026-12）。經 Cloudflare Tunnel 時，超過 125 秒的請求以 524 結束。
+
+原因與解法見[故障排除](troubleshooting.md#呼叫時的狀態碼)。
 
 ## 範例
 
@@ -113,14 +136,14 @@ for line in json.loads(reply.choices[0].message.content)["lines"]:
     print(line["bbox"], line["confidence"], line["text"])
 ```
 
-`max_retries` 讓 SDK 在 429 時自動退避重送；單頁含排隊可能要數分鐘，`timeout` 要放寬。
+`max_retries` 讓 SDK 在 429 時自動退避重送；單頁含排隊可能要數分鐘，`timeout` 要放寬。用內附的 Caddy 時，讓客戶端信任它的根憑證：`SSL_CERT_FILE=root.crt python your_app.py`。
 
 ### PDF
 
-倉庫的 `client.py` 把 PDF 逐頁渲染成影像再送出：
+`client.py` 把 PDF 逐頁渲染成影像送出：
 
 ```bash
-uv run --group client python client.py hybrid-ocr document.pdf
+uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr document.pdf
 ```
 
-有文字層的頁面直接取字就好，不必送 OCR。
+已有文字層的頁面不需要 OCR。

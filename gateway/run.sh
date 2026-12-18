@@ -25,32 +25,28 @@ export LITELLM_TELEMETRY_DISABLED=true
 # the API reference and OpenAPI schema need no login, so they stay off unless asked for
 [ "${API_DOCS:-}" = true ] || export NO_DOCS=True NO_OPENAPI=True
 
-# PUBLIC_URL is the https:// address callers use when something on this machine publishes the gateway
-# (Cloudflare Tunnel, or the bundled Caddy, which fills it in from PROXY_HOSTNAME).
-if [ -z "${PUBLIC_URL:-}" ] && [ -n "${PROXY_HOSTNAME:-}" ]; then
-  port="${PROXY_PORT:-443}"
-  [ "$port" = 443 ] && port="" || port=":$port"
-  PUBLIC_URL="https://$PROXY_HOSTNAME$port"
-fi
-# tells LiteLLM the public origin is HTTPS, so its session cookies are marked Secure
-[ -z "${PUBLIC_URL:-}" ] || export PROXY_BASE_URL="$PUBLIC_URL"
+# A proxy on this machine (the bundled Caddy, or cloudflared) may forward to the gateway: it is then the
+# peer, so trust the client address and protocol it forwards. PROXY_HOSTNAME implies it.
+[ -z "${PROXY_HOSTNAME:-}" ] || TRUST_LOCAL_PROXY=true
+# PROXY_BASE_URL is deliberately not set: it would send a login made over an SSH tunnel to the public
+# address. The forwarded protocol alone already marks cookies Secure behind TLS.
 
 # Two settings can only be given in the config file. Write an adjusted copy to var/ so that the
 # version controlled file stays untouched.
 #   DISABLE_ENV_LOGIN  retires the shared admin account once personal ones exist
-#   PUBLIC_URL         a local proxy is now the peer, so trust the client address it forwards
+#   TRUST_LOCAL_PROXY  see above
 config=gateway/config.yaml
-if [ "${DISABLE_ENV_LOGIN:-}" = true ] || [ -n "${PUBLIC_URL:-}" ]; then
+if [ "${DISABLE_ENV_LOGIN:-}" = true ] || [ "${TRUST_LOCAL_PROXY:-}" = true ]; then
   mkdir -p var
-  awk -v nologin="${DISABLE_ENV_LOGIN:-}" -v proxied="${PUBLIC_URL:-}" '
-    proxied != "" && /^  trusted_proxy_ranges:/ { print "  trusted_proxy_ranges: [\"127.0.0.1/32\"]"; next }
+  awk -v nologin="${DISABLE_ENV_LOGIN:-}" -v proxied="${TRUST_LOCAL_PROXY:-}" '
+    proxied == "true" && /^  trusted_proxy_ranges:/ { print "  trusted_proxy_ranges: [\"127.0.0.1/32\"]"; next }
     { print }
     nologin == "true" && /^general_settings:$/ { print "  disable_env_credential_login: true" }
   ' "$config" >var/gateway.yaml
   config=var/gateway.yaml
   [ "${DISABLE_ENV_LOGIN:-}" != true ] || grep -q '^  disable_env_credential_login: true$' "$config" ||
     die "could not add disable_env_credential_login"
-  [ -z "${PUBLIC_URL:-}" ] || grep -q '^  trusted_proxy_ranges: \["127.0.0.1/32"\]$' "$config" ||
+  [ "${TRUST_LOCAL_PROXY:-}" != true ] || grep -q '^  trusted_proxy_ranges: \["127.0.0.1/32"\]$' "$config" ||
     die "could not set trusted_proxy_ranges"
 fi
 

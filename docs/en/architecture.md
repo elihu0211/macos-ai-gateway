@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/architecture.md)
 
-For people who maintain or evaluate this service: how the parts connect, how a request travels, and why it is built this way. To install it, see [Server deployment](deploy-server.md); request fields are in the [API reference](api.md) and settings in [Configuration](configuration.md).
+For people who maintain or evaluate this gateway: how the parts connect, how a request travels, and why it is built this way. To install it, see [Server deployment](deploy-server.md); request fields are in the [API reference](api.md) and settings in [Configuration](configuration.md).
 
 ## Components
 
@@ -14,39 +14,45 @@ config:
 flowchart LR
   C["Client<br/>OpenAI SDK"]
   A["Admin browser"]
-  subgraph gw["Gateway: LiteLLM Proxy (port 4000)"]
+  E["Caddy or Cloudflare Tunnel<br/>optional, TLS"]
+  subgraph gw["Gateway: LiteLLM Proxy, port 4000"]
     L["Check key and model access<br/>record usage"]
     U["Admin UI"]
   end
-  subgraph wk["OCR worker: FastAPI (port 8001, localhost only)"]
-    W["Decode image, route by model"]
-    V["Apple Vision"]
-    Q["Shared queue<br/>429 when full"]
+  subgraph sv["OCR service, port 8001, loopback only"]
+    W["HTTP, limits, queues"]
+    V["Vision processes × N<br/>Apple Vision"]
     M["Model processes × N<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>keys, models, usage")]
-  C --> L
+  C --> E --> L
   A --> U
   L --> D
   U --> D
   L --> W
   W -->|"apple-vision, hybrid-ocr line boxes"| V
-  W -->|"sikadeer-ocr, hybrid-ocr lines"| Q
-  Q --> M
+  W -->|"sikadeer-ocr, hybrid-ocr lines"| M
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
-  style wk fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
 
-Only the gateway faces clients. The worker has no authentication and is protected by listening on localhost.
+Only the gateway faces callers. Services have no authentication and are protected by listening on loopback.
 
 | Component | Does | Does not | In the repository |
 | :--- | :--- | :--- | :--- |
-| LiteLLM Proxy | Keys, permissions, usage, Admin UI | OCR | `litellm_config.yaml`, `gateway/`, `scripts/run-gateway.sh` |
-| Worker front end | HTTP, image decoding, Apple Vision, reading order, queue | Model inference | `worker.py` |
-| Model processes | Each loads one SikaDeer-OCR and handles one job at a time | HTTP | `engine.py` |
-| PostgreSQL | Gateway state | Images and recognized text (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
+| LiteLLM Proxy | Keys, permissions, usage, Admin UI | Inference | `gateway/` |
+| Service front end | HTTP, size limits, admission, queues, supervising workers | Recognition | `services/ocr/worker.py`, `lib/aigw/queueing.py` |
+| Vision processes | Decode images, run Apple Vision, order lines | HTTP | `services/ocr/vision.py` |
+| Model processes | Each holds one SikaDeer-OCR | HTTP | `services/ocr/engine.py` |
+| PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
-Also: `scripts/service.sh` manages the launchd services, `scripts/update.sh` deploys, and `client.py` and `bench.py` are client-side tools.
+```text
+gateway/          LiteLLM configuration and launcher
+services/<name>/  one model service each: code, dependencies, port, smoke test
+lib/aigw/         queueing shared by services
+scripts/          setup, services, update, backup, TLS proxy
+deploy/           Caddy and Cloudflare Tunnel configuration
+```
 
 ## Deployment on the server
 
@@ -56,33 +62,33 @@ config:
   look: neo
 ---
 flowchart TB
-  R["GitHub repository<br/>code, config, lockfiles, services"]
-  subgraph lan["Client machines"]
+  R["GitHub repository<br/>code, config, lockfiles"]
+  subgraph lan["Callers"]
     C["Application"]
-    A["Admin (SSH tunnel)"]
+    A["Admin over SSH tunnel"]
   end
-  subgraph srv["Mac server (user logged in)"]
+  subgraph srv["Mac server, user logged in"]
     subgraph ld["launchd LaunchAgents"]
-      G["gateway<br/>always on"]
-      W["worker<br/>always on"]
+      P["proxy, optional<br/>Caddy"]
+      G["gateway"]
+      S["one per service<br/>ocr"]
       B["backup<br/>daily 03:30"]
     end
-    P[("PostgreSQL<br/>brew services")]
+    DB[("PostgreSQL<br/>brew services")]
     K["Login Keychain<br/>four secrets"]
-    F["models/ weights<br/>logs/, backups/"]
+    F["models/, logs/, backups/"]
     H["GPU (Metal)<br/>Neural Engine"]
   end
   R -->|"update.sh: pulled when you run it"| srv
-  C -->|"port 4000"| G
+  C -->|"HTTPS"| P
+  P --> G
   A -->|"port 4000 /ui"| G
-  G --> W
-  G --> P
-  B --> P
+  G --> S
+  G --> DB
+  B --> DB
   G --> K
-  B --> K
-  W --> F
-  B --> F
-  W --> H
+  S --> F
+  S --> H
   style lan fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
   style srv fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style ld fill:transparent,stroke:#10b981,stroke-width:1.5px,stroke-dasharray: 5 5
@@ -100,53 +106,68 @@ config:
 sequenceDiagram
   autonumber
   participant C as Client
-  participant L as LiteLLM
-  participant D as PostgreSQL
-  participant W as Worker
+  participant L as Gateway
+  participant S as OCR service
+  participant V as Vision process
   participant M as Model process
   C->>L: Image (data URI) and virtual key
-  L->>D: Check key and model access
-  L->>W: Forward request
-  W->>W: Apple Vision finds lines, merge neighbours
-  alt Queue has room
-    W->>M: Line crops (one batch)
-    M-->>W: Text and agreement per line
-    W-->>L: Result in reading order
-    L->>D: Status and duration, no content
+  L->>L: Check key and model access
+  L->>S: Forward request
+  alt A place is free in both queues
+    S->>V: Image
+    V-->>S: Line crops
+    S->>M: Crops, merged with other waiting requests
+    M-->>S: Text and agreement per line
+    S-->>L: Result in reading order
     L-->>C: OpenAI-format reply
-  else Queue full
-    W-->>L: 429 with Retry-After
+  else A queue is full
+    S-->>L: 429
     L-->>C: 429
-    Note over C: OpenAI SDK backs off and retries
+    Note over C: The OpenAI SDK backs off and retries
   end
 ```
 
-If the database is unreachable, step 2 fails and the gateway answers 503 instead of letting the request through.
+The gateway records status and duration, never content. If the database is unreachable, the key check fails and the gateway answers 503 instead of letting the request through.
 
 ## Design decisions
 
-Why there are three models and how the hybrid mode trades off is covered in [Choosing a model](models.md).
+Why OCR has three models is covered in [Choosing a model](ocr-models.md).
 
-### Concurrency: processes, a bounded queue, and rejection
+### Queueing
 
-The model reads one job at a time. N processes each load a copy and share one queue. The queue has a limit; when it is full the worker answers 429 at once so that callers back off, instead of piling up until they time out. Running the model in child processes also means that if the system kills one, the HTTP service survives and a new set of processes replaces it.
+- **Admission first.** A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
+- **Two lanes.** Vision jobs and model jobs queue separately, so a slow handwritten page does not block a printed one.
+- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or an out-of-memory kill takes down one job; that process is replaced and the HTTP service keeps answering.
+- **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
+- **Merging.** Line crops of `hybrid-ocr` requests that are waiting together go to the model in one call, up to `OCR_BATCH_LINES`. Whole images are not merged. The speed gain with the real weights has not been measured.
+- **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
 
-Requests are not batched together. The library only batches images whose resized grid is identical and the decoder cannot be left-padded, so pages of different sizes do not combine. The lines within one `hybrid-ocr` request are already batched.
+### Processes, not threads
 
-LiteLLM normally cools down a backend that failed. Each model here has a single backend, so a cooldown would reject everything; it is disabled.
+Apple Vision runs one recognition at a time inside a process, so more threads add nothing. Separate processes do (M4 Pro, 8 performance cores, synthetic page, Vision alone, checked 2026-12):
 
-### Memory: sized for the peak, not filled up
+| Vision processes | 1 | 2 | 4 | 6 | 8 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Pages per minute | 210 | 390 | 700 | 960 | 1160 |
 
-By default N is `(physical memory in GB − 16) ÷ 10`, between 1 and 4. One model process peaks around 9 GB (checked 2026-12); the reserved 16 GB covers the system, gateway, database and spikes. A 48 GB machine gets 3:
+Each process takes about 0.5 GB. The default is half the performance cores, which leaves the rest to the gateway, the database and decoding.
+
+### Pixels go to Vision directly
+
+Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
+
+### Memory: sized for the peak
+
+Model processes default to `(physical memory in GB − 16) ÷ 10`, between 1 and 4. One peaks around 9 GB (checked 2026-12). On a 48 GB machine:
 
 | Use | Approximate memory |
 | :--- | :--- |
 | 3 model processes | 27 GB |
+| Vision processes (about 0.5 GB each) | 3 GB |
 | LiteLLM gateway | 1.5 GB |
-| Worker front end (HTTP, Vision) | 0.6 GB |
-| System, PostgreSQL and headroom | about 19 GB left |
+| System, PostgreSQL and headroom | about 16 GB left |
 
-Memory is not the throughput bottleneck: all model processes share one GPU, so more processes do not guarantee more speed. **The throughput gain of several processes has not been measured with the real weights**; load test on the deployment machine as described in [Operations](operations.md#tune-concurrency). `apple-vision` gets no extra copies: it saturates at a concurrency of 2 (checked 2026-12).
+All model processes share one GPU, so more processes do not guarantee more speed. That gain has not been measured with the real weights; [load test](operations.md#tune-concurrency) on the deployment machine.
 
 ### Native, no containers
 
@@ -154,11 +175,11 @@ Linux containers on macOS run in a virtual machine and cannot use Metal or Apple
 
 ### LaunchAgent, not LaunchDaemon
 
-Secrets are in the user's login Keychain, so the services run as LaunchAgents in that user's session. The price is that someone must be logged in after a reboot; the server trade-off is in [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot).
+Secrets are in the user's login Keychain, so the services run as LaunchAgents in that user's session. Jobs are marked `Interactive`, without which launchd throttles their CPU and I/O, and may open 8192 files instead of 256. The price of an agent is that someone must be logged in after a reboot; see [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot).
 
 ### git is the source of truth, without a GitOps controller
 
-Code, configuration, lockfiles and service definitions are in git; machine differences live only in `settings.env`. A person runs `update.sh` on the server, and a failed update rolls back.
+Code, configuration, lockfiles and service definitions are in git; machine differences live only in `settings.env`. A person runs `update.sh` on the server. The update counts as good only after each service passes a real inference, and rolls back otherwise.
 
 | Approach | Used | Why |
 | :--- | :--- | :--- |
@@ -166,7 +187,9 @@ Code, configuration, lockfiles and service definitions are in git; machine diffe
 | Controllers such as Argo CD or Flux | No | They reconcile Kubernetes clusters |
 | Scheduled automatic pulls | No | Anything pushed to a public repository would run on the server |
 
-The OCR model definitions stay in `litellm_config.yaml`; the Admin UI is for keys, users and budgets.
+### TLS is a separate piece
+
+The gateway listens on loopback. Whatever faces other machines sits in front of it: the bundled Caddy for a LAN, or Cloudflare Tunnel for the internet. See [Let other machines in](deploy-server.md#10-let-other-machines-in).
 
 ### Dependency problems already handled
 
@@ -174,16 +197,17 @@ The OCR model definitions stay in `litellm_config.yaml`; the Admin UI is for key
 | :--- | :--- | :--- |
 | `/ui` returns 404 | The LiteLLM 1.114.x PyPI wheels ship without the Admin UI ([BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358), checked 2026-12) | Pin 1.113.7; `setup.sh` checks that the UI files exist |
 | Cannot connect to the database after a pip install | Prisma is not part of the `proxy` extra | Install `extra-proxy` too and run `prisma generate` |
-| Reporting views are not created | LiteLLM matches an English error message, but a Chinese-locale PostgreSQL replies in Chinese | Set `lc_messages = 'C'` on the `litellm` database only |
+| Reporting views are not created | LiteLLM matches an English error message, but a localized PostgreSQL replies in its own language | Set `lc_messages = 'C'` on the `litellm` database only |
 
 ## Security boundaries
 
 | Boundary | Measure |
 | :--- | :--- |
-| Network | Both services listen on `127.0.0.1` by default; only the gateway can be opened to the LAN, over plain HTTP |
+| Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
+| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true` |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Secrets | Kept in the Keychain, never written to files or process arguments |
 | Database | A dedicated non-superuser role; model credentials encrypted with the salt key |
-| Content | Images and results are not logged; usage records are kept 90 days |
-| Input | The worker accepts data URIs only and never fetches URLs |
+| Content | Inputs and results are not logged; usage records are kept 90 days |
+| Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

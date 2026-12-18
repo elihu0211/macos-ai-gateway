@@ -1,35 +1,41 @@
-# 來源：本倉庫的 worker.py、engine.py、litellm_config.yaml、scripts/（核對於 2026-12-18）
-# 重畫：uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-19)
+# Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: 一個請求怎麼走
 subtitle: （全部原生跑在一台 Apple Silicon Mac）
-footer: 影像與辨識結果不離開這台 Mac
+footer: 模型跑在自己的 Mac 上，輸入與結果不寫進紀錄
 bands:
   - color: blue
     name: 呼叫端
     rows:
       - - {id: app, at: [7, 15], text: [你的應用程式, 任何 OpenAI SDK]}
         - {id: admin, at: [27, 15], text: [管理者, 網頁瀏覽器]}
+  - color: orange
+    name: 入口
+    note: 選用
+    rows:
+      - - {id: entry, at: [7, 15], text: [Caddy 或 Cloudflare Tunnel, 給其他機器的 TLS]}
   - color: purple
     name: 閘道
     note: 4000 埠
     rows:
-      - - {id: gateway, at: [9, 23], strong: true, text: [LiteLLM Proxy + Admin UI, 金鑰 · 模型權限 · 用量紀錄]}
-        - {id: db, at: [37, 12], text: [PostgreSQL, 金鑰、模型、用量]}
+      - - {id: gateway, at: [7, 27], strong: true, text: [LiteLLM Proxy + Admin UI, 金鑰・模型權限・用量紀錄]}
+        - {id: db, at: [37, 12], text: [PostgreSQL, "金鑰、模型、用量"]}
   - color: teal
-    name: Worker
+    name: 服務
     note: 只聽本機
     rows:
-      - - {id: worker, at: [9, 23], text: [FastAPI worker, 解碼影像 · 依 model 分流]}
-        - {id: hybrid, at: [36, 13], callout: true, accent: 1, text: [hybrid-ocr, Vision 找行框, SikaDeer 逐行讀]}
+      - - {id: ocr, at: [7, 27], strong: true, text: [OCR 服務, 有界佇列・滿了回 429]}
+        - {id: next, at: [37, 12], callout: true, accent: 1, text: [下一個服務, 多一個資料夾]}
   - color: green
     name: 引擎
     rows:
-      - - {id: vision, at: [4, 16], text: [Apple Vision, macOS 內建]}
-        - {id: sika, at: [25, 23], strong: true, text: [SikaDeer-OCR × N, 多個模型程序共用一個佇列, 滿了回 429 · Metal GPU]}
+      - - {id: vision, at: [4, 18], text: [Apple Vision × N, 每個程序一份]}
+        - {id: sika, at: [26, 23], text: [SikaDeer-OCR × N, 模型程序・Metal GPU]}
 edges:
-  - {from: app, to: gateway, label: /v1}
+  - {from: app, to: entry, label: /v1}
+  - {from: entry, to: gateway}
   - {from: admin, to: gateway, label: /ui}
   - {from: gateway, to: db, arrow: both}
-  - {from: gateway, to: worker, weight: thick, label: "127.0.0.1:8001"}
-  - {from: worker.bottom, to: vision.top, label: apple-vision}
-  - {from: worker.bottom, to: sika.top, label: sikadeer-ocr}
+  - {from: gateway, to: ocr, weight: thick, label: "127.0.0.1:8001"}
+  - {from: ocr.bottom, to: vision.top, label: apple-vision}
+  - {from: ocr.bottom, to: sika.top, label: sikadeer-ocr}

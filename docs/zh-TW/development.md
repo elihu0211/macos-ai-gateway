@@ -2,27 +2,33 @@
 
 [English](../en/development.md) · **繁體中文**
 
-給要改這個專案的人。元件與程式檔的對應見[架構](architecture.md#元件)。在開發機做，伺服器只執行 `scripts/update.sh`。
+給要改這個專案或新增服務的人。元件與程式檔的對應見[架構](architecture.md#元件)。在開發機做，伺服器只執行 `scripts/update.sh`。
 
 ## 前景執行
 
-照[第一次跑起來](getting-started.md)建好環境後，兩個終端機各一支：
+照[快速上手](getting-started.md)建好環境後，兩個終端機各一支：
 
 ```bash
-scripts/run-worker.sh
+services/ocr/run.sh
 ```
 
 ```bash
-scripts/run-gateway.sh
+gateway/run.sh
 ```
 
-改了 Python 程式要重啟 worker。只測辨識邏輯時不必開閘道：
+改了 Python 程式要重啟服務。只測辨識邏輯時不必開閘道：
 
 ```bash
-OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --group client python client.py apple-vision samples/hello.png
+OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png
 ```
 
 ## 不用真權重測併發與排隊
+
+先跑排隊元件的測試（只用標準函式庫）：
+
+```bash
+python3 -m unittest discover -s tests
+```
 
 SikaDeer-OCR 倉庫的測試工具能產生隨機權重的小模型，結構與正式版相同、輸出是亂碼，足以驗排隊、429 與程序重建。在專案目錄執行：
 
@@ -35,24 +41,25 @@ git -C /tmp/sikadeer-src checkout efee55f0efcf879573e4a2f77547783ec98de104
 ```
 
 ```bash
-uv run python /tmp/sikadeer-src/tests/make_tiny_release.py /tmp/sikadeer-tiny
+uv run --project services/ocr python /tmp/sikadeer-src/tests/make_tiny_release.py /tmp/sikadeer-tiny
 ```
 
 ```bash
-SIKADEER_MODEL_DIR=/tmp/sikadeer-tiny OCR_WORKERS=3 OCR_QUEUE=2 scripts/run-worker.sh
+SIKADEER_MODEL_DIR=/tmp/sikadeer-tiny OCR_WORKERS=3 OCR_QUEUE=2 services/ocr/run.sh
 ```
 
-同時送超過 5 個 `sikadeer-ocr` 請求應看到 429；用 `kill -9` 結束一個模型程序，下一個請求回 503，再下一個恢復。`settings.env` 有同名設定時會蓋過指令列的值。
+同時送超過 5 個 `sikadeer-ocr` 請求應看到 429；每個模型程序的 PID 寫在它的 `SikaDeer-OCR loaded` 那行紀錄。閒置時用 `kill -9` 結束一個，它會被換掉、不影響任何請求；工作中結束，該請求回 503。`settings.env` 有同名設定時會蓋過指令列的值。
 
 ## 改完要驗什麼
 
-倉庫沒有自動化測試。依改動範圍手動驗：
+自動化測試只涵蓋排隊元件，其餘依改動範圍手動驗：
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
-| `worker.py`、`engine.py` | 三個模型各打一張；併發改動另照上一節 |
-| 排版順序、併框、裁切 | 用有標準答案的影像重量[辨識評測](evaluation.md)的數字 |
-| `litellm_config.yaml`、`gateway/` | `scripts/run-gateway.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入 |
+| `lib/aigw/` | 排隊測試 |
+| `worker.py`、`vision.py`、`engine.py` | 每個模型各打一張（`smoke.py 8001` 涵蓋 `apple-vision` 與 `hybrid-ocr`）；併發改動另照上一節 |
+| 排版順序、併框、裁切 | 用有標準答案的影像重量[OCR 實測](ocr-evaluation.md)的數字 |
+| `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經代理呼叫得通 |
 | `scripts/` | `bash -n` 檢查語法，再實際跑該腳本 |
 
 ## 升級 LiteLLM
@@ -71,20 +78,38 @@ scripts/backup.sh && scripts/setup.sh
 
 ## 升級 SikaDeer-OCR
 
-函式庫版本在 `pyproject.toml` 的 `rev`，權重版本在[部署指令](deploy-server.md#6-下載-sikadeer-ocr-權重)的 `--revision`，兩者分開釘。權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
+函式庫版本在 `services/ocr/pyproject.toml` 的 `rev`，權重版本在[部署指令](deploy-server.md#6-下載-sikadeer-ocr-權重)的 `--revision`，兩者分開釘。權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
 
 ```bash
-uv lock
+uv lock --project services/ocr
 ```
 
-換版後重量一次[辨識評測](evaluation.md)。
+換版後重量一次[OCR 實測](ocr-evaluation.md)。
 
-## 加一個辨識引擎
+## 加一個 OCR 引擎
 
-1. 在 `worker.py` 的 `MODELS` 加名稱，寫執行函式，在 `chat_completions` 分流。
-2. 回傳至少含 `text` 的 dict；吃 GPU 的工作交給 `infer()`，才會進同一個佇列。
-3. 在 `litellm_config.yaml` 的 `model_list` 加一筆。
-4. 更新 [API](api.md) 與[模型選擇](models.md)。
+1. 在 `services/ocr/worker.py` 的 `MODELS` 加名稱，寫執行函式，在 `chat_completions` 分流。
+2. 回傳至少含 `text` 的 dict。工作丟進其中一個程序池，先在對應車道佔一個位置。
+3. 在 `gateway/config.yaml` 的 `model_list` 加一筆。
+4. 更新 [API](api.md) 與[模型怎麼選](ocr-models.md)。
+
+## 新增服務
+
+一個服務就是 `services/` 下的一個資料夾，腳本靠 `service.env` 找到它。
+
+| 檔案 | 內容 |
+| :--- | :--- |
+| `service.env` | `PORT=8002`（沒人用的本機埠） |
+| `pyproject.toml`、`uv.lock` | 自己的相依，服務之間不互相弄壞 |
+| `run.sh` | 啟動在 `127.0.0.1:$PORT`；照抄 `services/ocr/run.sh` |
+| `worker.py` | `GET /health`（無法工作時回 503）與它提供的 OpenAI 相容端點 |
+| `smoke.py` | 接埠號參數，實際推論一次，失敗以非零結束 |
+
+入場控管與工作程序用 `lib/aigw/queueing.py` 的 `Lane` 與 `WorkerPool`。接著：
+
+1. 在 `gateway/config.yaml` 加它的模型，`api_base` 指向新埠號。
+2. 執行 `scripts/setup.sh` 與 `scripts/service.sh install`。
+3. 提供的路徑不是 chat completions（例如 `/v1/embeddings`）時，在 `deploy/Caddyfile` 與 Tunnel 設定加上該路徑。
 
 ## 發佈到伺服器
 

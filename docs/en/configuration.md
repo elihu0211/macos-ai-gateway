@@ -6,59 +6,75 @@ Settings, scripts, secrets and file locations. What callers see is in the [API r
 
 ## settings.env
 
-Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ocr-gateway/settings.env`, one `NAME=value` per line; run `scripts/service.sh restart` after changing it. Values here override environment variables of the same name.
+Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Values here override environment variables of the same name. Run `scripts/service.sh restart` after a change, or `install` after setting `PROXY_HOSTNAME`.
+
+### Gateway and access
 
 | Name | Default | Effect |
 | :--- | :--- | :--- |
-| `OCR_WORKERS` | From memory: `(GB − 16) ÷ 10`, 1 to 4 | Number of model processes |
-| `OCR_QUEUE` | 32 | Jobs that may wait while all processes are busy |
-| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision language order |
-| `SIKADEER_MODEL_DIR` | `models/sikadeer-ocr` | Where the weights are |
-| `GATEWAY_HOST` | `127.0.0.1` | Gateway listen address; `0.0.0.0` opens it to the LAN |
+| `GATEWAY_HOST` | `127.0.0.1` | Gateway listen address; `0.0.0.0` serves plain HTTP to the LAN |
+| `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
+| `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
+| `PROXY_PORT` | 443 | Caddy's port |
+| `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
+| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` or 32 | Largest request Caddy accepts |
+| `TRUST_LOCAL_PROXY` | unset | `true` when `cloudflared` or another proxy on this machine forwards to the gateway; `PROXY_HOSTNAME` implies it |
+| `API_DOCS` | unset | `true` serves the API reference and `/openapi.json` without login |
 | `DISABLE_ENV_LOGIN` | unset | `true` disables the shared bootstrap account |
 | `UI_USERNAME` | `admin` | Name of the bootstrap account |
 | `LITELLM_LOG` | `WARNING` | Gateway log level |
 | `PGPORT` | 5432 | PostgreSQL port; after changing it delete `LITELLM_DATABASE_URL` from the Keychain and run `setup.sh` again |
 
-## litellm_config.yaml
+### OCR service
 
-Shared by all machines and version controlled.
-
-| Key | Value | Effect |
+| Name | Default | Effect |
 | :--- | :--- | :--- |
-| `model_list` | Three models, all at `http://127.0.0.1:8001/v1` | Public model names; `api_key` is a placeholder |
-| `model_list[].litellm_params.timeout` | 600 (both SikaDeer models) | Time limit per request in seconds |
-| `general_settings.store_model_in_db` | `true` | Models and credentials can be added in the Admin UI |
-| `general_settings.store_prompts_in_spend_logs` | `false` | Records contain no images or results |
-| `general_settings.maximum_spend_logs_retention_period` | `90d` | How long usage records are kept |
-| `general_settings.trusted_proxy_ranges` | `[]` | No reverse proxy in front; login rate limits use the source address |
-| `router_settings.num_retries`, `litellm_settings.num_retries` | 0 | No retries; they would only repeat the same heavy work |
-| `router_settings.disable_cooldowns` | `true` | A backend is not paused after a failure |
-| `litellm_settings.turn_off_message_logging` | `true` | Logs contain no message content |
+| `OCR_WORKERS` | `(GB − 16) ÷ 10`, 1 to 4 | Model processes |
+| `OCR_QUEUE` | 32 | Model jobs that may wait |
+| `OCR_VISION_WORKERS` | Half the performance cores, 1 to 8 | Apple Vision processes |
+| `OCR_VISION_QUEUE` | 64 | Vision jobs that may wait |
+| `OCR_BATCH_LINES` | 32 | Line crops merged into one model call; 0 turns merging off |
+| `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
+| `OCR_MAX_BODY_MB` | 32 | Largest request |
+| `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
+| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order |
+| `SIKADEER_MODEL_DIR` | `models/sikadeer-ocr` | Where the weights are |
+
+## Files shared by all machines
+
+| File | Content |
+| :--- | :--- |
+| `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, usage records kept 90 days |
+| `services/<name>/service.env` | The service's loopback port |
+| `deploy/Caddyfile` | TLS, size limit, which paths are public |
+| `deploy/cloudflared.example.yml` | Ingress rules to copy for Cloudflare Tunnel |
 
 ## Scripts
 
 | Command | What it does |
 | :--- | :--- |
-| `scripts/setup.sh` | Installs from lockfiles, creates secrets and the database; safe to repeat |
-| `scripts/service.sh install` | Writes and starts three LaunchAgents |
-| `scripts/service.sh status` | Service states and gateway readiness |
-| `scripts/service.sh restart` | Restarts worker and gateway |
+| `scripts/setup.sh` | Installs gateway and services from lockfiles, creates secrets and the database; safe to repeat |
+| `scripts/service.sh install` | Writes and starts the LaunchAgents |
+| `scripts/service.sh status` | Job states, service health and gateway readiness |
+| `scripts/service.sh restart` | Restarts the running jobs |
 | `scripts/service.sh uninstall` | Removes the LaunchAgents |
-| `scripts/update.sh` | Pulls, backs up, applies, health checks, rolls back on failure |
+| `scripts/update.sh` | Pulls, backs up, applies, runs smoke tests, rolls back on failure |
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
-| `scripts/run-worker.sh`, `scripts/run-gateway.sh` | Foreground runs for debugging |
-| `bench.py` | Load test: `python bench.py <model> <images>... -c concurrency -n requests` |
-| `client.py` | Example client: `python client.py <model> <image or PDF> [task]` |
+| `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
+| `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
+| `services/<name>/smoke.py <port>` | One real inference per engine |
+| `services/ocr/bench.py` | Load test: `bench.py <model> <images>... -c concurrency -n requests` |
+| `services/ocr/client.py` | Example client: `client.py <model> <image or PDF> [task]` |
 
-`bench.py` and `client.py` read `OCR_API_KEY` (required) and `OCR_BASE_URL` (default `http://127.0.0.1:4000/v1`).
+`bench.py` and `client.py` need the `client` dependency group (`uv run --project services/ocr --group client python …`) and read `OCR_API_KEY` (required) and `OCR_BASE_URL` (default `http://127.0.0.1:4000/v1`).
 
 ## Ports
 
 | Port | Service | Listens on |
 | :--- | :--- | :--- |
+| 443 | Caddy, when enabled | All interfaces |
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
-| 8001 | OCR worker | Always `127.0.0.1` |
+| 8001 | OCR service | Always `127.0.0.1` |
 | 5432 | PostgreSQL | As configured in PostgreSQL |
 
 ## Keychain items
@@ -75,9 +91,10 @@ Shared by all machines and version controlled.
 
 | Path | Content |
 | :--- | :--- |
-| `~/macos-ocr-gateway/` | Code and configuration (git) |
-| `~/macos-ocr-gateway/models/` | Weights, not in version control |
-| `~/macos-ocr-gateway/var/` | Files generated at run time, not in version control |
-| `~/Library/Application Support/macos-ocr-gateway/` | `settings.env`, `backups/` |
-| `~/Library/Logs/macos-ocr-gateway/` | Service logs; rotated above 20 MB by the backup job |
-| `~/Library/LaunchAgents/local.macos-ocr-gateway.*.plist` | Service definitions generated by `service.sh` |
+| `~/macos-ai-gateway/` | Code and configuration (git) |
+| `~/macos-ai-gateway/models/` | Weights, not in version control |
+| `~/macos-ai-gateway/var/` | Files generated at run time, not in version control |
+| `~/Library/Application Support/macos-ai-gateway/` | `settings.env`, `backups/` |
+| `~/Library/Logs/macos-ai-gateway/` | One log per job; rotated above 20 MB by the backup job |
+| `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | Job definitions generated by `service.sh` |
+| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | Root certificate callers must trust when Caddy is used |

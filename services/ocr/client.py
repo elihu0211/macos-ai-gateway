@@ -1,4 +1,4 @@
-"""用法：python client.py <模型> <影像或 PDF> [task]"""
+"""Example client. Usage: client.py <model> <image or PDF> [task]"""
 import base64
 import io
 import mimetypes
@@ -7,17 +7,20 @@ import sys
 
 from openai import OpenAI
 
+if len(sys.argv) < 3:
+    sys.exit(__doc__)
+
 client = OpenAI(
     base_url=os.environ.get("OCR_BASE_URL", "http://127.0.0.1:4000/v1"),
     api_key=os.environ["OCR_API_KEY"],
-    # 佇列滿時閘道回 429，SDK 會退避後重送；單頁含排隊可能要數分鐘
+    # a full queue answers 429, so let the SDK back off and retry; a page may wait minutes in the queue
     max_retries=8,
     timeout=600,
 )
 
 
 def pages(path):
-    """回傳 data URI；PDF 逐頁渲染成 PNG（有文字層的頁應直接取字，不必走這裡）。"""
+    """Data URIs. A PDF is rendered page by page (pages with a text layer do not need OCR)."""
     if path.lower().endswith(".pdf"):
         import pypdfium2
 

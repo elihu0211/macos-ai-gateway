@@ -2,82 +2,99 @@
 
 [English](../en/configuration.md) · **繁體中文**
 
-設定項、腳本、金鑰與檔案位置。呼叫端看到的介面在 [API](api.md)。
+設定值、腳本、密鑰與檔案位置。呼叫端看得到的部分見 [API](api.md)。
 
 ## settings.env
 
-這台機器專屬的設定，不進版控。位置 `~/Library/Application Support/macos-ocr-gateway/settings.env`，一行一個 `名稱=值`，改完執行 `scripts/service.sh restart`。這裡的值會蓋過同名的環境變數。
+本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。這裡的值優先於同名環境變數。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 則執行 `install`。
+
+### 閘道與存取
 
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
-| `OCR_WORKERS` | 依記憶體：`(GB − 16) ÷ 10`，1 到 4 | 模型程序數 |
-| `OCR_QUEUE` | 32 | 模型程序全在忙時最多排幾件 |
-| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 的語言順序 |
-| `SIKADEER_MODEL_DIR` | `models/sikadeer-ocr` | 權重位置 |
-| `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 開給區網 |
-| `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的啟動帳號 |
-| `UI_USERNAME` | `admin` | 啟動帳號名稱 |
-| `LITELLM_LOG` | `WARNING` | 閘道日誌層級 |
-| `PGPORT` | 5432 | PostgreSQL 埠；改動後要刪掉 Keychain 的 `LITELLM_DATABASE_URL`，重跑 `setup.sh` |
+| `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 以明文 HTTP 開給區網 |
+| `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
+| `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
+| `PROXY_PORT` | 443 | Caddy 的埠 |
+| `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
+| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 或 32 | Caddy 接受的最大請求 |
+| `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
+| `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
+| `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
+| `UI_USERNAME` | `admin` | 初始帳號名稱 |
+| `LITELLM_LOG` | `WARNING` | 閘道紀錄層級 |
+| `PGPORT` | 5432 | PostgreSQL 埠；改了要刪掉 Keychain 的 `LITELLM_DATABASE_URL` 再跑 `setup.sh` |
 
-## litellm_config.yaml
+### OCR 服務
 
-所有機器共用，進版控。
-
-| 鍵 | 值 | 作用 |
+| 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
-| `model_list` | 三個模型，都指到 `http://127.0.0.1:8001/v1` | 對外的模型名稱；`api_key` 是佔位值 |
-| `model_list[].litellm_params.timeout` | 600（兩個 SikaDeer 模型） | 單次請求上限秒數 |
-| `general_settings.store_model_in_db` | `true` | 管理介面可新增模型與憑證 |
-| `general_settings.store_prompts_in_spend_logs` | `false` | 紀錄不含影像與辨識結果 |
-| `general_settings.maximum_spend_logs_retention_period` | `90d` | 用量紀錄保留期間 |
-| `general_settings.trusted_proxy_ranges` | `[]` | 前面沒有反向代理，登入限速依來源位址 |
-| `router_settings.num_retries`、`litellm_settings.num_retries` | 0 | 失敗不重送，重送只會重跑同樣的重運算 |
-| `router_settings.disable_cooldowns` | `true` | 後端失敗後不暫停使用 |
-| `litellm_settings.turn_off_message_logging` | `true` | 日誌不含訊息內容 |
+| `OCR_WORKERS` | `(GB − 16) ÷ 10`，1 到 4 | 模型程序數 |
+| `OCR_QUEUE` | 32 | 可等待的模型工作數 |
+| `OCR_VISION_WORKERS` | 效能核心數的一半，1 到 8 | Apple Vision 程序數 |
+| `OCR_VISION_QUEUE` | 64 | 可等待的 Vision 工作數 |
+| `OCR_BATCH_LINES` | 32 | 併成一次模型呼叫的行裁圖上限；0 關閉併批 |
+| `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
+| `OCR_MAX_BODY_MB` | 32 | 請求上限 |
+| `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
+| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序 |
+| `SIKADEER_MODEL_DIR` | `models/sikadeer-ocr` | 權重位置 |
+
+## 各機器共用的檔案
+
+| 檔案 | 內容 |
+| :--- | :--- |
+| `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、用量留 90 天 |
+| `services/<name>/service.env` | 服務的本機埠號 |
+| `deploy/Caddyfile` | TLS、大小上限、哪些路徑公開 |
+| `deploy/cloudflared.example.yml` | Cloudflare Tunnel 的 ingress 規則範本 |
 
 ## 腳本
 
-| 指令 | 作用 |
+| 指令 | 做什麼 |
 | :--- | :--- |
-| `scripts/setup.sh` | 依鎖檔安裝、產生金鑰、建資料庫；可重複執行 |
-| `scripts/service.sh install` | 寫入並啟動三個 LaunchAgent |
-| `scripts/service.sh status` | 服務狀態與閘道 readiness |
-| `scripts/service.sh restart` | 重啟 worker 與 gateway |
+| `scripts/setup.sh` | 依 lockfile 安裝閘道與服務、建密鑰與資料庫；可重跑 |
+| `scripts/service.sh install` | 寫入並啟動各 LaunchAgent |
+| `scripts/service.sh status` | 工作狀態、服務健康與閘道 readiness |
+| `scripts/service.sh restart` | 重啟運行中的工作 |
 | `scripts/service.sh uninstall` | 移除 LaunchAgent |
-| `scripts/update.sh` | 拉取、備份、套用、健康檢查、失敗退回 |
-| `scripts/backup.sh` | 備份資料庫、清理舊備份與大日誌 |
-| `scripts/run-worker.sh`、`scripts/run-gateway.sh` | 前景執行，除錯用 |
-| `bench.py` | 併發壓測：`python bench.py <模型> <影像>... -c 併發 -n 請求數` |
-| `client.py` | 呼叫範例：`python client.py <模型> <影像或 PDF> [task]` |
+| `scripts/update.sh` | 拉新版、備份、套用、冒煙測試，失敗退回 |
+| `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
+| `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
+| `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
+| `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
+| `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
+| `services/ocr/client.py` | 呼叫範例：`client.py <模型> <影像或 PDF> [task]` |
 
-`bench.py` 與 `client.py` 讀環境變數 `OCR_API_KEY`（必填）與 `OCR_BASE_URL`（預設 `http://127.0.0.1:4000/v1`）。
+`bench.py`、`client.py` 需要 `client` 相依群組（`uv run --project services/ocr --group client python …`），讀 `OCR_API_KEY`（必填）與 `OCR_BASE_URL`（預設 `http://127.0.0.1:4000/v1`）。
 
 ## 埠
 
 | 埠 | 服務 | 監聽 |
 | :--- | :--- | :--- |
-| 4000 | LiteLLM Proxy 與 Admin UI | `GATEWAY_HOST` |
-| 8001 | OCR worker | 固定 `127.0.0.1` |
-| 5432 | PostgreSQL | 由 PostgreSQL 設定決定 |
+| 443 | Caddy（啟用時） | 所有介面 |
+| 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
+| 8001 | OCR 服務 | 固定 `127.0.0.1` |
+| 5432 | PostgreSQL | 依 PostgreSQL 設定 |
 
 ## Keychain 項目
 
-| 名稱 | 由誰產生 | 用途 |
+| 名稱 | 誰建立 | 用途 |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | 管理 API |
-| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的模型憑證；要另外備份 |
-| `LITELLM_UI_PASSWORD` | `setup.sh` | 啟動帳號密碼 |
+| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的模型憑證；另外備份 |
+| `LITELLM_UI_PASSWORD` | `setup.sh` | 初始帳號密碼 |
 | `LITELLM_DATABASE_URL` | `setup.sh` | 資料庫連線字串 |
-| `HF_TOKEN` | 人 | 只在下載權重時用 |
+| `HF_TOKEN` | 你自己 | 只有下載權重時用 |
 
 ## 檔案位置
 
 | 路徑 | 內容 |
 | :--- | :--- |
-| `~/macos-ocr-gateway/` | 程式與設定（git） |
-| `~/macos-ocr-gateway/models/` | 權重，不進版控 |
-| `~/macos-ocr-gateway/var/` | 執行時產生的檔案，不進版控 |
-| `~/Library/Application Support/macos-ocr-gateway/` | `settings.env`、`backups/` |
-| `~/Library/Logs/macos-ocr-gateway/` | 服務日誌，超過 20 MB 由備份工作輪替 |
-| `~/Library/LaunchAgents/local.macos-ocr-gateway.*.plist` | 服務定義，由 `service.sh` 產生 |
+| `~/macos-ai-gateway/` | 程式與設定（git） |
+| `~/macos-ai-gateway/models/` | 權重，不進版控 |
+| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控 |
+| `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/` |
+| `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
+| `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
+| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，呼叫端要信任的根憑證 |

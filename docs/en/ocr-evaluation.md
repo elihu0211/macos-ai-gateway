@@ -1,8 +1,8 @@
-# Evaluation
+# OCR evaluation
 
-**English** · [繁體中文](../zh-TW/evaluation.md)
+**English** · [繁體中文](../zh-TW/ocr-evaluation.md)
 
-Character error rate (CER, lower is better) of the three models on different layouts; in brackets, images read without a single error. Checked 2026-12. How models are chosen is in [Choosing a model](models.md).
+Character error rate (CER, lower is better) of the three models on different layouts; in brackets, images read without a single error. Checked 2026-12. How models are chosen is in [Choosing a model](ocr-models.md).
 
 | Images | `apple-vision` | `sikadeer-ocr` | `hybrid-ocr` |
 | :--- | :--- | :--- | :--- |

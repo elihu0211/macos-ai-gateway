@@ -2,21 +2,38 @@
 
 **English** · [繁體中文](../zh-TW/api.md)
 
-For client developers. The interface is OpenAI-compatible Chat Completions: point any OpenAI SDK at `http://<host>:4000/v1`. See [Choosing a model](models.md) for which model to use.
+For client developers. The interface is OpenAI-compatible Chat Completions: point any OpenAI SDK at `<base>/v1`, where the base is `http://127.0.0.1:4000` on the server itself, or the `https://` address [published to other machines](deploy-server.md#10-let-other-machines-in). For OCR, see [Choosing a model](ocr-models.md).
 
 ## Endpoints
 
 | Address | Path | Key | Description |
 | :--- | :--- | :--- | :--- |
-| Gateway `:4000` | `POST /v1/chat/completions` | Yes | OCR |
+| Gateway `:4000` | `POST /v1/chat/completions` | Yes | Inference |
 | | `GET /v1/models` | Yes | Models this key may use |
 | | `/ui` | Password | Admin UI |
 | | `GET /health/readiness` | No | Includes database status |
 | | `GET /health/liveliness` | No | Whether the process is alive |
-| Worker `127.0.0.1:8001` | `GET /health` | No | `{"workers", "queue", "pending"}` |
+| OCR service `127.0.0.1:8001` | `GET /health` | No | Workers and queues; 503 if a worker pool failed to start |
 | | `POST /v1/chat/completions` | No | For the gateway and local debugging only |
 
-Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created under **Virtual Keys** in the Admin UI and can be limited by model, budget and expiry.
+Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created under **Virtual Keys** in the Admin UI and can be limited by model, budget, rate and expiry.
+
+### Service health
+
+```json
+{"status": "ok", "vision": "ready", "model": "ready",
+ "lanes": {"vision": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
+           "model": {"slots": 3, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+ "merged_jobs": 0}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `vision`, `model` | `ready`, `loading`, `absent` (no weights) or `failed` |
+| `slots`, `queue` | Worker processes, and places to wait |
+| `pending`, `done`, `rejected` | In the service now; finished and turned away since start |
+| `seconds` | Moving average of one job |
+| `merged_jobs` | Requests that shared a model call with another |
 
 ## Request
 
@@ -29,7 +46,7 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
-Any format Pillow reads, such as PNG or JPEG; HEIC is not supported. EXIF orientation is applied first.
+Any format Pillow reads, such as PNG or JPEG; HEIC is not supported. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
 
 ## Response
 
@@ -44,15 +61,16 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 
 ```json
 {
-  "text": "台北市信義區清運紀錄\n重量230公斤 覆核完成",
+  "text": "Delivery note No.2026-1219\nWeight 230 kg, checked\n覆核完成",
   "lines": [
-    {"text": "台北市信義區清運紀錄", "confidence": 1.0, "bbox": [41, 47, 560, 100]},
-    {"text": "重量230公斤 覆核完成", "confidence": 0.3, "bbox": [39, 141, 620, 196]}
+    {"text": "Delivery note No.2026-1219", "confidence": 0.5, "bbox": [37, 44, 649, 98]},
+    {"text": "Weight 230 kg, checked", "confidence": 0.5, "bbox": [37, 142, 544, 199]},
+    {"text": "覆核完成", "confidence": 0.5, "bbox": [641, 143, 819, 191]}
   ],
   "engine": "apple-vision",
   "width": 900,
   "height": 240,
-  "seconds": 0.047
+  "seconds": 0.054
 }
 ```
 
@@ -65,25 +83,30 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `status` | Check of structured output; `invalid` means it does not match the schema | `sikadeer-ocr`, tasks other than `text` |
 | `fallback` | `whole-image`: Vision found no lines, so the whole image was read | `hybrid-ocr` |
 
-In the example the second line is correct yet its `confidence` is 0.3: do not use it as a pass mark.
+All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
 `⟦…⟧` marks what a person should check: `⟦decoder|CTC⟧` in `hybrid-ocr`, and `⟦value|?⟧` for unmatched field values in `kv`. The `bbox` of `kv` uses relative coordinates from 0 to 999. The `text` task of `sikadeer-ocr` adds no marks.
 
 ## Errors
 
 ```json
-{"error": {"message": "...", "type": "...", "code": "400"}}
+{"error": {"message": "...", "type": "...", "code": "429"}}
 ```
 
-Messages from the worker are in Traditional Chinese, and the gateway wraps them, for example `litellm.BadRequestError: OpenAIException - 不支援 stream，請設 stream=false`. Branch on the status code, not on the message.
+The gateway wraps the service's message, for example `litellm.RateLimitError: RateLimitError: OpenAIException - queue full (1 jobs), retry later`. Branch on the status code, not on the message.
 
 | Status | Meaning | What to do |
 | :--- | :--- | :--- |
 | 400 | Bad request or image | Fix it; do not retry |
 | 401 | Invalid key | Use a valid key |
 | 403 | The key may not use the model, or the name does not exist | Fix the name or the key |
+| 413 | Request or image over the size limit | Send a smaller image |
 | 429 | Queue full | Back off and retry |
-| 503 | Missing weights, model processes restarting, or database down | Retry later; contact the operator if it persists |
+| 503 | Missing weights, a worker process replaced, or database down | Retry later; contact the operator if it persists |
+
+Calling a service directly, an unknown model is 404 and a malformed body 422.
+
+The service sends `Retry-After` with a 429, but the gateway renames it to `llm_provider-retry-after`, which SDKs ignore: clients back off on their own schedule (checked 2026-12). Through Cloudflare Tunnel, a request that takes over 125 seconds ends with 524.
 
 Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
 
@@ -113,14 +136,14 @@ for line in json.loads(reply.choices[0].message.content)["lines"]:
     print(line["bbox"], line["confidence"], line["text"])
 ```
 
-`max_retries` lets the SDK back off and retry on 429. A page can take minutes including queueing, so allow a long `timeout`.
+`max_retries` lets the SDK back off and retry on 429. A page can take minutes including queueing, so allow a long `timeout`. With the bundled Caddy, point the client at its root certificate: `SSL_CERT_FILE=root.crt python your_app.py`.
 
 ### PDF
 
 `client.py` renders a PDF page by page and sends each image:
 
 ```bash
-uv run --group client python client.py hybrid-ocr document.pdf
+uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr document.pdf
 ```
 
 Pages that have a text layer do not need OCR.

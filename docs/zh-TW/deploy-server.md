@@ -2,15 +2,17 @@
 
 [English](../en/deploy-server.md) · **繁體中文**
 
-把一台 Apple Silicon Mac 從空機架到可以呼叫。需要管理員帳號、網路，以及一個 Hugging Face 帳號（只用 `apple-vision` 可略過第 6 步）。元件關係見[架構](architecture.md)，出錯查[故障排除](troubleshooting.md)。
+把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路與 Hugging Face 帳號（只用 `apple-vision` 可跳過步驟 6）。原理見[架構](architecture.md)，出錯看[故障排除](troubleshooting.md)。
 
-指令以 macOS 預設的 zsh 執行。除了第 1、2 步，其餘可以透過 SSH 操作。
+指令在 zsh（macOS 預設）執行。除了步驟 1、2，都能透過 SSH 做。
 
 ## 1. 系統設定
 
-系統設定 → 一般 → 共享，打開「遠端登入」（SSH）與「螢幕共享」。
+「系統設定 → 一般 → 共享」開啟**遠端登入**（SSH）與**螢幕共享**。
 
-讓機器不休眠、斷電後自動開機（`autorestart` 只有桌上型機種支援）：
+「一般 → 軟體更新 → 自動更新」關閉**安裝 macOS 更新項目**：無人值守的重開機會讓服務停在等待登入。改在維護時段手動更新。
+
+讓機器不睡眠、復電自動開機（`autorestart` 只有桌上型支援）：
 
 ```bash
 sudo pmset -a sleep 0 disksleep 0 womp 1
@@ -24,20 +26,20 @@ sudo pmset -a autorestart 1
 
 ## 2. 決定重開機後怎麼恢復
 
-服務在該帳號**登入圖形介面後**才啟動，先選一種：
+服務在使用者**登入桌面後**才會啟動。二選一：
 
-| 做法 | 重開機後 | 代價 |
+| 方案 | 重開機後 | 代價 |
 | :--- | :--- | :--- |
-| 開 FileVault（預設） | 有人解鎖並登入才恢復 | 斷電後服務會停到有人處理 |
-| 關 FileVault，開自動登入 | 自己恢復 | 任何碰得到機器的人開機就進到已登入的帳號，能讀資料庫與 Keychain |
+| FileVault 開（預設） | 有人解鎖登入才恢復 | 停電後服務會停到有人處理 |
+| FileVault 關、開自動登入 | 自己恢復 | 能接觸到機器的人開機就進到已登入的帳號，資料庫與 Keychain 都可用 |
 
-建議維持 FileVault。macOS 26 起，開了「遠端登入」的機器重開機後可以用 SSH 密碼解開資料卷宗（`man apple_ssh_and_filevault`）；解開後服務仍要等帳號登入，用螢幕共享登入即可。
+建議 FileVault 開。macOS 26 起，開了遠端登入的 Mac 重開後可用 SSH 輸入密碼解鎖磁碟（`man apple_ssh_and_filevault`）；之後仍要登入桌面服務才起得來，用螢幕共享登入。
 
-要自動登入時：系統設定 → 使用者與群組 → 自動登入。
+要自動登入：「系統設定 → 使用者與群組 → 自動登入」。
 
 ## 3. 透過 SSH 時解鎖 Keychain
 
-SSH 連線裡登入 Keychain 是鎖著的，安裝、更新、備份前先解開：
+SSH session 裡登入 Keychain 是鎖著的，安裝、更新、備份前先解鎖：
 
 ```bash
 security unlock-keychain
@@ -55,23 +57,39 @@ brew install uv postgresql@18 node
 brew services start postgresql@18
 ```
 
-Homebrew 的 PostgreSQL 本機連線預設免密碼（`trust`）。多人共用的機器要改成 `scram-sha-256`，改完後超級使用者也要輸入密碼。
+Homebrew 的 PostgreSQL 預設本機連線不驗密碼（`trust`）。其他人也能登入的機器請改為要密碼：替自己設密碼、存進 `~/.pgpass`，再把 `pg_hba.conf` 的 `trust` 改成 `scram-sha-256`。`setup.sh` 會讀 `~/.pgpass`。
+
+```bash
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+```
+
+```bash
+psql -d postgres -c '\password'
+```
+
+```bash
+read -rs "PW?再輸入一次同樣的密碼: " && echo && printf '*:*:*:%s:%s\n' "$USER" "$PW" >> ~/.pgpass && chmod 600 ~/.pgpass; unset PW
+```
+
+```bash
+sed -i '' -E 's/trust$/scram-sha-256/' /opt/homebrew/var/postgresql@18/pg_hba.conf && brew services restart postgresql@18
+```
 
 ## 5. 取得程式並建置
 
 ```bash
-git clone https://github.com/elihu0211/macos-ocr-gateway.git ~/macos-ocr-gateway
+git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 ```
 
 不要放在 `~/Documents`、`~/Desktop`、`~/Downloads`，launchd 服務讀不到。
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/setup.sh
+cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-它依鎖檔安裝相依、產生四個 Keychain 項目、建立資料庫 `litellm`，結尾印出「完成。」。可重複執行，不會換掉既有的金鑰與資料。
+它依 lockfile 安裝、建立四筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.` 可重跑，既有金鑰與資料不會被換掉。
 
-**立刻把 salt key 存進密碼管理器**，遺失後資料庫裡的模型憑證無法解密：
+**立刻把 salt key 存進密碼管理器。** 弄丟它，資料庫裡加密的模型憑證就解不開：
 
 ```bash
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
@@ -79,99 +97,127 @@ security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 
 ## 6. 下載 SikaDeer-OCR 權重
 
-到[模型頁](https://huggingface.co/OpenFormosa/sikadeer-ocr)按「同意並申請」，建一把 Fine-grained token，權限只勾「Read contents of gated repos you can access」。存進 Keychain（貼上後按 Enter，畫面不顯示）：
+到[模型頁](https://huggingface.co/OpenFormosa/sikadeer-ocr)申請存取，建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
 
 ```bash
 read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-下載約 2.5 GB。`--revision` 要固定：權重 repo 的 `barbet/` 含載入時會執行的 Python 程式。
+下載約 2.5 GB。固定 `--revision` 不要拿掉：權重倉庫的 `barbet/` 是載入時會執行的 Python 程式碼。
 
 ```bash
-cd ~/macos-ocr-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
+cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run --project services/ocr hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
 ```
 
 ```bash
-cd ~/macos-ocr-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
+cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
 ```
 
-每一行都要是 `OK`。已經有另一台下載過時，直接複製 `models/sikadeer-ocr` 資料夾即可。
+每一行都要是 `OK`。另一台已下載過的機器可直接複製 `models/sikadeer-ocr`。
 
 ## 7. 裝成常駐服務
 
-在圖形介面已登入該帳號的狀態下執行：
+使用者已登入桌面時：
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh install
+cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-第一次啟動要載入模型，等一兩分鐘後確認：
+首次啟動要載入模型，等一兩分鐘後確認：
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh status
+cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`worker` 與 `gateway` 應為 `running`，`readiness` 回 `healthy`；`backup` 平時不在執行是正常的。
+`ocr`、`gateway` 應為 `running`，OCR 健康狀態為 `"status":"ok"`、`"model":"ready"`，readiness 為 `healthy`；`backup` 顯示 not running 正常。健康狀態裡的 `slots` 是程序數：48 GB 機器的 `model` 是 3。
 
 ```bash
-curl -s http://127.0.0.1:8001/health
+grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 ```
 
-回傳的 `workers` 是模型程序數，48 GB 的機器是 3。
-
-```bash
-grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ocr-gateway/worker.log
-```
-
-每個模型程序一行，結尾應是 `on mps`。
+每個模型程序一行，行尾應是 `on mps`。
 
 ## 8. 發金鑰
 
-在自己的電腦開 SSH 通道，瀏覽器開 <http://127.0.0.1:4000/ui>：
+從自己的電腦開 SSH tunnel，瀏覽 <http://127.0.0.1:4000/ui>：
 
 ```bash
 ssh -L 4000:127.0.0.1:4000 使用者@伺服器
 ```
 
-帳號 `admin`，密碼在伺服器上讀出：
+帳號 `admin`，密碼在伺服器上讀：
 
 ```bash
 security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 ```
 
-到 Virtual Keys 為每個呼叫端建一把金鑰，限定模型、預算與期限。接著照[維運](operations.md#改用個人管理員帳號)建立個人帳號。
+在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
 
 ## 9. 試打一張
 
-在伺服器上放一張影像 `sample.png`：
-
 ```bash
-cd ~/macos-ocr-gateway && read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
+cd ~/macos-ai-gateway && read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
 ```
 
 ```bash
-uv run --group client python client.py hybrid-ocr sample.png
+uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
 ```
 
-## 10. 開給區網（需要時）
+## 10. 讓其他機器連入
 
-閘道預設只聽本機。要讓區網直接呼叫：
+閘道只聽本機。呼叫端都在伺服器上就跳過；否則在它前面加 TLS：
+
+| | Caddy（內附） | Cloudflare Tunnel |
+| :--- | :--- | :--- |
+| 範圍 | 區網或 VPN | 網際網路，不必開埠 |
+| 憑證 | Caddy 自己的 CA，呼叫端要信任根憑證 | 公開憑證，不用裝任何東西 |
+| 資料路徑 | 留在自己的網路 | 經過 Cloudflare，並在那裡解密 |
+| 限制 | 自己定（32 MB） | Free、Pro 上傳 100 MB，125 秒內要回應（[Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，查證於 2026-12） |
+
+兩者擇一即可：用 Cloudflare Tunnel 就不必裝 Caddy。
+
+### Caddy：區網
 
 ```bash
-mkdir -p "$HOME/Library/Application Support/macos-ocr-gateway" && echo 'GATEWAY_HOST=0.0.0.0' >> "$HOME/Library/Application Support/macos-ocr-gateway/settings.env"
+brew install caddy
 ```
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh restart
+mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOSTNAME=$(scutil --get LocalHostName).local" >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
 ```
 
-金鑰、密碼與影像會以明文 HTTP 在區網傳輸，只用在信任的網路；不要直接開到網際網路。呼叫端的 `base_url` 是 `http://伺服器位址:4000/v1`。
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh install
+```
+
+把 `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` 複製到每台呼叫端並設為信任。呼叫端用 `https://<名稱>.local/v1`。在伺服器上確認：
+
+```bash
+curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
+```
+
+只有呼叫與健康檢查路徑對所有人開放。管理介面與管理路由只給 `PROXY_ADMIN_RANGES` 裡的來源，其他回 403；繼續用 SSH tunnel，或把自己電腦的位址加進去。
+
+### Cloudflare Tunnel：網際網路
+
+依 [Cloudflare 文件](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)建立 Tunnel 與 DNS 名稱，複製 `deploy/cloudflared.example.yml`、改成自己的主機名，再用它執行 `cloudflared`。範本只公開呼叫路徑，管理介面不上網際網路。另外告訴閘道本機有代理：
+
+```bash
+mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOCAL_PROXY=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+```
+
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh restart
+```
+
+呼叫端用 `https://你的主機名/v1`。端點現在任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。
 
 ## 11. 驗收
 
 | 檢查 | 通過條件 |
 | :--- | :--- |
-| 重開機，照第 2 步的做法恢復 | `scripts/service.sh status` 兩個服務 `running` |
+| 重開機後依步驟 2 的方案恢復 | `scripts/service.sh status` 每個服務都是 `running` |
 | `scripts/backup.sh` | 印出備份檔路徑 |
-| 用實際單據各打一次三個模型 | 錯誤率可接受（[辨識評測](evaluation.md)的數字不代表你的單據） |
-| 照[維運](operations.md#調整併發)壓測 | 定下 `OCR_WORKERS` |
+| 用自己的實際文件跑各模型 | 錯誤率可接受（[實測](ocr-evaluation.md)數字不代表你的文件） |
+| 有做步驟 10 時，從另一台機器呼叫 | `https://` 成功，`/ui` 被拒 |
+| [壓測](operations.md#調整併發) | 定出程序數 |

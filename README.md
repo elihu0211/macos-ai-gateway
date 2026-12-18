@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.en.svg" alt="macos-ocr-gateway: local OCR for Traditional Chinese on Apple Silicon" width="100%">
+  <img src="docs/assets/banner.en.svg" alt="macos-ai-gateway: self-hosted AI gateway for Apple Silicon Macs" width="100%">
 </p>
 
 <p align="center">
@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  A self-hosted OCR service for Traditional Chinese documents.<br>
-  Images stay on your Mac, and your applications call it with any OpenAI SDK.
+  A self-hosted AI gateway for Apple Silicon Macs.<br>
+  One OpenAI-compatible endpoint in front of models that run on your own machine, with keys, usage logs and an Admin UI.
 </p>
 
 <p align="center">
@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#-quick-start">Quick start</a> ·
+  <a href="#-services">Services</a> ·
   <a href="#%EF%B8%8F-architecture">Architecture</a> ·
   <a href="#-documentation">Documentation</a> ·
   <a href="docs/en/api.md">API</a>
@@ -30,45 +31,56 @@
 
 <table>
   <tr>
-    <td width="33%" valign="top"><b>🔒 Stays local</b><br>Images and recognized text never leave the machine, and are never logged.</td>
-    <td width="33%" valign="top"><b>🔌 OpenAI-compatible</b><br>Standard Chat Completions. Pick the engine with the <code>model</code> field.</td>
-    <td width="33%" valign="top"><b>✍️ Handwriting</b><br>Traditional Chinese handwriting through SikaDeer-OCR, whole image or line by line.</td>
+    <td width="33%" valign="top"><b>🔒 Runs on your Mac</b><br>Models run locally. Inputs and results are never logged.</td>
+    <td width="33%" valign="top"><b>🔌 OpenAI-compatible</b><br>Standard Chat Completions. The <code>model</code> field picks the engine.</td>
+    <td width="33%" valign="top"><b>🚦 Built to queue</b><br>Bounded queues, 429 when full, and a crashed or hung worker is replaced on its own.</td>
   </tr>
   <tr>
-    <td valign="top"><b>🔑 Admin UI</b><br>Virtual keys, budgets and usage logs from LiteLLM, backed by PostgreSQL.</td>
+    <td valign="top"><b>🔑 Keys and usage</b><br>Virtual keys, budgets and usage logs from LiteLLM, backed by PostgreSQL.</td>
     <td valign="top"><b>⚙️ Native macOS</b><br>Homebrew, launchd and Keychain. Metal and Apple Vision, no containers.</td>
-    <td valign="top"><b>🔁 Safe updates</b><br>One script backs up, applies, health checks and rolls back.</td>
+    <td valign="top"><b>🔁 Safe updates</b><br>Backs up, applies, runs a real inference and rolls back if it fails.</td>
   </tr>
 </table>
 
+## 🧩 Services
+
+| Service | Models | What it does | More |
+| :--- | :--- | :--- | :--- |
+| OCR | `apple-vision`, `sikadeer-ocr`, `hybrid-ocr` | Reads text from images and PDF pages: print, screenshots, and Traditional Chinese handwriting | [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
+
+Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).
+
 ## 🏗️ Architecture
 
-<img src="docs/assets/architecture.en.png" alt="Clients call the LiteLLM gateway on port 4000, which forwards to a local worker that routes to Apple Vision or SikaDeer-OCR processes" width="100%">
+<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Caddy or Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs Apple Vision and SikaDeer-OCR in separate processes" width="100%">
 
 ## 👀 Demo
 
 <table>
   <tr><th>Input</th><th>Output of <code>apple-vision</code></th></tr>
   <tr>
-    <td width="60%"><img src="samples/hello.png" alt="Sample image with two lines of Traditional Chinese" width="100%"></td>
-    <td><pre>台北市信義區清運紀錄
-重量230公斤 覆核完成</pre></td>
+    <td width="60%"><img src="samples/hello.png" alt="A delivery note with two lines of English and a stamp in Chinese" width="100%"></td>
+    <td><pre>Delivery note No.2026-1219
+Weight 230 kg, checked
+覆核完成</pre></td>
   </tr>
 </table>
 
-The built-in Admin UI manages keys for every caller:
+The built-in Admin UI manages a key for every caller:
 
 <img src="docs/assets/admin-ui.jpg" alt="Virtual Keys page of the Admin UI with three keys" width="100%">
 
-## 🧠 Models
+## 📈 Performance
 
-| `model` | How it works | Best for | Needs |
+`apple-vision`, sent straight to the OCR service with four Vision processes:
+
+| Page | Concurrent requests | Pages per minute | Median latency |
 | :--- | :--- | :--- | :--- |
-| `apple-vision` | Vision returns the lines | Printed pages, screenshots | Nothing to download |
-| `sikadeer-ocr` | Whole image to SikaDeer-OCR | Handwritten notes, vertical text | 2.5 GB weights, 8 GB+ memory |
-| `hybrid-ocr` | Vision finds lines, SikaDeer-OCR reads each | Filled forms, dense pages | Same as above |
+| A4 scan | 1 | 170 | 0.35 s |
+| A4 scan | 8 | 590 | 0.76 s |
+| 12 MP photo | 8 | 530 | 0.88 s |
 
-No model wins on every layout; see [Choosing a model](docs/en/models.md) and the [evaluation](docs/en/evaluation.md).
+Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. The SikaDeer-OCR models have not been load tested with their real weights.
 
 ## 🚀 Quick start
 
@@ -79,36 +91,36 @@ brew install uv postgresql@18 node && brew services start postgresql@18
 ```
 
 ```bash
-git clone https://github.com/elihu0211/macos-ocr-gateway.git ~/macos-ocr-gateway
+git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 ```
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/setup.sh
+cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
 ```bash
-cd ~/macos-ocr-gateway && scripts/service.sh install
+cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-started.md) walks through your first request, and [Server deployment](docs/en/deploy-server.md) covers a production machine and the SikaDeer-OCR weights.
+Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-started.md) walks through your first request, and [Server deployment](docs/en/deploy-server.md) covers a production machine, access from other computers and the SikaDeer-OCR weights.
 
 ## 📚 Documentation
 
 | Document | Type | Read it to |
 | :--- | :--- | :--- |
-| [Getting started](docs/en/getting-started.md) | Tutorial | Run your first recognition |
-| [Architecture](docs/en/architecture.md) | Explanation | Understand the parts, flows and design choices |
-| [Choosing a model](docs/en/models.md) | Explanation | Decide which engine to use and know its limits |
+| [Getting started](docs/en/getting-started.md) | Tutorial | Send your first request |
+| [Architecture](docs/en/architecture.md) | Explanation | Understand the parts, queueing and design choices |
 | [Server deployment](docs/en/deploy-server.md) | How-to | Take a Mac from empty to serving |
-| [Operations](docs/en/operations.md) | How-to | Update, back up, restore, manage accounts |
+| [Operations](docs/en/operations.md) | How-to | Update, tune, back up, restore, manage accounts |
 | [Troubleshooting](docs/en/troubleshooting.md) | How-to | Fix what you see |
-| [Development](docs/en/development.md) | How-to | Change, test, upgrade and ship |
+| [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |
 | [API](docs/en/api.md) | Reference | Endpoints, fields, errors and examples |
 | [Configuration](docs/en/configuration.md) | Reference | Settings, scripts, secrets and file locations |
-| [Evaluation](docs/en/evaluation.md) | Reference | Error rates by layout |
+| [Choosing an OCR model](docs/en/ocr-models.md) | Explanation | Decide which OCR engine to use and know its limits |
+| [OCR evaluation](docs/en/ocr-evaluation.md) | Reference | Error rates by layout |
 
 ## 📄 License
 
-The code is released under the [MIT License](LICENSE). SikaDeer-OCR and its weights are Apache 2.0, and using the weights is also subject to the [OpenFormosa acceptable use policy](https://openformosa.com/acceptable-use/).
+The code is released under the [MIT License](LICENSE). Models keep their own terms: SikaDeer-OCR and its weights are Apache 2.0, and using the weights is also subject to the [OpenFormosa acceptable use policy](https://openformosa.com/acceptable-use/).
 
-Built on [SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr), [LiteLLM](https://github.com/BerriAI/litellm) and Apple's Vision framework.
+Built on [LiteLLM](https://github.com/BerriAI/litellm), [SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) and Apple's Vision framework.

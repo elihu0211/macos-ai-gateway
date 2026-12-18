@@ -1,6 +1,6 @@
 # Publishing the API through Cloudflare Tunnel instead of Caddy (no extra software but cloudflared).
 # Copy, set the hostname, and pass it to cloudflared. Also set in settings.env:
-#   PUBLIC_URL=https://ai.example.com
+#   TRUST_LOCAL_PROXY=true
 #
 # Only the calling paths are published. The Admin UI and management routes stay off the internet:
 # reach them over an SSH tunnel.

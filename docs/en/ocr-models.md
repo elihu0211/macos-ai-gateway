@@ -1,8 +1,8 @@
-# Choosing a model
+# Choosing an OCR model
 
-**English** · [繁體中文](../zh-TW/models.md)
+**English** · [繁體中文](../zh-TW/ocr-models.md)
 
-For deciding what to put in `model`, and for the reasoning behind it. Error rates are in [Evaluation](evaluation.md); how to call is in the [API reference](api.md).
+For deciding what to put in `model`, and for the reasoning behind it. Error rates are in [Evaluation](ocr-evaluation.md); how to call is in the [API reference](api.md).
 
 | Model | How it works | Good for | Cost |
 | :--- | :--- | :--- | :--- |

@@ -2,27 +2,33 @@
 
 **English** · [繁體中文](../zh-TW/development.md)
 
-For people changing this project. The component-to-file map is in [Architecture](architecture.md#components). Work on a development machine; the server only runs `scripts/update.sh`.
+For people changing this project or adding a service. The component-to-file map is in [Architecture](architecture.md#components). Work on a development machine; the server only runs `scripts/update.sh`.
 
 ## Run in the foreground
 
 After setting up with [Getting started](getting-started.md), use one terminal tab each:
 
 ```bash
-scripts/run-worker.sh
+services/ocr/run.sh
 ```
 
 ```bash
-scripts/run-gateway.sh
+gateway/run.sh
 ```
 
-Restart the worker after changing Python code. To test recognition alone, skip the gateway:
+Restart the service after changing Python code. To test recognition alone, skip the gateway:
 
 ```bash
-OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --group client python client.py apple-vision samples/hello.png
+OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png
 ```
 
 ## Test concurrency without the real weights
+
+First the queueing tests (standard library only):
+
+```bash
+python3 -m unittest discover -s tests
+```
 
 The SikaDeer-OCR repository has a tool that builds a tiny model with random weights. It has the real structure and produces gibberish, which is enough to exercise queueing, 429 and process recovery. From the project folder:
 
@@ -35,24 +41,25 @@ git -C /tmp/sikadeer-src checkout efee55f0efcf879573e4a2f77547783ec98de104
 ```
 
 ```bash
-uv run python /tmp/sikadeer-src/tests/make_tiny_release.py /tmp/sikadeer-tiny
+uv run --project services/ocr python /tmp/sikadeer-src/tests/make_tiny_release.py /tmp/sikadeer-tiny
 ```
 
 ```bash
-SIKADEER_MODEL_DIR=/tmp/sikadeer-tiny OCR_WORKERS=3 OCR_QUEUE=2 scripts/run-worker.sh
+SIKADEER_MODEL_DIR=/tmp/sikadeer-tiny OCR_WORKERS=3 OCR_QUEUE=2 services/ocr/run.sh
 ```
 
-More than 5 simultaneous `sikadeer-ocr` requests should produce 429s. Kill one model process with `kill -9`: the next request gets 503 and the one after that succeeds. Values in `settings.env` override the ones on the command line.
+More than 5 simultaneous `sikadeer-ocr` requests should produce 429s. Each model process logs its PID in its `SikaDeer-OCR loaded` line. Kill one with `kill -9` while it is idle and it is replaced without a request failing; kill it mid-job and that request gets 503. Values in `settings.env` override the ones on the command line.
 
 ## What to check after a change
 
-There is no automated test suite. Check by hand according to what changed:
+The automated tests cover queueing only. Check the rest by hand according to what changed:
 
 | Changed | Check |
 | :--- | :--- |
-| `worker.py`, `engine.py` | One image through each model; for concurrency changes also the section above |
-| Reading order, box merging, cropping | Re-measure the [evaluation](evaluation.md) numbers on images with known answers |
-| `litellm_config.yaml`, `gateway/` | `scripts/run-gateway.sh` starts, a virtual key works, `/ui` signs in |
+| `lib/aigw/` | The queueing tests |
+| `worker.py`, `vision.py`, `engine.py` | One image through each model (`smoke.py 8001` covers `apple-vision` and `hybrid-ocr`); for concurrency changes also the section above |
+| Reading order, box merging, cropping | Re-measure the [evaluation](ocr-evaluation.md) numbers on images with known answers |
+| `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through the proxy works |
 | `scripts/` | `bash -n` for syntax, then run the script |
 
 ## Upgrade LiteLLM
@@ -71,20 +78,38 @@ scripts/backup.sh && scripts/setup.sh
 
 ## Upgrade SikaDeer-OCR
 
-The library version is `rev` in `pyproject.toml`; the weights version is `--revision` in the [download command](deploy-server.md#6-download-the-sikadeer-ocr-weights). They are pinned separately. `barbet/` in the weights repository contains code that runs on load, so read the diff before changing it. Then relock:
+The library version is `rev` in `services/ocr/pyproject.toml`; the weights version is `--revision` in the [download command](deploy-server.md#6-download-the-sikadeer-ocr-weights). They are pinned separately. `barbet/` in the weights repository contains code that runs on load, so read the diff before changing it. Then relock:
 
 ```bash
-uv lock
+uv lock --project services/ocr
 ```
 
-Re-measure the [evaluation](evaluation.md) after changing versions.
+Re-measure the [evaluation](ocr-evaluation.md) after changing versions.
 
-## Add a recognition engine
+## Add an OCR engine
 
-1. Add its name to `MODELS` in `worker.py`, write the function and route to it in `chat_completions`.
-2. Return a dict with at least `text`. Send GPU work through `infer()` so it shares the queue.
-3. Add an entry to `model_list` in `litellm_config.yaml`.
-4. Update the [API reference](api.md) and [Choosing a model](models.md).
+1. Add its name to `MODELS` in `services/ocr/worker.py`, write the function and route to it in `chat_completions`.
+2. Return a dict with at least `text`. Run the work as a job in one of the pools, taking a place in its lane first.
+3. Add an entry to `model_list` in `gateway/config.yaml`.
+4. Update the [API reference](api.md) and [Choosing a model](ocr-models.md).
+
+## Add a service
+
+A service is a folder under `services/`; the scripts find it by its `service.env`.
+
+| File | Content |
+| :--- | :--- |
+| `service.env` | `PORT=8002` (a free loopback port) |
+| `pyproject.toml`, `uv.lock` | Its own dependencies, so services cannot break each other |
+| `run.sh` | Starts it on `127.0.0.1:$PORT`; copy `services/ocr/run.sh` |
+| `worker.py` | `GET /health` (503 when it cannot work) and the OpenAI-compatible endpoints it serves |
+| `smoke.py` | Takes the port, runs one real inference, exits non-zero on failure |
+
+Use `Lane` and `WorkerPool` from `lib/aigw/queueing.py` for admission and worker processes. Then:
+
+1. Add its models to `gateway/config.yaml`, with `api_base` on the new port.
+2. Run `scripts/setup.sh` and `scripts/service.sh install`.
+3. If it serves a path other than chat completions (such as `/v1/embeddings`), add the path to `deploy/Caddyfile` and the tunnel configuration.
 
 ## Ship to the server
 

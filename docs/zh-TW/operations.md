@@ -2,7 +2,7 @@
 
 [English](../en/operations.md) · **繁體中文**
 
-給管理已上線伺服器的人。前提是照[伺服器部署](deploy-server.md)架好；指令都在 `~/macos-ocr-gateway` 執行，透過 SSH 時先 `security unlock-keychain`。
+給管理已上線伺服器的人。前提是照[伺服器部署](deploy-server.md)架好；指令都在 `~/macos-ai-gateway` 執行，透過 SSH 時先 `security unlock-keychain`。
 
 ## 日常檢查
 
@@ -10,11 +10,9 @@
 scripts/service.sh status
 ```
 
-```bash
-curl -s http://127.0.0.1:8001/health
-```
+服務健康狀態裡 `pending` 長時間貼近 `slots + queue`，或 `rejected` 一直增加，代表處理不完。日誌在 `~/Library/Logs/macos-ai-gateway/`。
 
-`pending` 長時間貼近 `workers + queue` 代表處理不完。日誌在 `~/Library/Logs/macos-ocr-gateway/`。
+這裡沒有任何告警。用外部監控盯 `/health/readiness`，並不時確認有新的備份檔。
 
 ## 更新
 
@@ -34,12 +32,12 @@ flowchart TB
   N -->|"沒有"| E["結束"]
   N -->|"有"| B["列出提交、備份資料庫"]
   B --> A["套用：安裝相依、重裝服務"]
-  A --> H{"健康檢查<br/>通過？"}
+  A --> H{"健康檢查與<br/>冒煙測試通過？"}
   H -->|"是"| OK["完成"]
   H -->|"否"| R["退回原版本並重新套用"]
 ```
 
-資料表遷移無法倒退。退回舊版後閘道異常，就用更新前那份備份[還原](#還原資料庫)。
+冒煙測試讓每個引擎實際辨識一次，起得來但認不出字的版本一樣會退回。資料表遷移無法倒退。退回舊版後閘道異常，就用更新前那份備份[還原](#還原資料庫)。
 
 套用期間服務會中斷，挑離峰時間執行。
 
@@ -47,7 +45,7 @@ flowchart TB
 
 | 改什麼 | 在哪改 |
 | :--- | :--- |
-| 這台機器的併發、監聽位址等 | `~/Library/Application Support/macos-ocr-gateway/settings.env`，再 `scripts/service.sh restart` |
+| 這台機器的併發、監聽位址等 | `~/Library/Application Support/macos-ai-gateway/settings.env`，再 `scripts/service.sh restart` |
 | 模型清單、紀錄保留天數等所有機器共用的 | 開發端改、提交、推送，伺服器 `scripts/update.sh` |
 | 金鑰、使用者、預算 | 管理介面 |
 
@@ -55,7 +53,7 @@ flowchart TB
 
 ## 調整併發
 
-用自己的實際影像壓測。改 `OCR_WORKERS` 為 1、2、3，每個值重啟後各跑一次：
+用自己的實際影像壓測。一次改一個設定（`apple-vision` 改 `OCR_VISION_WORKERS`，SikaDeer 模型改 `OCR_WORKERS`），重啟後再跑一次：
 
 ```bash
 read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
@@ -66,16 +64,16 @@ scripts/service.sh restart
 ```
 
 ```bash
-uv run --group client python bench.py hybrid-ocr sample1.jpg sample2.jpg -c 8 -n 40
+uv run --project services/ocr --group client python services/ocr/bench.py hybrid-ocr sample1.jpg sample2.jpg -c 8 -n 40
 ```
 
-挑吞吐最高且 p95 可接受的值。重啟後要等模型載完（看 `worker.log`）再量。同時看記憶體尖峰：
+挑吞吐最高且 p95 可接受的值。重啟後要等模型載完（看 `ocr.log`）再量。同時看記憶體尖峰：
 
 ```bash
 footprint $(pgrep -f spawn_main) | grep phys_footprint
 ```
 
-呼叫端的同時請求數壓在 `OCR_WORKERS + OCR_QUEUE` 以內，超過的會收到 429。
+每個程序各載一份引擎，留意總量。超過「程序數加佇列」的請求會收到 429：`apple-vision` 是 `OCR_VISION_WORKERS + OCR_VISION_QUEUE`，SikaDeer 模型是 `OCR_WORKERS + OCR_QUEUE`。
 
 ## 改用個人管理員帳號
 
@@ -86,7 +84,7 @@ footprint $(pgrep -f spawn_main) | grep phys_footprint
 3. 停用共用帳號：
 
 ```bash
-echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ocr-gateway/settings.env"
+echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
 ```
 
 ```bash
@@ -97,13 +95,13 @@ scripts/service.sh restart
 
 ## 備份
 
-每天 03:30 自動備份到 `~/Library/Application Support/macos-ocr-gateway/backups/`，保留最近 14 份。手動：
+每天 03:30 自動備份到 `~/Library/Application Support/macos-ai-gateway/backups/`，保留最近 14 份。手動：
 
 ```bash
 scripts/backup.sh
 ```
 
-備份只有資料庫。要異地保存，讓 Time Machine 或同步工具涵蓋備份資料夾；salt key 另存密碼管理器，`models/` 可以重新下載。
+備份只有資料庫，而且與資料庫在同一顆磁碟。要異地保存，讓 Time Machine 或同步工具涵蓋備份資料夾；salt key 另存密碼管理器，`models/` 可以重新下載。
 
 ## 還原資料庫
 
