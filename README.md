@@ -17,11 +17,13 @@ flowchart LR
 | 模型 | 做法 | 適用 | 代價 |
 | :--- | :--- | :--- | :--- |
 | `apple-vision` | Vision 直接輸出各行文字 | 印刷頁、螢幕截圖、清晰公文 | 不必下載模型；手寫容易讀錯 |
-| `sikadeer-ocr` | 整張影像交給 SikaDeer-OCR | 臺灣手寫單據、表單欄位抽取 | 權重約 2.5 GB、記憶體約 6 GB；長邊縮到 1280 px |
-| `hybrid-ocr` | Vision 找行框，SikaDeer-OCR 逐行重讀 | 大尺寸整頁、手寫與印刷混排 | 行數越多越慢；Vision 沒框到的字不會出現 |
+| `sikadeer-ocr` | 整張影像交給 SikaDeer-OCR | 臺灣手寫單據、表單欄位抽取 | 權重約 2.5 GB、記憶體預留 8 GB 以上；長邊縮到 1280 px |
+| `hybrid-ocr` | Vision 找行框，SikaDeer-OCR 逐行重讀 | 大尺寸整頁、手寫與印刷混排 | 同樣要載入 SikaDeer 權重；Vision 沒框到的字不會出現 |
 
-> [!NOTE]
-> `sikadeer-ocr` 與 `hybrid-ocr` 目前只用隨機權重的迷你模型驗過呼叫路徑，真實權重的辨識品質、記憶體與延遲尚未量測。
+> [!IMPORTANT]
+> 長邊超過 1280 px 的整頁文件請用 `hybrid-ocr`。`sikadeer-ocr` 整張辨識會把影像縮小、也不做逐行複查，實測在密排頁讀錯多處數字且沒有任何標記；同一頁逐行讀則沒有讀錯。
+
+實測範圍是 SikaDeer-OCR 倉庫的範例圖（含手寫與表單）加一頁合成密排文件（查證於 2026-12）。用在自己的單據前，請拿實際樣本驗收。
 
 ## 需求
 
@@ -46,7 +48,7 @@ printf 'add-generic-password -a "%s" -s LITELLM_MASTER_KEY -U -w "sk-%s"\n' "$US
 
 ### 下載 SikaDeer-OCR 權重
 
-先到[模型頁](https://huggingface.co/OpenFormosa/sikadeer-ocr)按「同意並申請」，建一把 Read 權限的 token，存進 Keychain：
+先到[模型頁](https://huggingface.co/OpenFormosa/sikadeer-ocr)按「同意並申請」，建一把 Fine-grained token（權限只勾「Read contents of gated repos you can access」），存進 Keychain：
 
 ```bash
 read -rs "KEY?HF_TOKEN: " && echo
@@ -58,9 +60,10 @@ unset KEY
 
 ```bash
 HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
+(cd models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS)
 ```
 
-`--revision` 要固定：權重 repo 的 `barbet/` 內含載入時會執行的 Python 程式。
+`--revision` 要固定：權重 repo 的 `barbet/` 內含載入時會執行的 Python 程式。下載後執行期不需要 token；部署到另一台 Mac 時直接複製 `models/sikadeer-ocr` 即可。透過 SSH 操作時，先執行 `security unlock-keychain` 才讀得到 Keychain。
 
 ## 啟動
 
@@ -94,7 +97,7 @@ uv run --group client python client.py hybrid-ocr slip.jpg
 | `response_format` | `{"type": "json_object"}` | 回傳每行座標與信心 |
 | `stream` | 不支援 | 回 400 |
 
-輸出中的 `⟦解碼器|CTC⟧` 與 `⟦值|?⟧` 是要人工覆核的地方。沒被標記不代表一定正確。
+輸出中的 `⟦解碼器|CTC⟧` 與 `⟦值|?⟧` 是要人工覆核的地方。沒被標記不代表一定正確。`kv` 的 `bbox` 是 0–999 的相對座標。
 
 ## 安全
 
@@ -107,6 +110,7 @@ uv run --group client python client.py hybrid-ocr slip.jpg
 - 不支援 HEIC，先用 `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` 轉檔。
 - Apple Vision 的信心只有 0.3、0.5、1.0 三檔，不能拿固定門檻判斷對錯。
 - Apple Vision 在 `zh-Hant` 設定下仍可能輸出簡體或異體字形。
+- SikaDeer-OCR 常把全形標點輸出成半形，比對前做 NFKC 正規化。
 - SikaDeer-OCR 不支援注音，直排文字錯字較多。
 
 ## 授權
