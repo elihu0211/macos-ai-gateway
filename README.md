@@ -10,20 +10,35 @@ flowchart LR
   L -->|"8001 埠"| W["FastAPI worker"]
   W -->|"apple-vision"| V["Apple Vision"]
   W -->|"sikadeer-ocr"| S["SikaDeer-OCR 整張辨識"]
-  W -->|"hybrid-ocr"| B["Apple Vision 找行框"]
+  W -->|"hybrid-ocr"| B["Apple Vision 找行框<br/>同列相鄰框併起來"]
   B --> R["SikaDeer-OCR 逐行辨識"]
 ```
 
 | 模型 | 做法 | 適用 | 代價 |
 | :--- | :--- | :--- | :--- |
 | `apple-vision` | Vision 直接輸出各行文字 | 印刷頁、螢幕截圖、清晰公文 | 不必下載模型；手寫容易讀錯 |
-| `sikadeer-ocr` | 整張影像交給 SikaDeer-OCR | 臺灣手寫單據、表單欄位抽取 | 權重約 2.5 GB、記憶體預留 8 GB 以上；長邊縮到 1280 px |
-| `hybrid-ocr` | Vision 找行框，SikaDeer-OCR 逐行重讀 | 大尺寸整頁、手寫與印刷混排 | 同樣要載入 SikaDeer 權重；Vision 沒框到的字不會出現 |
+| `sikadeer-ocr` | 整張影像交給 SikaDeer-OCR | 手寫便條、單行、直書、字距很開的字 | 權重約 2.5 GB、記憶體預留 8 GB 以上；長邊縮到 1280 px |
+| `hybrid-ocr` | Vision 找行框，SikaDeer-OCR 逐行重讀 | 填寫表單、整頁密排、手寫與印刷混排 | 同樣要載入 SikaDeer 權重；Vision 沒框到的字不會出現 |
+
+## 手寫繁體中文用哪個模型
 
 > [!IMPORTANT]
-> 長邊超過 1280 px 的整頁文件請用 `hybrid-ocr`。`sikadeer-ocr` 整張辨識會把影像縮小、也不做逐行複查，實測在密排頁讀錯多處數字且沒有任何標記；同一頁逐行讀則沒有讀錯。
+> 只有手寫文字的影像（便條、單行、直書）用 `sikadeer-ocr`；表單與整頁密排用 `hybrid-ocr`。沒有一個模型在所有版面都最好。
 
-實測範圍是 SikaDeer-OCR 倉庫的範例圖（含手寫與表單）加一頁合成密排文件（查證於 2026-12）。用在自己的單據前，請拿實際樣本驗收。
+下表是字元錯誤率（CER，越低越好），括號是整張一字不差的張數（查證於 2026-12）。
+
+| 影像 | `apple-vision` | `sikadeer-ocr` | `hybrid-ocr` |
+| :--- | :--- | :--- | :--- |
+| 手寫單行與短文 | 8.3%（69/126） | **0.0%（126/126）** | **0.0%（126/126）** |
+| 手寫直書兩欄 | 43.7%（1/8） | **0.0%（8/8）** | **0.0%（8/8）** |
+| 字距極寬的翻拍 | 24.6%（4/20） | **0.0%（20/20）** | 15.7%（8/20） |
+| 手寫密排整頁 | 8.0%（0/4） | 1.8%（2/4） | **0.2%（2/4）** |
+| 手寫填寫表單 | 5.6%（0/12） | 15.7%（0/12） | **0.0%（12/12）** |
+| 印刷密排 A4 | 0.6%（0/1） | 17.1%（0/1） | **0.0%（1/1）** |
+
+測試影像由公開的[繁體中文手寫單字集](https://github.com/AI-FREE-Team/Traditional-Chinese-Handwriting-Dataset)（CC BY-NC-SA 4.0，本倉庫不收錄）拼成有標準答案的行、直欄、表單與整頁，翻拍是模擬的傾斜、光照不均、模糊、雜訊與 JPEG 壓縮。
+
+**這些數字不代表你的單據**：單字拼接沒有連筆，版面與詞句是合成的，分流規則與程式修正也是在同一類樣本上訂出來的。用在正式資料前，請拿實際樣本驗收。
 
 ## 需求
 
@@ -83,9 +98,9 @@ LITELLM_MASTER_KEY="$(security find-generic-password -a "$USER" -s LITELLM_MASTE
 
 ```bash
 export OCR_API_KEY="$(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)"
-uv run --group client python client.py apple-vision receipt.jpg
-uv run --group client python client.py sikadeer-ocr form.jpg kv
-uv run --group client python client.py hybrid-ocr slip.jpg
+uv run --group client python client.py sikadeer-ocr note.jpg
+uv run --group client python client.py hybrid-ocr form.jpg
+uv run --group client python client.py apple-vision screenshot.png
 ```
 
 走 `/v1/chat/completions`，每個請求放一張 base64 data URI 影像。
@@ -97,7 +112,9 @@ uv run --group client python client.py hybrid-ocr slip.jpg
 | `response_format` | `{"type": "json_object"}` | 回傳每行座標與信心 |
 | `stream` | 不支援 | 回 400 |
 
-輸出中的 `⟦解碼器|CTC⟧` 與 `⟦值|?⟧` 是要人工覆核的地方。沒被標記不代表一定正確。`kv` 的 `bbox` 是 0–999 的相對座標。
+`hybrid-ocr` 的 `⟦解碼器|CTC⟧` 與 `kv` 的 `⟦值|?⟧` 是要人工覆核的地方，沒被標記不代表一定正確。
+
+`sikadeer-ocr` 的 `text` 只跑主解碼器、不加標記：函式庫內建的逐行複查會把字距大的白底手寫行拆成單字，讀出不相干的內容。`kv` 在手寫填寫表單上常漏欄位值（回傳 `status` 為 `invalid`），`markdown`、`json` 的錯字也比 `text` 多；`kv` 的 `bbox` 是 0–999 的相對座標。
 
 ## 安全
 
@@ -111,7 +128,7 @@ uv run --group client python client.py hybrid-ocr slip.jpg
 - Apple Vision 的信心只有 0.3、0.5、1.0 三檔，不能拿固定門檻判斷對錯。
 - Apple Vision 在 `zh-Hant` 設定下仍可能輸出簡體或異體字形。
 - SikaDeer-OCR 常把全形標點輸出成半形，比對前做 NFKC 正規化。
-- SikaDeer-OCR 不支援注音，直排文字錯字較多。
+- SikaDeer-OCR 不支援注音；直排的印刷文件錯字較多，上表的直書只驗過手寫短欄。
 
 ## 授權
 

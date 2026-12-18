@@ -22,12 +22,13 @@ from Foundation import NSData
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel
 from sikadeer_ocr import load, read
-from sikadeer_ocr.infer import mark, read_lines
+from sikadeer_ocr.infer import llm_read, mark, read_lines
 
 MODEL_DIR = os.environ.get("SIKADEER_MODEL_DIR", "models/sikadeer-ocr")
 LANGUAGES = os.environ.get("OCR_LANGUAGES", "zh-Hant,en-US").split(",")
 MODELS = ("apple-vision", "sikadeer-ocr", "hybrid-ocr")
 CROP_PAD = 0.18
+ROW_GAP = 0.6
 
 log = logging.getLogger("uvicorn.error")
 gpu_lock = threading.Lock()
@@ -57,8 +58,16 @@ def decode_image(url: str) -> Image.Image:
         raise HTTPException(400, f"影像無法解碼：{error}") from error
 
 
+def is_column(line):
+    """直書的一欄：瘦高而且不只一個字。單一瘦字（如「倉」）的高寬比也會超過 1.5，不能只看框。"""
+    x0, y0, x1, y1 = line["bbox"]
+    return y1 - y0 > 1.5 * (x1 - x0) and len(line["text"]) > 1
+
+
 def reading_order(lines):
-    """同一橫列（垂直中心落在前一框高度內）由左到右，列與列由上到下。"""
+    """直書（過半是直框）欄由右到左；橫書同一橫列由左到右，列與列由上到下。"""
+    if sum(map(is_column, lines)) * 2 > len(lines):
+        return sorted(lines, key=lambda l: -l["bbox"][0])
     rows = []
     for line in sorted(lines, key=lambda l: (l["bbox"][1] + l["bbox"][3]) / 2):
         center = (line["bbox"][1] + line["bbox"][3]) / 2
@@ -100,21 +109,47 @@ def vision_lines(image: Image.Image):
     return reading_order(lines)
 
 
+def merge_rows(lines):
+    """Vision 常把同一行手寫字切成好幾框；水平相鄰的框併起來，再交給 SikaDeer-OCR 整行讀。"""
+    merged = []
+    for line in lines:
+        if merged:
+            a, b = merged[-1]["bbox"], line["bbox"]
+            heights = (a[3] - a[1], b[3] - b[1])
+            overlap = min(a[3], b[3]) - max(a[1], b[1])
+            upright = not (is_column(merged[-1]) or is_column(line))
+            if upright and b[0] >= a[0] and overlap > 0.5 * min(heights) and b[0] - a[2] < ROW_GAP * max(heights):
+                merged[-1] = {"text": merged[-1]["text"] + line["text"],
+                              "confidence": min(merged[-1]["confidence"], line["confidence"]),
+                              "bbox": [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]}
+                continue
+        merged.append(line)
+    return merged
+
+
 def run_apple_vision(image):
     lines = vision_lines(image)
     return {"text": "\n".join(l["text"] for l in lines), "lines": lines}
 
 
 def run_sikadeer(image, task):
+    pixels = np.array(image)
     with gpu_lock:
         model, charset = get_sikadeer()
-        result = read(model, charset, np.array(image), task=task)
-    return {"text": result.get("marked") or result["text"], "stop": result["stop"]}
+        if task == "text":
+            # 不用 read() 的 text 模式：它對白底影像會加跑逐行複查，字距大的手寫行被拆成單字，讀出不相干的內容。
+            text, info = llm_read(model, [pixels], "text")[0]
+            return {"text": text, "stop": info["stop"]}
+        result = read(model, charset, pixels, task=task)
+    output = {"text": result.get("marked") or result["text"], "stop": result["stop"]}
+    if "status" in result:
+        output["status"] = result["status"]
+    return output
 
 
 def run_hybrid(image):
     """Apple Vision 只負責找行的位置；文字一律由 SikaDeer-OCR 在原解析度的裁切上重讀。"""
-    lines = vision_lines(image)
+    lines = merge_rows(vision_lines(image))
     if not lines:
         return {**run_sikadeer(image, "text"), "fallback": "whole-image"}
     width, height = image.size
@@ -124,7 +159,7 @@ def run_hybrid(image):
         x0, y0, x1, y1 = line["bbox"]
         pad = int(min(x1 - x0, y1 - y0) * CROP_PAD)
         crops.append(pixels[max(0, y0 - pad):min(height, y1 + pad), max(0, x0 - pad):min(width, x1 + pad)])
-        vertical.append(y1 - y0 > 1.5 * (x1 - x0))
+        vertical.append(is_column(line))
     with gpu_lock:
         model, charset = get_sikadeer()
         readings = read_lines(model, crops, vertical, charset)
