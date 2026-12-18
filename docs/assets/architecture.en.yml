@@ -1,0 +1,35 @@
+# 來源：本倉庫的 worker.py、engine.py、litellm_config.yaml、scripts/（核對於 2026-12-18）
+# 重畫：uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
+title: How a request flows
+subtitle: (everything runs natively on one Apple Silicon Mac)
+footer: Images and recognized text never leave the Mac
+bands:
+  - color: blue
+    name: Clients
+    rows:
+      - - {id: app, at: [7, 15], text: [Your application, any OpenAI SDK]}
+        - {id: admin, at: [27, 15], text: [Administrator, web browser]}
+  - color: purple
+    name: Gateway
+    note: port 4000
+    rows:
+      - - {id: gateway, at: [9, 23], strong: true, text: [LiteLLM Proxy + Admin UI, keys · model access · usage logs]}
+        - {id: db, at: [37, 12], text: [PostgreSQL, "keys, models, usage"]}
+  - color: teal
+    name: Worker
+    note: localhost only
+    rows:
+      - - {id: worker, at: [9, 23], text: [FastAPI worker, decode image · route by model]}
+        - {id: hybrid, at: [36, 13], callout: true, accent: 1, text: [hybrid-ocr, Vision finds lines, SikaDeer reads each]}
+  - color: green
+    name: Engines
+    rows:
+      - - {id: vision, at: [4, 16], text: [Apple Vision, built into macOS]}
+        - {id: sika, at: [25, 23], strong: true, text: [SikaDeer-OCR × N, model processes behind one queue, 429 when full · Metal GPU]}
+edges:
+  - {from: app, to: gateway, label: /v1}
+  - {from: admin, to: gateway, label: /ui}
+  - {from: gateway, to: db, arrow: both}
+  - {from: gateway, to: worker, weight: thick, label: "127.0.0.1:8001"}
+  - {from: worker.bottom, to: vision.top, label: apple-vision}
+  - {from: worker.bottom, to: sika.top, label: sikadeer-ocr}

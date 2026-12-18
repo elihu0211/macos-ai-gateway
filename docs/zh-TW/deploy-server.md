@@ -1,5 +1,7 @@
 # 伺服器部署
 
+[English](../en/deploy-server.md) · **繁體中文**
+
 把一台 Apple Silicon Mac 從空機架到可以呼叫。需要管理員帳號、網路，以及一個 Hugging Face 帳號（只用 `apple-vision` 可略過第 6 步）。元件關係見[架構](architecture.md)，出錯查[故障排除](troubleshooting.md)。
 
 指令以 macOS 預設的 zsh 執行。除了第 1、2 步，其餘可以透過 SSH 操作。

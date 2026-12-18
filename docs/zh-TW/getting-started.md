@@ -1,5 +1,7 @@
 # 第一次跑起來
 
+[English](../en/getting-started.md) · **繁體中文**
+
 在自己的 Apple Silicon Mac 上，用倉庫附的範例圖完成第一次辨識，並從管理介面發一把金鑰。這裡只用 `apple-vision`，不必下載模型權重。要架成常駐伺服器看[伺服器部署](deploy-server.md)。
 
 需要 [Homebrew](https://brew.sh/) 與三個終端機分頁。
@@ -68,9 +70,9 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 ## 7. 辨識範例圖（第三個分頁）
 
-範例圖是 [`samples/hello.png`](../samples/hello.png)：
+範例圖是 [`samples/hello.png`](../../samples/hello.png)：
 
-![兩行繁體中文的範例圖](../samples/hello.png)
+![兩行繁體中文的範例圖](../../samples/hello.png)
 
 ```bash
 cd ~/macos-ocr-gateway && read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo

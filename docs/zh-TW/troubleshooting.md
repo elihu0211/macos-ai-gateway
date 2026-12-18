@@ -1,5 +1,7 @@
 # 故障排除
 
+[English](../en/troubleshooting.md) · **繁體中文**
+
 從看到的症狀找原因。日誌在 `~/Library/Logs/macos-ocr-gateway/`：`worker.log`、`gateway.log`、`backup.log`。
 
 ## 安裝與啟動

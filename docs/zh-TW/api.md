@@ -1,5 +1,7 @@
 # API
 
+[English](../en/api.md) · **繁體中文**
+
 給呼叫端開發者。介面相容 OpenAI 的 Chat Completions，任何 OpenAI SDK 指到 `http://<主機>:4000/v1` 即可。模型怎麼選見[模型選擇](models.md)。
 
 ## 端點

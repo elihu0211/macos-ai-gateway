@@ -1,5 +1,7 @@
 # 維運
 
+[English](../en/operations.md) · **繁體中文**
+
 給管理已上線伺服器的人。前提是照[伺服器部署](deploy-server.md)架好；指令都在 `~/macos-ocr-gateway` 執行，透過 SSH 時先 `security unlock-keychain`。
 
 ## 日常檢查

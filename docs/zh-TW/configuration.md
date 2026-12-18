@@ -1,5 +1,7 @@
 # 設定
 
+[English](../en/configuration.md) · **繁體中文**
+
 設定項、腳本、金鑰與檔案位置。呼叫端看到的介面在 [API](api.md)。
 
 ## settings.env

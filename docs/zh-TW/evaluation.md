@@ -1,5 +1,7 @@
 # 辨識評測
 
+[English](../en/evaluation.md) · **繁體中文**
+
 三個模型在不同版面的字元錯誤率（CER，越低越好），括號是整張一字不差的張數。查證於 2026-12。分流做法見[模型選擇](models.md)。
 
 | 影像 | `apple-vision` | `sikadeer-ocr` | `hybrid-ocr` |

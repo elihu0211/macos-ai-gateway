@@ -1,5 +1,7 @@
 # 開發
 
+[English](../en/development.md) · **繁體中文**
+
 給要改這個專案的人。元件與程式檔的對應見[架構](architecture.md#元件)。在開發機做，伺服器只執行 `scripts/update.sh`。
 
 ## 前景執行
@@ -88,4 +90,4 @@ uv lock
 
 提交並推到 `main`，再到伺服器執行 `scripts/update.sh`。文件和它描述的程式在同一個提交裡改。
 
-文件索引是首頁 `README.md`，新增文件要在那裡登記。
+索引是 `README.md` 與 `README.zh-TW.md`。文件有 `docs/en/`、`docs/zh-TW/` 兩份，一起改。架構圖由 `docs/assets/` 的 `.yml` 畫出，改規格再重畫。

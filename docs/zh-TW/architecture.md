@@ -1,5 +1,7 @@
 # 架構
 
+[English](../en/architecture.md) · **繁體中文**
+
 給要維護或評估這套服務的人：元件怎麼串、請求怎麼走、為什麼這樣設計。要動手架設看[伺服器部署](deploy-server.md)；欄位查 [API](api.md)，設定值查[設定](configuration.md)。
 
 ## 元件

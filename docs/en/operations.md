@@ -1,0 +1,154 @@
+# Operations
+
+**English** · [繁體中文](../zh-TW/operations.md)
+
+For running a server set up with [Server deployment](deploy-server.md). Run commands in `~/macos-ocr-gateway`; over SSH, run `security unlock-keychain` first.
+
+## Daily checks
+
+```bash
+scripts/service.sh status
+```
+
+```bash
+curl -s http://127.0.0.1:8001/health
+```
+
+If `pending` stays near `workers + queue`, the server cannot keep up. Logs are in `~/Library/Logs/macos-ocr-gateway/`.
+
+## Update
+
+```bash
+scripts/update.sh
+```
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  S["Run update.sh"] --> D{"Local changes<br/>in the checkout?"}
+  D -->|"yes"| X["Refuse"]
+  D -->|"no"| N{"New commits<br/>upstream?"}
+  N -->|"no"| E["Stop"]
+  N -->|"yes"| B["List commits, back up the database"]
+  B --> A["Apply: install dependencies, reinstall services"]
+  A --> H{"Health check<br/>passes?"}
+  H -->|"yes"| OK["Done"]
+  H -->|"no"| R["Return to the old version and apply again"]
+```
+
+Database migrations cannot be reversed. If the gateway misbehaves after going back, [restore](#restore-the-database) the backup taken just before the update.
+
+The service is down while applying, so pick a quiet time.
+
+## Change settings
+
+| What | Where |
+| :--- | :--- |
+| Concurrency, listen address and other machine settings | `~/Library/Application Support/macos-ocr-gateway/settings.env`, then `scripts/service.sh restart` |
+| Model list, log retention and other shared settings | Change, commit and push from a development machine, then `scripts/update.sh` on the server |
+| Keys, users, budgets | Admin UI |
+
+Do not edit tracked files on the server; `update.sh` will refuse to run. The variables are listed in [Configuration](configuration.md#settingsenv).
+
+## Tune concurrency
+
+Load test with your own images. Set `OCR_WORKERS` to 1, 2 and 3 and run once for each after restarting:
+
+```bash
+read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
+```
+
+```bash
+scripts/service.sh restart
+```
+
+```bash
+uv run --group client python bench.py hybrid-ocr sample1.jpg sample2.jpg -c 8 -n 40
+```
+
+Pick the highest throughput with an acceptable p95. Wait until the models have loaded after a restart (see `worker.log`). Watch peak memory too:
+
+```bash
+footprint $(pgrep -f spawn_main) | grep phys_footprint
+```
+
+Keep concurrent requests within `OCR_WORKERS + OCR_QUEUE`; anything beyond gets a 429.
+
+## Switch to a personal admin account
+
+`admin` is a shared bootstrap account.
+
+1. Admin UI → **Internal Users** → **Invite User**, role `proxy_admin`, then open the invitation link and set a password.
+2. Sign out and confirm that the new account can sign in.
+3. Disable the shared account:
+
+```bash
+echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ocr-gateway/settings.env"
+```
+
+```bash
+scripts/service.sh restart
+```
+
+Do not reverse the order: disabling it without a personal account locks you out of the UI. Remove the line and restart to undo.
+
+## Backups
+
+The database is backed up daily at 03:30 to `~/Library/Application Support/macos-ocr-gateway/backups/`, keeping the latest 14. To run one now:
+
+```bash
+scripts/backup.sh
+```
+
+Only the database is included. For off-machine copies, let Time Machine or a sync tool cover the backup folder; keep the salt key in a password manager; `models/` can be downloaded again.
+
+## Restore the database
+
+This deletes the current database. If you may still need it, run `scripts/backup.sh` first.
+
+```bash
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+```
+
+```bash
+scripts/service.sh uninstall
+```
+
+```bash
+dropdb --if-exists litellm && scripts/setup.sh
+```
+
+```bash
+pg_restore --no-owner --role=litellm -d litellm "path-to-backup-file"
+```
+
+```bash
+scripts/service.sh install
+```
+
+## Move to another machine
+
+1. On the new machine follow [Server deployment](deploy-server.md) up to step 4 and clone the repository.
+2. Put the original salt key back first, otherwise `setup.sh` creates a new one and stored credentials cannot be decrypted:
+
+```bash
+read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
+```
+
+3. Run `scripts/setup.sh`, then copy the backup file, `models/sikadeer-ocr` and `settings.env` from the old machine.
+4. Import with [Restore the database](#restore-the-database). Virtual keys, users and usage come with the database; the `admin` password is the one the new machine generated.
+
+## Upgrade dependencies
+
+Do it on a development machine, see [Development](development.md#upgrade-litellm); after pushing, the server only runs `scripts/update.sh`.
+
+## Uninstall
+
+```bash
+scripts/service.sh uninstall
+```
+
+This removes the services only; the database, Keychain items, weights and backups stay.
