@@ -13,9 +13,10 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from config import Config
-from pipeline.arbiter import REVIEW, Arbitrator, apply_third_readings, finalise, load_common_characters
+from pipeline.arbiter import Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
 from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
 from pipeline.layout import reading_order
+from pipeline.orientation import Orientation
 from pipeline.preprocessor import PreparedPage, prepare
 from recognizers.base import LineRead
 from recognizers.ppocr_v6_reader import PPOCRv6Reader
@@ -30,6 +31,7 @@ class Segmented:
     polygons: list[np.ndarray]
     crops: list[np.ndarray]
     vertical: list[bool]
+    turn: int  # degrees the page was turned counterclockwise to stand upright
 
 
 class DualReadEngine:
@@ -41,6 +43,9 @@ class DualReadEngine:
         self.detector = TextDetector(ppocr / "det", config.detector, config.cpu.det_threads)
         self.reader_a = PPOCRv6Reader(ppocr / "rec", config.cpu.reader_a_threads, recognizer.a_height,
                                       recognizer.a_max_ratio, recognizer.a_batch, recognizer.a_traditional_only)
+        folder = config.models.orientation
+        wanted = config.preprocess.orientation and (folder / "inference.onnx").is_file()
+        self.orientation = Orientation(folder, config.cpu.det_threads, self.detector) if wanted else None
         self.arbitrate = Arbitrator(config.arbiter, load_common_characters(config.models.common_chars))
         self.parallel = ThreadPoolExecutor(1, thread_name_prefix="reader-a")
         self._reader_b = None
@@ -59,14 +64,15 @@ class DualReadEngine:
 
     def segment(self, image: np.ndarray) -> Segmented:
         """RGB page -> straightened line crops; boxes with nothing written in them are dropped."""
-        page = prepare(image, self.config.preprocess)
+        turn = self.orientation.page_turn(image) if self.orientation else 0
+        page = prepare(image, self.config.preprocess, turn)
         polygons, crops = [], []
         for polygon in self.detector(page.image):
             crop = crop_line(page.image, polygon)
             if not is_blank(crop):
                 polygons.append(polygon)
                 crops.append(crop)
-        return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops])
+        return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops], turn)
 
     def _read_a(self, segmented: Segmented) -> list[LineRead]:
         # PP-OCRv6 reads left to right only, so a column is turned on its side
@@ -99,7 +105,7 @@ class DualReadEngine:
                  for i, read in enumerate(self._read_a(segmented)) if read.text.strip()]
         lines = self._finish(segmented, lines, image.shape)
         return {"text": "\n".join(line["text"] for line in lines), "lines": lines,
-                "skew_degrees": round(segmented.page.angle, 1)}
+                "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn}
 
     def first_pass(self, image: np.ndarray) -> tuple[dict, list[np.ndarray]]:
         """Both CTC readers and arbitration. Also returns the crops of the lines that are still disputed;
@@ -127,10 +133,10 @@ class DualReadEngine:
                 "differences": [asdict(d) for d in verdict.differences], "readings": readings,
                 "verdict": verdict, "crop": segmented.crops[i]}))
         lines = self._finish(segmented, lines, image.shape)
-        crops = [line["crop"] for line in lines if line["status"] == REVIEW]
+        crops = [line["crop"] for line in lines if for_decoder(line)]
         for line in lines:
             del line["crop"]
-        result = {"lines": lines, "skew_degrees": round(segmented.page.angle, 1),
+        result = {"lines": lines, "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn,
                   "timings": {"segment": round(clock[1] - clock[0], 3), "read": round(clock[2] - clock[1], 3)}}
         return result, crops
 

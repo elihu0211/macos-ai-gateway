@@ -54,9 +54,19 @@ def estimate_skew(image: np.ndarray, max_angle: float) -> float:
     return float(best) if sharpness(best) > 1.1 * sharpness(0.0) else 0.0
 
 
-def prepare(image: np.ndarray, options: Preprocess) -> PreparedPage:
-    """RGB uint8 page -> prepared page."""
-    matrix = np.eye(3)
+def quarter_turn(turn: int, width: int, height: int) -> np.ndarray:
+    """3x3 matrix taking a point of a width x height page to the page turned `turn` degrees counterclockwise."""
+    return np.array({0: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                     90: [[0, 1, 0], [-1, 0, width - 1], [0, 0, 1]],
+                     180: [[-1, 0, width - 1], [0, -1, height - 1], [0, 0, 1]],
+                     270: [[0, -1, height - 1], [1, 0, 0], [0, 0, 1]]}[turn], np.float64)
+
+
+def prepare(image: np.ndarray, options: Preprocess, turn: int = 0) -> PreparedPage:
+    """RGB uint8 page -> prepared page. turn: quarter turns (in degrees) that make it upright."""
+    matrix = quarter_turn(turn, image.shape[1], image.shape[0])
+    if turn:
+        image = np.ascontiguousarray(np.rot90(image, turn // 90))
     longest, shortest = max(image.shape[:2]), min(image.shape[:2])
     factor = 1.0
     if longest > options.max_side:

@@ -3,7 +3,7 @@
 This process only speaks HTTP, queues and arbitrates. Three pools of worker processes do the reading,
 so that quick work never waits behind slow work:
 
-  fast  Apple Vision and PP-OCRv6
+  fast  Apple Vision, PP-OCRv6, and the layout and table models of markdown and json
   dual  PP-OCRv6 + SikaDeer-Flash-OCR on every line
   full  the whole SikaDeer-OCR: disputed lines of hybrid-ocr, and whole pages for sikadeer-ocr
 
@@ -83,7 +83,8 @@ async def submit(pool, function, payload, request, batch=False):
 def require(*models):
     for name in models:
         if not jobs.present(name):
-            where = {"ppocr": config.models.ppocr, "flash": config.models.sikadeer, "full": config.models.sikadeer_full}[name]
+            where = {"ppocr": config.models.ppocr, "flash": config.models.sikadeer, "full": config.models.sikadeer_full,
+                     "structure": config.models.structure}[name]
             raise HTTPException(503, f"model files missing in {where}; see scripts/setup.sh")
 
 
@@ -137,12 +138,24 @@ async def run_hybrid(url, request):
     return size, settled(result, readings, decoder)
 
 
+def structured(model, task):
+    """markdown and json built from the recognised lines and the layout and table models, with no language model.
+    Without those models hybrid-ocr hands the page to the full model instead."""
+    return task in ("markdown", "json") and (model == "pp-ocr" or model == "hybrid-ocr" and jobs.present("structure"))
+
+
+def needs_full(model, task):
+    """The whole SikaDeer-OCR reads the page itself."""
+    return model == "sikadeer-ocr" or task != "text" and not structured(model, task)
+
+
 def unavailable(model, task):
     """Why a model cannot run for this task, or None."""
-    if model == "sikadeer-ocr" or task != "text":
+    if needs_full(model, task):
         needs = ["full"]
     else:
         needs = {"hybrid-ocr": ["ppocr", "flash"], "pp-ocr": ["ppocr"], "apple-vision": []}[model]
+        needs += ["structure"] if task != "text" else []
     if all(jobs.present(name) for name in needs):
         return None
     return f"model files missing for {model}; see scripts/setup.sh"
@@ -180,6 +193,8 @@ class PoolReader:
                 # a failed decoder raises, and the scheduler reads the page again
                 readings, decoder = await self.run("full", jobs.read_disputed, crops, batch=True), "used"
             result = settled(result, readings, decoder)
+        if job["task"] != "text" and job["lane"] != "full":
+            result = await self.run("fast", jobs.describe, (source, result, job["task"]))
         if "status" in result:  # of the structured output; "status" of a page means something else
             result["parse_status"] = result.pop("status")
         result.update(width=size[0], height=size[1], review=len(to_check(result)))
@@ -206,7 +221,7 @@ class ChatRequest(BaseModel):
     messages: list[Message]
     stream: bool = False
     response_format: ResponseFormat | None = None
-    # markdown, json and kv need layout or field extraction: they go to the full model
+    # markdown and json: layout and tables over the recognised lines; kv needs field extraction by the full model
     task: Literal["text", "markdown", "json", "kv"] = "text"
 
 
@@ -246,7 +261,7 @@ async def lifespan(application: FastAPI):
     gateway = Gateway(os.environ.get("DOCUMENTS_GATEWAY_URL") or "http://127.0.0.1:4000")
     application.state.documents = documents_api.Documents(
         store, scheduler, gateway, MAX_DOCUMENT, max_active=setting("DOCUMENTS_MAX_ACTIVE_JOBS", 10),
-        max_queued=setting("DOCUMENTS_MAX_QUEUED_JOBS", 100), unavailable=unavailable)
+        max_queued=setting("DOCUMENTS_MAX_QUEUED_JOBS", 100), unavailable=unavailable, full_model=needs_full)
     await scheduler.start()
     yield
     await scheduler.stop()
@@ -332,17 +347,22 @@ async def chat_completions(request: Request):
         raise HTTPException(400, f"exactly one image per request, got {len(urls)}")
 
     started = time.perf_counter()
-    if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr"):
-        raise HTTPException(400, f"{name} only reads text; use hybrid-ocr or sikadeer-ocr for task {body.task}")
+    layout = structured(name, body.task)
+    if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr") and not layout:
+        raise HTTPException(400, f"{name} cannot do task {body.task}; use hybrid-ocr or sikadeer-ocr")
+    if layout:
+        require("structure")
     if name == "apple-vision":
         (width, height), result = await run_fast(jobs.apple_vision, urls[0], request)
     elif name == "pp-ocr":
         require("ppocr")
         (width, height), result = await run_fast(jobs.pp_ocr, urls[0], request)
-    elif name == "sikadeer-ocr" or body.task != "text":
+    elif needs_full(name, body.task):
         (width, height), result = await run_full(urls[0], body.task, request)
     else:
         (width, height), result = await run_hybrid(urls[0], request)
+    if layout:  # the request already holds its place in a lane
+        result = await submit("fast", jobs.describe, (urls[0], result, body.task), request)
     result.update(engine=name, width=width, height=height, seconds=round(time.perf_counter() - started, 3))
 
     wants_json = body.response_format and body.response_format.type == "json_object"

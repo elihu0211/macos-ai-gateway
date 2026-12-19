@@ -20,11 +20,17 @@ if (root / os.environ.get("SIKADEER_MODEL_DIR", "models/sikadeer-flash-ocr") / "
 if (root / os.environ.get("SIKADEER_FULL_MODEL_DIR", "models/sikadeer-ocr") / "model.safetensors").is_file():
     models.append("sikadeer-ocr")
 
-for model in models:
-    body = {"model": model, "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}}]}]}
+checks = [(model, "text") for model in models]
+# markdown also runs the layout and table models
+if (root / os.environ.get("STRUCTURE_MODEL_DIR", "models/structure") / "layout/inference.onnx").is_file():
+    checks.append(("pp-ocr", "markdown"))
+
+for model, task in checks:
+    body = {"model": model, "task": task,
+            "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}}]}]}
     request = urllib.request.Request(f"{base}/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=300) as reply:
         text = json.load(reply)["choices"][0]["message"]["content"]
     if not text.strip():
-        sys.exit(f"smoke test: {model} returned no text")
-    print(f"smoke test: {model} ok")
+        sys.exit(f"smoke test: {model} {task} returned no text")
+    print(f"smoke test: {model} {task} ok")

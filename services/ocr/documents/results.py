@@ -68,7 +68,7 @@ def as_markdown(job: dict, pages: list[dict]) -> str:
         if page["status"] != "completed":
             body.append(f"> 本頁未完成：{page['error'] or page['status']}")
         elif job["task"] == "markdown":
-            body.append(page.get("text", ""))  # already Markdown, written by the full model
+            body.append(page.get("text", ""))  # already Markdown
         elif page.get("text"):
             # two trailing spaces keep one recognised line per rendered line
             body.append("  \n".join(_MARKDOWN.sub(_escape, line) for line in page["text"].split("\n")))

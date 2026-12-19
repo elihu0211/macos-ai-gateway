@@ -44,7 +44,7 @@
 | 欄位 | 值 | 作用 |
 | :--- | :--- | :--- |
 | `model` | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` | 挑引擎（[怎麼選](ocr-models.md)） |
-| `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | `text` 以外只限 `hybrid-ocr` 與 `sikadeer-ocr`，由完整版整頁處理 |
+| `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | `markdown`、`json`：`pp-ocr` 與 `hybrid-ocr` 用版面與表格模型組合辨識出的行，不經語言模型；`sikadeer-ocr` 由完整版整頁處理。`kv` 只限 `hybrid-ocr` 與 `sikadeer-ocr` |
 | `response_format` | `{"type": "json_object"}` | `content` 改為 JSON 字串，見下 |
 | `stream` | 不支援 | `true` 回 400 |
 
@@ -82,12 +82,13 @@
 | `lines[].text`、`confidence`、`bbox` | 單行文字、信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
 | `lines[].polygon`、`vertical` | 四點多邊形、是否直書 | `pp-ocr`、`hybrid-ocr` |
 | `lines[].marked`、`status`、`agreement` | 覆核標記、`agreed`／`resolved`／`review`、兩讀一致度 | `hybrid-ocr` |
-| `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），爭議行另有 `sikadeer_decoder` | `hybrid-ocr` |
+| `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），送第三讀的行另有 `sikadeer_decoder` | `hybrid-ocr` |
 | `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
 | `review`、`escalated` | 仍需覆核的行數、送解碼器的行數 | `hybrid-ocr` |
-| `decoder` | 爭議行怎麼處理：`used`、`not-needed`、`off`、`absent`、`busy`（完整版佇列滿，爭議行保留標記）、`failed` | `hybrid-ocr` |
-| `skew_degrees` | 前處理轉正的角度 | `pp-ocr`、`hybrid-ocr` |
-| `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與結構化 `task` |
+| `decoder` | 爭議行怎麼處理：`used`、`not-needed`（沒有要送第三讀的行）、`off`、`absent`、`busy`（完整版佇列滿，爭議行保留標記）、`failed` | `hybrid-ocr` |
+| `skew_degrees`、`rotation` | 前處理校正的傾斜角度；整頁轉正時逆時針轉了幾度（0、90、180、270）；`kv` 的 `bbox` 相對於轉正後的頁面 | `rotation`：`apple-vision` 以外全部 |
+| `regions` | 版面區塊，依閱讀順序：`type`（`doc_title`、`paragraph_title`、`text`、`table`、`seal`、`image` 等）、`bbox`、`text`，表格另有 `html` | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
+| `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與 `kv` |
 
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 

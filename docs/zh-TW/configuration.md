@@ -39,7 +39,7 @@
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
-| `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR` | `models/` 下 | 權重位置 |
+| `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
 
 ### 文件 API
@@ -81,7 +81,7 @@
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
-| `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6 與 SikaDeer-Flash 並核對雜湊；`setup.sh` 會呼叫 |
+| `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6、方向、版面、表格與 SikaDeer-Flash 模型並核對雜湊；`setup.sh` 會呼叫 |
 | `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
 | `services/ocr/client.py` | 呼叫範例：`client.py <模型> <影像或 PDF> [task]` |
 

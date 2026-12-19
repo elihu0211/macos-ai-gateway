@@ -20,7 +20,7 @@
 - 完整版讀整頁的平均錯誤率最低一檔，但純文字模式讀表單只對得上 7 個欄位值。
 - 逐行升級保留每一行的框與覆核標記。
 
-表中是離線比較的結果。採用的架構接成服務後量得 4.21 %、36／30、78 %（0 %），解碼器只看 352 行中的 66 行（19 %）。
+表中是離線比較的結果。採用的架構接成服務後量得 4.21 %、36／30、78 %（0 %），解碼器只看 352 行中的 66 行（19 %）。以上量測時爭議行全部送第三讀；現行只送中文為主的行，近期量測見 [OCR 實測](../../../docs/zh-TW/ocr-evaluation.md)。
 
 這些數字只能拿來排序架構，不能當成你的文件上的準確率，理由見〈限制〉。用自己的資料重量：
 
@@ -33,7 +33,8 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 | 規格 | 實作 | 原因 |
 | --- | --- | --- |
 | 零 LLM | 兩個主讀取器零 LLM；爭議行交給完整版解碼器；`full.escalate: false` 可整個關閉 | 覆核行從 36 % 降到 23 %，且沒有多出錯讀 |
-| 移除 `markdown`／`json`／`kv` | 保留，走完整版整頁 | 欄位抽取與版面需要語言模型 |
+| 移除 `markdown`／`json`／`kv` | 保留：`markdown`、`json` 用版面與表格模型組合辨識出的行，`kv` 走完整版整頁 | 版面與表格不需要語言模型，且完整版輸出的 Markdown 沒有表格結構（[實測](../../../docs/zh-TW/ocr-evaluation.md#表格與方向markdown)）；欄位抽取仍需要語言模型 |
+| 爭議行都第三讀 | 只送中文為主的行，不採用兩讀都沒有的數字 | 生成式模型在編號與數字上會改字，沒有標記的錯行因此變多（[實測](../../../docs/zh-TW/ocr-evaluation.md#第三讀只看中文行)） |
 | 兩讀都用高度 48 px | PP-OCRv6 固定 48；Flash 保留裁切原高（`b_height: 0`） | 壓到 48 時出現免覆核卻讀錯的行 |
 | 自適應二值化與去噪 | 有實作，預設關閉 | 見下表 |
 
@@ -54,6 +55,10 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
  image (data URI)
         │
         ▼
+ ┌──────────────────┐   整頁方向 0／90／180／270（PP-LCNet），不足 3 個文字框不轉
+ │ orientation.py   │
+ └────────┬─────────┘
+          ▼
  ┌──────────────────┐   解析度正規化 → 去噪(關) → 傾斜校正 → 二值化(關)
  │ preprocessor.py  │
  └────────┬─────────┘
@@ -73,7 +78,7 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
             ┌──────────────────┐
             │ arbiter.py       │  字元對齊、信心度、常用字表、簡體懲罰
             └───┬──────────┬───┘
-       agreed / │          │ review（約 19 % 的行）
+       agreed / │          │ review 的中文行
        resolved │          ▼
                 │   ┌──────────────────────┐
                 │   │ 完整版解碼器（第三讀）│  只看這一行的裁切圖
@@ -83,7 +88,8 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
                 ▼              ▼
             text（含覆核標記）＋每行框、信心度、三個讀法
 
- task = markdown | json | kv ──▶ 完整版 SikaDeer-OCR 讀整頁（不經上面的管線）
+ task = markdown | json ──▶ 上面的行 ＋ structure.py（版面 PP-DocLayoutV3、表格格線或 SLANet_plus）
+ task = kv、model = sikadeer-ocr ──▶ 完整版 SikaDeer-OCR 讀整頁（不經上面的管線）
 ```
 
 ```mermaid
@@ -93,8 +99,8 @@ config:
 ---
 flowchart TB
     img["影像"] --> task{"task"}
-    task -- "markdown / json / kv" --> page["完整版讀整頁"]
-    task -- "text" --> pre["前處理"]
+    task -- "kv" --> page["完整版讀整頁"]
+    task -- "text / markdown / json" --> pre["方向校正與前處理"]
     subgraph fast["CPU：每一行"]
         pre --> det["PP-OCRv6 偵測<br/>多邊形與透視拉正"]
         det --> a["Reader A<br/>PP-OCRv6 CTC"]
@@ -103,13 +109,14 @@ flowchart TB
         b --> arb
     end
     arb -- "一致或已定案" --> out["文字、框、信心度、覆核標記"]
-    arb -- "爭議行" --> third["完整版解碼器<br/>逐行第三讀"]
+    arb -- "中文爭議行" --> third["完整版解碼器<br/>逐行第三讀"]
     third --> out
-    page --> out2["Markdown / JSON"]
+    out -- "markdown / json" --> doc["版面與表格組合<br/>不經語言模型"]
+    page --> out2["欄位與值"]
     style fast fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
-每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰爭議行與結構化任務。
+每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰爭議行與欄位抽取。Markdown 與 JSON 的每個字都來自辨識出的行。
 
 ### 服務行程
 
@@ -122,7 +129,7 @@ flowchart LR
     gw["LiteLLM<br/>:4000"] --> api["worker.py<br/>:8001 只做 HTTP、排隊、仲裁收尾"]
     subgraph pools["行程池"]
         direction TB
-        f["fast ×4<br/>Apple Vision、PP-OCRv6"]
+        f["fast ×4<br/>Apple Vision、PP-OCRv6、版面與表格"]
         d["dual ×2<br/>偵測＋兩個 CTC 讀取器"]
         u["full ×1<br/>完整版 SikaDeer-OCR"]
     end
@@ -167,7 +174,10 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 | PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU |
 | PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU |
 | SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
-| SikaDeer-OCR | 第三讀、結構化任務 | 12.2 億 | 2.3 GB | PyTorch CPU（可改 `mps`） |
+| SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch CPU（可改 `mps`） |
+| PP-LCNet_x1_0_doc_ori | 整頁方向 | — | ONNX 7 MB | ONNX Runtime CPU |
+| PP-DocLayoutV3 | 版面區塊 | — | ONNX 128 MB | ONNX Runtime CPU |
+| SLANet_plus | 無框線表格的格子 | — | ONNX 8 MB | ONNX Runtime CPU |
 
 授權：PP-OCRv6 與兩個 SikaDeer 模型都是 Apache 2.0；SikaDeer 兩個模型在 Hugging Face 要先填表同意可接受使用政策。
 
@@ -264,16 +274,18 @@ services/ocr/
 ├── src/
 │   ├── config.py                讀設定；不認得的鍵直接報錯
 │   ├── pipeline/
-│   │   ├── preprocessor.py      解析度、去噪、傾斜、二值化；座標可換回原圖
+│   │   ├── orientation.py       整頁方向
+│   │   ├── preprocessor.py      轉正、解析度、去噪、傾斜、二值化；座標可換回原圖
 │   │   ├── detector.py          偵測、透視拉正、空白過濾、超寬切段
 │   │   ├── layout.py            閱讀順序
+│   │   ├── structure.py         版面區塊、表格格子、Markdown
 │   │   ├── arbiter.py           對齊、比分、第三讀（只用標準函式庫）
 │   │   └── dual_read_engine.py  主控管線
 │   ├── recognizers/
 │   │   ├── base.py              逐字信心度與 CTC 解碼
 │   │   ├── ppocr_v6_reader.py   Reader A
 │   │   ├── sikadeer_flash_reader.py  Reader B（ONNX 或 PyTorch）
-│   │   └── sikadeer_full_reader.py   第三讀與結構化任務
+│   │   └── sikadeer_full_reader.py   第三讀、欄位抽取與整頁讀取
 │   ├── trainer_ctc.py           CTC 微調
 │   └── evaluate.py              用自己的資料比較架構
 ├── worker.py                    HTTP 介面與行程池
@@ -335,10 +347,10 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 | --- | ---: |
 | full ×1 | 6.4 GB |
 | dual ×2 | 各 2.3–2.6 GB |
-| fast ×4 | 各約 1 GB |
-| 合計（含 HTTP 行程） | 約 16 GB |
+| fast ×4 | 各約 1 GB；做過 `markdown`、`json` 後各多約 0.6 GB |
+| 合計（含 HTTP 行程） | 約 16 GB；`fast` 全部載入版面模型時約 19 GB |
 
-48 GB 機器上還有約 30 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
+48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
 
 | 工作 | 耗時 |
 | --- | --- |

@@ -44,7 +44,7 @@ curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KE
 | :--- | :--- | :--- |
 | `file` | PDF (without password), PNG, JPEG, TIFF (multi-page), WebP, BMP | required |
 | `model` | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` ([how to choose](ocr-models.md)) | `hybrid-ocr` |
-| `task` | `text`, `markdown`, `json`, `kv`; anything but `text` needs `hybrid-ocr` or `sikadeer-ocr` and is read by the full model, a page at a time | `text` |
+| `task` | `text`, `markdown`, `json`, `kv`; `apple-vision` reads `text` only and `pp-ocr` has no `kv`. For `pp-ocr` and `hybrid-ocr`, `markdown` and `json` assemble the recognised lines with the layout and table models | `text` |
 | `dpi` | Resolution PDF pages are rendered at, 72 to 300 | 200 |
 
 The answer is `202`, a `Location` header and the job:
@@ -105,7 +105,7 @@ Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`,
 {"page": 2, "line": 7, "text": "無機⟦懂泥|護藻⟧", "bbox": [458, 414, 790, 504]}
 ```
 
-`sikadeer-ocr` and structured tasks have no line boxes, so `bbox` is `null`; a page whose reading did not finish properly has an entry with `line: 0`. **An empty list does not mean everything is right**: confident mistakes were rare in [the measurements](ocr-evaluation.md), but spot-check fields that matter.
+`sikadeer-ocr` and `kv` have no line boxes, so `bbox` is `null`; a page whose reading did not finish properly has an entry with `line: 0`. **An empty list does not mean everything is right**: confident mistakes were rare in [the measurements](ocr-evaluation.md), but spot-check fields that matter.
 
 ## 5. Delete
 

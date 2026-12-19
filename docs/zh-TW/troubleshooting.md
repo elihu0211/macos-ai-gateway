@@ -37,7 +37,7 @@
 | 400 `Invalid model name passed in` | 用 master key 呼叫且 `model` 拼錯 | 修正名稱 |
 | 413 `request body larger than 32 MB` 或 `image larger than 50 megapixels` | 超過上限 | 縮小或切分影像 |
 | 429 `queue full` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
-| 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6 與 Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |
+| 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6、版面與表格、Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |
 | 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_DUAL_WORKERS`、`OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | 工作超過 `OCR_JOB_TIMEOUT` | 找出呼叫端是哪一頁造成；確屬正常就調高逾時 |
 | 所有請求 503，`/health/readiness` 也是 503 | 資料庫中斷 | 啟動 PostgreSQL，幾秒內自己恢復 |

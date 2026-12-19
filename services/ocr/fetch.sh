@@ -1,6 +1,7 @@
 #!/bin/bash
 # Model files this service needs, pinned to a revision and checked by hash.
 #   PP-OCRv6 medium             public, Apache 2.0, about 140 MB
+#   orientation, layout, table  public, Apache 2.0, about 145 MB
 #   SikaDeer-Flash-OCR (int8)   gated, Apache 2.0, about 130 MB: needs a Hugging Face token with access
 #   SikaDeer-OCR (full, 2.3 GB) gated, downloaded by hand: see docs/en/getting-started.md
 # FETCH_TRAINING=1 also fetches the FP32 Flash weights (380 MB) that trainer_ctc.py needs.
@@ -26,6 +27,20 @@ get "$det" "$det_rev" inference.onnx eb13b44b25bb36f89528b68720af8a61d9cf3811761
 get "$det" "$det_rev" inference.yml 7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871 "$target/det/inference.yml"
 get "$rec" "$rec_rev" inference.onnx 9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba "$target/rec/inference.onnx"
 get "$rec" "$rec_rev" inference.yml 991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129 "$target/rec/inference.yml"
+
+orientation="${ORIENTATION_MODEL_DIR:-models/orientation}"
+structure="${STRUCTURE_MODEL_DIR:-models/structure}"
+doc=PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx
+doc_rev=7330ab7039123e46af2dc03154b9969aa412c61d
+get "$doc" "$doc_rev" inference.onnx af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92 "$orientation/inference.onnx"
+layout=PaddlePaddle/PP-DocLayoutV3_onnx
+layout_rev=46bbdf188bb0a772c08aed74882ce7e51a8f1ea6
+get "$layout" "$layout_rev" inference.onnx 45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba "$structure/layout/inference.onnx"
+get "$layout" "$layout_rev" inference.yml 506fcfac13b3b546ae40d7886b44126420f392adb694e3f8bb6a6286a1f90fdc "$structure/layout/inference.yml"
+table=PaddlePaddle/SLANet_plus_onnx
+table_rev=7dbe640e127602bf506815e822c09758de73c482
+get "$table" "$table_rev" inference.onnx 7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da "$structure/table/inference.onnx"
+get "$table" "$table_rev" inference.yml 8a6372d3269a6f112fe13a2da7952a84da6e112c10a3146cbb43de5bd01d19fa "$structure/table/inference.yml"
 
 # Flash is behind a form on Hugging Face (approved automatically). The token is read from HF_TOKEN or the
 # Keychain and passed on standard input, so that it does not appear in the process list.

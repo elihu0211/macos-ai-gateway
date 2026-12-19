@@ -23,6 +23,8 @@ class Models:
     sikadeer: Path
     sikadeer_full: Path
     common_chars: Path
+    orientation: Path = ROOT / "models/orientation"  # without it pages are read as they are
+    structure: Path = ROOT / "models/structure"  # layout/ and table/
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class Cpu:
 class Preprocess:
     max_side: int = 4000
     min_side: int = 64
+    orientation: bool = True
     deskew: bool = True
     deskew_max_angle: float = 10.0
     denoise: str = "none"  # none | median | nlmeans
@@ -126,7 +129,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
 
     models = dict(data.get("models") or {})
     for key, variable in (("ppocr", "PPOCR_MODEL_DIR"), ("sikadeer", "SIKADEER_MODEL_DIR"),
-                          ("sikadeer_full", "SIKADEER_FULL_MODEL_DIR")):
+                          ("sikadeer_full", "SIKADEER_FULL_MODEL_DIR"), ("orientation", "ORIENTATION_MODEL_DIR"),
+                          ("structure", "STRUCTURE_MODEL_DIR")):
         if os.environ.get(variable):
             models[key] = os.environ[variable]
     cpu = dict(data.get("cpu") or {})

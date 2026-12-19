@@ -21,7 +21,7 @@ flowchart LR
   end
   subgraph sv["OCR 服務，8001 埠，只聽本機"]
     W["HTTP、上限、佇列"]
-    F["fast × N<br/>Apple Vision、PP-OCRv6"]
+    F["fast × N<br/>Apple Vision、PP-OCRv6、版面與表格"]
     R["dual × N<br/>PP-OCRv6＋SikaDeer-Flash"]
     U1["full × 1<br/>SikaDeer-OCR"]
   end
@@ -44,9 +44,9 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | LiteLLM Proxy | 金鑰、權限、用量、管理介面 | 推論 | `gateway/` |
 | 服務前端 | HTTP、大小上限、入場控管、佇列、看管工作程序 | 辨識 | `services/ocr/worker.py`、`lib/aigw/queueing.py` |
-| `fast` 行程 | 解碼影像、Apple Vision、PP-OCRv6 | HTTP | `services/ocr/jobs.py`、`vision.py` |
+| `fast` 行程 | 解碼影像、Apple Vision、PP-OCRv6、版面與表格組合 | HTTP | `services/ocr/jobs.py`、`vision.py` |
 | `dual` 行程 | 前處理、偵測、兩個 CTC 讀取器、仲裁 | HTTP、語言模型 | `services/ocr/src/pipeline/` |
-| `full` 行程 | 爭議行第三讀與結構化任務 | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
+| `full` 行程 | 爭議行第三讀、`kv` 與 `sikadeer-ocr` | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
 | 文件工作 | 整份 PDF 的拆頁、排程、重試、續跑與到期刪除；狀態存服務自己的 SQLite | 把內容寫進閘道資料庫 | `services/ocr/documents/` |
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
@@ -168,7 +168,7 @@ Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用�
 
 ### 記憶體：按峰值配
 
-併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB，合計約 16 GB；48 GB 的機器還有約 30 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
+併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
 
 ### 原生、不用容器
 

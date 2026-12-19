@@ -21,7 +21,7 @@ flowchart LR
   end
   subgraph sv["OCR service, port 8001, loopback only"]
     W["HTTP, limits, queues"]
-    F["fast × N<br/>Apple Vision, PP-OCRv6"]
+    F["fast × N<br/>Apple Vision, PP-OCRv6, layout and tables"]
     R["dual × N<br/>PP-OCRv6 + SikaDeer-Flash"]
     U1["full × 1<br/>SikaDeer-OCR"]
   end
@@ -44,9 +44,9 @@ Only the gateway faces callers. Services are protected by listening on loopback;
 | :--- | :--- | :--- | :--- |
 | LiteLLM Proxy | Keys, permissions, usage, Admin UI | Inference | `gateway/` |
 | Service front end | HTTP, size limits, admission, queues, supervising workers | Recognition | `services/ocr/worker.py`, `lib/aigw/queueing.py` |
-| `fast` processes | Decode images, Apple Vision, PP-OCRv6 | HTTP | `services/ocr/jobs.py`, `vision.py` |
+| `fast` processes | Decode images, Apple Vision, PP-OCRv6, layout and table assembly | HTTP | `services/ocr/jobs.py`, `vision.py` |
 | `dual` processes | Preprocess, detect, both CTC readers, arbitration | HTTP, language model | `services/ocr/src/pipeline/` |
-| `full` process | Third reading of disputed lines, structured tasks | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
+| `full` process | Third reading of disputed lines, `kv` and `sikadeer-ocr` | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
 | Document jobs | Splitting whole PDFs, scheduling, retries, resuming and expiry; state in the service's own SQLite | Writing content to the gateway database | `services/ocr/documents/` |
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
@@ -167,7 +167,7 @@ The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB, about 16 GB in total; a 48 GB machine keeps about 30 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 

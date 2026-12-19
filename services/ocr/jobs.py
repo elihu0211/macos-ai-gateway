@@ -1,9 +1,10 @@
 """What the worker processes run. Arguments and results cross process boundaries.
 
-A process loads only what its jobs need: the fast pool PP-OCRv6 and Apple Vision, the dual pool also
-SikaDeer-Flash-OCR, the full pool the whole SikaDeer-OCR.
+A process loads only what its jobs need: the fast pool PP-OCRv6, Apple Vision and the layout and table
+models, the dual pool also SikaDeer-Flash-OCR, the full pool the whole SikaDeer-OCR.
 """
 import fcntl
+import json
 import os
 
 import numpy as np
@@ -17,14 +18,24 @@ loaded = {}
 
 
 def present(name):
-    """Are the files of one model there? name: ppocr | flash | full."""
+    """Are the files of one model there? name: ppocr | flash | full | structure."""
     models = config.models
     if name == "ppocr":
         return all((models.ppocr / part / "inference.onnx").is_file() for part in ("det", "rec"))
     if name == "flash":
         weights = "onnx/flash.int8.onnx" if config.recognizer.b_backend == "onnx" else "model.safetensors"
         return (models.sikadeer / weights).is_file() and (models.sikadeer / "charset.json").is_file()
+    if name == "structure":
+        return all((models.structure / part / "inference.onnx").is_file() for part in ("layout", "table"))
     return (models.sikadeer_full / "model.safetensors").is_file()
+
+
+def structure():
+    if "structure" not in loaded:
+        from pipeline.structure import Structure
+
+        loaded["structure"] = Structure(config.models.structure, config.cpu.det_threads)
+    return loaded["structure"]
 
 
 def engine():
@@ -99,12 +110,40 @@ def first_pass(source):
     return size, result, crops
 
 
+def describe(job):
+    """markdown and json: layout and tables over lines already read -> the result with Markdown and regions."""
+    source, result, task = job
+    _, pixels = page(source)
+    document = structure().describe(pixels, result)
+    if task == "json":
+        document["text"] = json.dumps(document["regions"], ensure_ascii=False)
+    return document
+
+
 def read_disputed(crops):
     """Disputed line crops -> the decoder's text for each; crops may come from several requests."""
     return full().read_lines(crops)
 
 
+def orientation():
+    """The page direction model for the full pool, or None when it or the text detector is missing."""
+    if "orientation" not in loaded:
+        from pipeline.detector import TextDetector
+        from pipeline.orientation import Orientation
+
+        folder, detector = config.models.orientation, config.models.ppocr / "det"
+        wanted = config.preprocess.orientation and all(
+            (part / "inference.onnx").is_file() for part in (folder, detector))
+        loaded["orientation"] = Orientation(folder, config.cpu.det_threads, TextDetector(
+            detector, config.detector, config.cpu.det_threads)) if wanted else None
+    return loaded["orientation"]
+
+
 def read_page(job):
+    """The full model on a whole page, turned upright first: it reads nothing on a sideways one."""
     source, task = job
     size, pixels = page(source)
-    return size, full().read(pixels, task)
+    turn = orientation().page_turn(pixels) if orientation() else 0
+    if turn:
+        pixels = np.ascontiguousarray(np.rot90(pixels, turn // 90))
+    return size, {**full().read(pixels, task), "rotation": turn}

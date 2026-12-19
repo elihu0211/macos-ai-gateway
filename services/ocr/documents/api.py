@@ -41,6 +41,8 @@ class Documents:
     max_active: int  # unfinished jobs of one caller
     max_queued: int  # unfinished jobs of everybody
     unavailable: Callable[[str, str], str | None]  # (model, task) -> why it cannot run now
+    # (model, task) -> the full model reads the page itself, so the job waits in its lane
+    full_model: Callable[[str, str], bool] = lambda model, task: model == "sikadeer-ocr" or task != "text"
 
 
 class PageCount(BaseModel):
@@ -171,15 +173,15 @@ async def create_document(
     response: Response,
     file: UploadFile = File(description="PDF, PNG, JPEG, TIFF, WebP or BMP"),
     model: Model = Form("hybrid-ocr"),
-    task: Task = Form("text", description="Anything but text needs hybrid-ocr or sikadeer-ocr"),
+    task: Task = Form("text", description="apple-vision reads text only; kv needs hybrid-ocr or sikadeer-ocr"),
     dpi: int = Form(200, ge=72, le=300, description="Resolution PDF pages are rendered at"),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key", min_length=1, max_length=255),
     caller: Caller = Depends(current_caller),
     documents: Documents = Depends(service),
 ):
     """Store the file and return at once. Pages are then read in the background, several at a time."""
-    if task != "text" and model not in ("hybrid-ocr", "sikadeer-ocr"):
-        raise HTTPException(400, f"{model} only reads text; use hybrid-ocr or sikadeer-ocr for task {task}")
+    if task != "text" and model not in ("hybrid-ocr", "sikadeer-ocr") and (model != "pp-ocr" or task == "kv"):
+        raise HTTPException(400, f"{model} cannot do task {task}; use hybrid-ocr or sikadeer-ocr")
     if not caller.may_use(model):
         raise HTTPException(403, f"this key may not use {model}")
     reason = documents.unavailable(model, task)
@@ -195,7 +197,7 @@ async def create_document(
         if not job:
             if store.active(caller.owner) >= documents.max_active or store.active() >= documents.max_queued:
                 raise HTTPException(429, "too many unfinished documents, retry later", {"Retry-After": "30"})
-            lane = "full" if model == "sikadeer-ocr" or task != "text" else "dual" if model == "hybrid-ocr" else "fast"
+            lane = "full" if documents.full_model(model, task) else "dual" if model == "hybrid-ocr" else "fast"
             name = "".join(c for c in os.path.basename(file.filename or "") if c.isprintable())[:255] or "upload"
             job, created = store.create(caller.owner, upload, lane=lane, model=model, task=task, dpi=dpi,
                                         filename=name, media_type=kind, size=size, fingerprint=fingerprint,

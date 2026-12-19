@@ -44,7 +44,7 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 | Field | Values | Effect |
 | :--- | :--- | :--- |
 | `model` | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` | Picks the engine ([which one](ocr-models.md)) |
-| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | Other than `text`: `hybrid-ocr` and `sikadeer-ocr` only, read by the full model |
+| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | `markdown`, `json`: `pp-ocr` and `hybrid-ocr` assemble the recognised lines with the layout and table models, with no language model; `sikadeer-ocr` reads the page with the full model. `kv`: `hybrid-ocr` and `sikadeer-ocr` only |
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
@@ -82,12 +82,13 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
 | `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
 | `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr` |
-| `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on disputed lines | `hybrid-ocr` |
+| `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on lines sent to the decoder | `hybrid-ocr` |
 | `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
 | `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr` |
-| `decoder` | What happened to the disputed lines: `used`, `not-needed`, `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
-| `skew_degrees` | The angle preprocessing removed | `pp-ocr`, `hybrid-ocr` |
-| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and structured tasks |
+| `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
+| `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
+| `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image` and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and `kv` |
 
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 

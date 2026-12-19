@@ -44,7 +44,7 @@ curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KE
 | :--- | :--- | :--- |
 | `file` | PDF（不可加密碼）、PNG、JPEG、TIFF（可多頁）、WebP、BMP | 必填 |
 | `model` | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision`（[怎麼選](ocr-models.md)） | `hybrid-ocr` |
-| `task` | `text`、`markdown`、`json`、`kv`；`text` 以外只限 `hybrid-ocr` 與 `sikadeer-ocr`，由完整版整頁處理 | `text` |
+| `task` | `text`、`markdown`、`json`、`kv`；`apple-vision` 只有 `text`，`pp-ocr` 不做 `kv`。`markdown`、`json` 在 `pp-ocr` 與 `hybrid-ocr` 是版面與表格模型組合辨識出的行 | `text` |
 | `dpi` | PDF 頁面渲染解析度，72 到 300 | 200 |
 
 回應是 `202`，`Location` 標頭指向工作，內容是工作狀態：
@@ -105,7 +105,7 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 {"page": 2, "line": 7, "text": "無機⟦懂泥|護藻⟧", "bbox": [458, 414, 790, 504]}
 ```
 
-`sikadeer-ocr` 與結構化 `task` 沒有行框，`bbox` 是 `null`；讀取沒有正常結束的頁列一筆 `line: 0`。**清單是空的不代表全對**：[實測](ocr-evaluation.md)有自信但讀錯的情況很少，但重要欄位仍要抽驗。
+`sikadeer-ocr` 與 `kv` 沒有行框，`bbox` 是 `null`；讀取沒有正常結束的頁列一筆 `line: 0`。**清單是空的不代表全對**：[實測](ocr-evaluation.md)有自信但讀錯的情況很少，但重要欄位仍要抽驗。
 
 ## 5. 刪除
 

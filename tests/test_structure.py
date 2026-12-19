@@ -1,0 +1,111 @@
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
+
+from pipeline import orientation  # noqa: E402
+from pipeline.preprocessor import quarter_turn  # noqa: E402
+from pipeline.structure import Cell, Region, Structure, decode_table, fill, move, ruled_cells, table_html  # noqa: E402
+from pipeline.structure import table_tokens  # noqa: E402
+
+
+def line(text, x0, y0, x1, y1, **more):
+    return {"text": text, "bbox": [x0, y0, x1, y1], **more}
+
+
+def ruled(rows):
+    """A white page with ruled cells; rows are lists of column edges, one list per 40 px row."""
+    image = np.full((40 * len(rows) + 40, 340, 3), 255, np.uint8)
+    for r, edges in enumerate(rows):
+        for left, right in zip(edges, edges[1:]):
+            cv2.rectangle(image, (left, 20 + 40 * r), (right, 60 + 40 * r), (0, 0, 0), 2)
+    return image
+
+
+class RuledTables(unittest.TestCase):
+    def test_merged_cells_get_their_spans(self):
+        cells = ruled_cells(ruled([[20, 100, 320], [20, 100, 200, 250, 320]]), 18)
+        self.assertEqual([(c.row, c.colspan) for c in cells], [(0, 1), (0, 3), (1, 1), (1, 1), (1, 1), (1, 1)])
+
+    def test_a_page_without_rulings_is_left_to_the_model(self):
+        image = np.full((200, 340, 3), 255, np.uint8)
+        cv2.putText(image, "no borders here", (20, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)
+        self.assertEqual(ruled_cells(image, 18), [])
+
+
+class TableModel(unittest.TestCase):
+    def test_tokens_and_boxes_become_cells(self):
+        self.assertEqual(table_tokens(["<td>", "<td", ">"]), ["sos", "<td", ">", "<td></td>", "eos"])
+        box = np.array([0, 0, 10, 0, 10, 5, 0, 5], np.float32)
+        tokens = ["<tr>", "<td", ' colspan="2"', ">", "</td>", "</tr>", "<tr>", "<td></td>", "<td></td>", "</tr>"]
+        cells = decode_table(tokens, np.stack([box] * len(tokens)))
+        self.assertEqual([(c.row, c.colspan) for c in cells], [(0, 2), (1, 1), (1, 1)])
+
+    def test_lines_go_into_cells_and_nothing_is_lost(self):
+        cells = [Cell((0, 0, 100, 40), 2, 1, 0), Cell((0, 40, 50, 80), 1, 1, 1)]
+        texts, left = fill(cells, [line("名稱<甲>", 5, 5, 90, 30), line("框外", 200, 200, 240, 220)])
+        self.assertEqual(table_html(cells, texts), "<table><tr><td colspan=\"2\">名稱&lt;甲&gt;</td></tr><tr><td></td></tr></table>")
+        self.assertEqual([item["text"] for item in left], ["框外"])
+
+
+class Direction(unittest.TestCase):
+    def turn(self, scores, boxes=3):
+        session = mock.Mock()
+        session.get_inputs.return_value = [mock.Mock()]
+        session.run.return_value = [np.array([scores], np.float32)]
+        self.seen = []
+
+        def detector(image):
+            self.seen.append(image.shape[:2])
+            return [None] * boxes
+
+        with mock.patch.object(orientation, "cpu_session", return_value=session):
+            model = orientation.Orientation(pathlib.Path("."), 1, detector)
+        return model.page_turn(np.zeros((300, 500, 3), np.uint8))
+
+    def test_the_class_is_the_turn_and_doubt_leaves_the_page_alone(self):
+        self.assertEqual(self.turn([0.0, 0.95, 0.05, 0.0]), 90)
+        self.assertEqual(self.seen, [(500, 300)])
+        self.assertEqual(self.turn([0.0, 0.0, 0.1, 0.9]), 270)
+        self.assertEqual(self.turn([0.3, 0.5, 0.2, 0.0]), 0)
+
+    def test_a_lone_line_or_column_is_not_a_page(self):
+        self.assertEqual(self.turn([0.0, 0.95, 0.05, 0.0], boxes=2), 0)
+
+
+class Page(unittest.TestCase):
+    def test_a_turned_page_is_read_upright_and_answered_in_its_own_coordinates(self):
+        structure = Structure.__new__(Structure)
+        seen = []
+
+        def layout(image):
+            seen.append(image.shape[:2])
+            return [Region("paragraph_title", 0.9, (10, 10, 90, 30), 1), Region("text", 0.9, (10, 40, 90, 60), 2)]
+
+        structure.layout = layout
+        # sent sideways: 100 wide, 200 tall; upright it is 200 wide, 100 tall
+        back = np.linalg.inv(quarter_turn(90, 100, 200))
+        result = {"rotation": 90, "lines": [
+            {"text": "標題", "bbox": move([12, 12, 80, 28], back)},
+            {"text": "內文甲", "marked": "內文⟦甲|申⟧", "bbox": move([12, 42, 80, 58], back)}]}
+        page = structure.describe(np.zeros((200, 100, 3), np.uint8), result)
+        self.assertEqual(seen, [(100, 200)])
+        self.assertEqual(page["text"], "## 標題\n\n內文⟦甲|申⟧")
+        self.assertEqual(page["regions"][0]["bbox"], move([10, 10, 90, 30], back))
+        self.assertEqual(page["lines"], result["lines"])
+
+    def test_every_quarter_turn_matches_numpy(self):
+        image = np.arange(12).reshape(3, 4)
+        for turn in (90, 180, 270):
+            turned = np.rot90(image, turn // 90)
+            x, y, _ = quarter_turn(turn, 4, 3) @ np.array([3, 1, 1])
+            self.assertEqual(turned[int(y), int(x)], image[1, 3], turn)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,14 +1,16 @@
 # Cascade: every line is read by PP-OCRv6 and SikaDeer-Flash-OCR (CTC); only disputed lines go to the
 # decoder of the full SikaDeer-OCR. markdown / json / kv use the full model on the whole page.
 # Relative paths start at the repository root.
-# Environment overrides: SIKADEER_MODEL_DIR, SIKADEER_FULL_MODEL_DIR, PPOCR_MODEL_DIR, OCR_FAST_WORKERS,
-# OCR_DUAL_WORKERS, OCR_CONFIG.
+# Environment overrides: SIKADEER_MODEL_DIR, SIKADEER_FULL_MODEL_DIR, PPOCR_MODEL_DIR, ORIENTATION_MODEL_DIR,
+# STRUCTURE_MODEL_DIR, OCR_FAST_WORKERS, OCR_DUAL_WORKERS, OCR_CONFIG.
 
 models:
   ppocr: models/pp-ocrv6                        # det/ and rec/, fetched by services/ocr/fetch.sh
   sikadeer: models/sikadeer-flash-ocr           # charset.json, config.json, onnx/flash.int8.onnx, model.safetensors
-  sikadeer_full: models/sikadeer-ocr            # the full model (2.3 GB): disputed lines and structured tasks
+  sikadeer_full: models/sikadeer-ocr            # the full model (2.3 GB): disputed lines, kv and sikadeer-ocr pages
   common_chars: services/ocr/config/tw_common_chars.txt   # Big5 frequently used block, 5401 characters
+  orientation: models/orientation               # page direction classifier, fetched by services/ocr/fetch.sh
+  structure: models/structure                   # layout/ and table/, fetched by services/ocr/fetch.sh
 
 cpu:
   fast_workers: 0        # processes for apple-vision and pp-ocr; 0 = half the performance cores, at most 8
@@ -20,6 +22,7 @@ cpu:
 preprocess:
   max_side: 4000         # larger images are scaled down first
   min_side: 64           # tiny images are scaled up
+  orientation: true      # turn sideways or upside-down pages upright before reading
   deskew: true
   deskew_max_angle: 10
   denoise: none          # none | median | nlmeans

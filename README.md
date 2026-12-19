@@ -47,7 +47,7 @@
 
 | Service | Models | What it does | More |
 | :--- | :--- | :--- | :--- |
-| OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
+| OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting; returns ruled tables as Markdown and turns sideways pages upright | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
 
 Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).
 

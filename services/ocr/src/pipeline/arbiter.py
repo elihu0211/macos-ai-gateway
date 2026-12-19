@@ -55,6 +55,17 @@ def simplified(text: str) -> int:
     return sum(map(is_simplified, text))
 
 
+def digits(text: str) -> list[str]:
+    return [c for c in unicodedata.normalize("NFKC", text) if c in "0123456789"]
+
+
+def for_decoder(line: dict) -> bool:
+    """Is this line worth a third reading? Only a disputed line that is mostly Chinese: the decoder generates
+    its text, and on codes and numbers it swaps O and 0 and drops digits, so those stay marked for a person."""
+    body = "".join(line["text"].split())
+    return line["status"] == REVIEW and 2 * sum("\u4e00" <= c <= "\u9fff" for c in body) >= len(body) > 0
+
+
 def align(a: str, b: str) -> list[tuple[int | None, int | None]]:
     """Character-level Levenshtein alignment as pairs of positions; None is a gap."""
     left, right = [normal(c) for c in a], [normal(c) for c in b]
@@ -112,6 +123,8 @@ def third_opinion(verdict: Verdict, a: str, b: str, third: str) -> Verdict:
 
     if not third.strip() or len(third) > 2 * max(len(a), len(b)) + 5:
         return verdict  # nothing, or far longer than what either reader saw: a decoder running away
+    if digits(third) not in (digits(a), digits(b)):
+        return verdict  # a number that neither reader saw is not evidence
     for reading in (b, a):
         if same(reading, third) and not simplified(reading):
             return Verdict(reading, reading, RESOLVED, verdict.confidence, verdict.agreement, verdict.differences)
@@ -122,8 +135,8 @@ def third_opinion(verdict: Verdict, a: str, b: str, third: str) -> Verdict:
 
 
 def apply_third_readings(result: dict, readings: list[str]) -> dict:
-    """Fold the third reader's texts into the disputed lines, in the order first_pass() gave their crops."""
-    disputed = [line for line in result["lines"] if line["status"] == REVIEW]
+    """Fold the third reader's texts into the lines of for_decoder(), in the order first_pass() gave their crops."""
+    disputed = [line for line in result["lines"] if for_decoder(line)]
     for line, reading in zip(disputed, readings):
         first, second = (line["readings"][name]["text"] for name in ("pp_ocrv6", "sikadeer_flash"))
         verdict = third_opinion(line.pop("verdict"), first, second, reading)

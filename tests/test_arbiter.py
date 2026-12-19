@@ -6,7 +6,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
 
 from pipeline.arbiter import (AGREED, RESOLVED, REVIEW, Arbitrator, align, apply_third_readings, finalise,  # noqa: E402
-                              third_opinion)
+                              for_decoder, third_opinion)
 from recognizers.base import LineRead, frames_to_text  # noqa: E402
 
 OPTIONS = SimpleNamespace(accept_confidence=0.9, margin=0.2, dictionary_weight=0.2)
@@ -70,10 +70,18 @@ class ThirdReader(unittest.TestCase):
             self.assertEqual((self.settle(text).status, self.settle(text).marked), (RESOLVED, text))
 
     def test_a_third_different_reading_stays_marked(self):
-        verdict = third_opinion(self.disputed, "重量230公斤", "重量230公斤", "重量260公斤")
+        verdict = third_opinion(self.disputed, "重量230公斤", "重量230公斤", "重量230公克")
         self.assertEqual(verdict.status, REVIEW)
-        self.assertEqual(verdict.text, "重量260公斤")
-        self.assertIn("|6⟧", verdict.marked)
+        self.assertEqual(verdict.text, "重量230公克")
+        self.assertIn("|克⟧", verdict.marked)
+
+    def test_a_number_neither_reader_saw_is_ignored(self):
+        self.assertIs(self.settle("重量260公斤"), self.disputed)
+
+    def test_only_disputed_chinese_lines_go_to_the_decoder(self):
+        lines = [{"status": REVIEW, "text": "重量230公斤"}, {"status": REVIEW, "text": "R-2074"},
+                 {"status": REVIEW, "text": ""}, {"status": AGREED, "text": "清運"}]
+        self.assertEqual([for_decoder(item) for item in lines], [True, False, False, False])
 
     def test_nothing_or_a_runaway_decoder_changes_nothing(self):
         for text in ("", "清運" * 40):

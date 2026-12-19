@@ -47,7 +47,7 @@
 
 | 服務 | 模型 | 做什麼 | 延伸閱讀 |
 | :--- | :--- | :--- | :--- |
-| OCR | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision` | 讀影像與 PDF 頁面上的文字：印刷、截圖、表單、繁體中文手寫 | [雙讀架構](services/ocr/docs/ARCHITECTURE.md)・[模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
+| OCR | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision` | 讀影像與 PDF 頁面上的文字：印刷、截圖、表單、繁體中文手寫；有框線的表格輸出成 Markdown，橫向頁面自動轉正 | [雙讀架構](services/ocr/docs/ARCHITECTURE.md)・[模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
 
 一個服務就是 `services/` 下的一個資料夾，見[新增服務](docs/zh-TW/development.md#新增服務)。
 

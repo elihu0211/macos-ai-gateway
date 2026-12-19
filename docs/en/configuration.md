@@ -39,7 +39,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, PP-OCRv6 writes no Simplified forms |
-| `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR` | Under `models/` | Where the weights are |
+| `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used |
 
 ### Documents API
@@ -81,7 +81,7 @@ See the [Documents API](documents-api.md).
 | `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
-| `services/ocr/fetch.sh` | Downloads PP-OCRv6 and SikaDeer-Flash at pinned revisions and checks their hashes; `setup.sh` calls it |
+| `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table and SikaDeer-Flash models at pinned revisions and checks their hashes; `setup.sh` calls it |
 | `services/ocr/bench.py` | Load test: `bench.py <model> <images>... -c concurrency -n requests` |
 | `services/ocr/client.py` | Example client: `client.py <model> <image or PDF> [task]` |
 
