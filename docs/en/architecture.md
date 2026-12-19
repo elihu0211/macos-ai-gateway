@@ -139,7 +139,7 @@ Why OCR has three models is covered in [Choosing a model](ocr-models.md).
 - **Two lanes.** Vision jobs and model jobs queue separately, so a slow handwritten page does not block a printed one.
 - **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or an out-of-memory kill takes down one job; that process is replaced and the HTTP service keeps answering.
 - **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
-- **Merging.** Line crops of `hybrid-ocr` requests that are waiting together go to the model in one call, up to `OCR_BATCH_LINES`. Whole images are not merged. The speed gain with the real weights has not been measured.
+- **Merging.** Line crops of `hybrid-ocr` requests that are waiting together go to the model in one call, up to `OCR_BATCH_LINES`. Whole images are not merged. With the real weights a merged line took 248 ms against 377 ms one at a time (M4 Pro, checked 2026-12).
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
 
 ### Processes, not threads
@@ -156,18 +156,28 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
+### BF16 on the Apple GPU
+
+The SikaDeer-OCR library runs BF16 only on CUDA, which leaves a Mac in FP32. The model processes load the weights in BF16 and run under MPS autocast (M4 Pro, synthetic Traditional Chinese, checked 2026-12):
+
+| 48 lines and 4 pages | FP32 | BF16 |
+| :--- | :--- | :--- |
+| Seconds per 8-line page | 5.0 | 2.8 |
+| GPU memory | 7.3 GB | 4.5 GB |
+| Character errors on the pages | 1.1% | 0.9% |
+
 ### Memory: sized for the peak
 
-Model processes default to `(physical memory in GB − 16) ÷ 10`, between 1 and 4. One peaks around 9 GB (checked 2026-12). On a 48 GB machine:
+Model processes default to `(physical memory in GB − 16) ÷ 10`, between 1 and 4. One peaks around 5.5 GB (checked 2026-12). On a 48 GB machine:
 
 | Use | Approximate memory |
 | :--- | :--- |
-| 3 model processes | 27 GB |
+| 3 model processes | 17 GB |
 | Vision processes (about 0.5 GB each) | 3 GB |
 | LiteLLM gateway | 1.5 GB |
-| System, PostgreSQL and headroom | about 16 GB left |
+| System, PostgreSQL and headroom | about 26 GB left |
 
-All model processes share one GPU, so more processes do not guarantee more speed. That gain has not been measured with the real weights; [load test](operations.md#tune-concurrency) on the deployment machine.
+All model processes share one GPU, so throughput grows far less than the process count. With the real weights on a 24 GB M4 Pro, two processes served 22% to 24% more images per minute than one; three and four have not been measured. Raise `OCR_WORKERS` only after a [load test](operations.md#tune-concurrency) on the deployment machine.
 
 ### Native, no containers
 

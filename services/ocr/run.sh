@@ -6,7 +6,7 @@ cd "$ROOT"
 venv="$ROOT/services/ocr/.venv"
 [ -x "$venv/bin/uvicorn" ] || die "not installed, run scripts/setup.sh first"
 
-# One model process peaks around 9 GB. Keep 16 GB for the system, gateway and database; at most 4.
+# One model process peaks around 5.5 GB. Keep 16 GB for the system, gateway and database; at most 4.
 if [ -z "${OCR_WORKERS:-}" ]; then
   gb=$(($(sysctl -n hw.memsize) / 1073741824))
   OCR_WORKERS=$(((gb - 16) / 10))

@@ -80,7 +80,7 @@ The built-in Admin UI manages a key for every caller:
 | A4 scan | 8 | 590 | 0.76 s |
 | 12 MP photo | 8 | 530 | 0.88 s |
 
-Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. The SikaDeer-OCR models have not been load tested with their real weights.
+Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. With the real SikaDeer-OCR weights on a 24 GB M4 Pro, two model processes served about 44 small synthetic forms and pages per minute with `sikadeer-ocr` and 56 with `hybrid-ocr`.
 
 ## 🚀 Quick start
 
