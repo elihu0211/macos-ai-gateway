@@ -38,7 +38,7 @@
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
-| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序 |
+| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
 

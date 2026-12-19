@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/ocr-evaluation.md)
 
-Character error rate (CER, lower is better) of each model by layout. Measured on an M4 Pro, checked 2026-12. The architectures that were compared are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據) (Traditional Chinese).
+Character error rate (CER, lower is better) of each model by layout. Measured on an M4 Pro, checked 2026-12. The architectures that were compared are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據) (Traditional Chinese). `pp-ocr` and `hybrid-ocr` were measured before PP-OCRv6 stopped writing Simplified forms.
 
 | Images (count) | `apple-vision` | `pp-ocr` | `sikadeer-ocr` (`text`) | `hybrid-ocr` |
 | :--- | ---: | ---: | ---: | ---: |

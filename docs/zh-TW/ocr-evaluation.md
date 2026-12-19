@@ -2,7 +2,7 @@
 
 [English](../en/ocr-evaluation.md) · **繁體中文**
 
-各模型在不同版面的字元錯誤率（CER，越低越好）。量測於 M4 Pro，查證於 2026-12。架構比較與依據見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據)。
+各模型在不同版面的字元錯誤率（CER，越低越好）。量測於 M4 Pro，查證於 2026-12。架構比較與依據見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據)。表中 `pp-ocr` 與 `hybrid-ocr` 量測時，PP-OCRv6 尚未遮蔽簡體字形。
 
 | 影像（張數） | `apple-vision` | `pp-ocr` | `sikadeer-ocr`（`text`） | `hybrid-ocr` |
 | :--- | ---: | ---: | ---: | ---: |

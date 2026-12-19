@@ -7,7 +7,7 @@
 | 模型 | 做法 | 適用 | 代價 |
 | :--- | :--- | :--- | :--- |
 | `hybrid-ocr` | 每行由 PP-OCRv6 與 SikaDeer-Flash 各讀一次，爭議行交給 SikaDeer-OCR 第三讀 | **預設選它**：印刷、手寫、表單、混排 | 三個模型都要下載；拿不定的行以 `⟦甲\|乙⟧` 標記 |
-| `pp-ocr` | 只用 PP-OCRv6 | 大量清晰印刷頁，求快 | 沒有覆核標記；偶爾輸出簡體字 |
+| `pp-ocr` | 只用 PP-OCRv6 | 大量清晰印刷頁，求快 | 沒有覆核標記 |
 | `sikadeer-ocr` | 整張影像交給完整版 SikaDeer-OCR | 抽欄位、轉 Markdown 或 JSON、手寫便條 | 慢；純文字模式讀框線表單會漏掉大多數填寫值 |
 | `apple-vision` | Apple Vision | 不想下載任何模型時的印刷頁 | 直書與手寫讀得差 |
 
@@ -40,7 +40,7 @@
 | 只輸出行與框，`text` 任務沒有欄位對應 | 用 `kv`，或依 `lines[].bbox` 自行對欄位 |
 | `json`、`markdown`、`kv` 仍可能漏值或錯字 | 重要欄位人工覆核 |
 | 印章、勾選框、表格結構不處理 | 另做版面分析 |
-| 可能輸出簡體或異體字形（PP-OCRv6、Apple Vision） | `hybrid-ocr` 會讓簡體讀法讓位；其他模型比對前做字形正規化 |
+| Apple Vision 可能輸出簡體字，各模型都可能輸出異體字 | 繁中文件用 `pp-ocr` 或 `hybrid-ocr`（依 [`OCR_LANGUAGES`](configuration.md) 不輸出簡體字）；比對前做字形正規化 |
 | 不支援注音與 HEIC | HEIC 先轉檔：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 
 沒有覆核標記不代表讀對。寫進正式紀錄前，要有自己的校驗規則或人工覆核。

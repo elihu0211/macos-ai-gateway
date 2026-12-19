@@ -4,6 +4,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+def _encodes(character: str, codec: str) -> bool:
+    try:
+        character.encode(codec)
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def is_simplified(character: str) -> bool:
+    """A character GB 2312 has and Big5 does not: a Simplified form."""
+    return "\u4e00" <= character <= "\u9fff" and not _encodes(character, "cp950") and _encodes(character, "gb2312")
+
+
 @dataclass(frozen=True)
 class LineRead:
     """One reading of one line: the text and the CTC softmax probability of every character."""

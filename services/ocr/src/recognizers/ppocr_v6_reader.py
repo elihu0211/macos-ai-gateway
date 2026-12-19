@@ -10,17 +10,20 @@ import numpy as np
 import yaml
 
 from pipeline.detector import cpu_session, split_wide
-from recognizers.base import LineRead, frames_to_text
+from recognizers.base import LineRead, frames_to_text, is_simplified
 
 
 class PPOCRv6Reader:
     name = "pp_ocrv6"
 
-    def __init__(self, folder: Path, threads: int, height: int = 48, max_ratio: float = 40.0, batch: int = 8):
+    def __init__(self, folder: Path, threads: int, height: int = 48, max_ratio: float = 40.0, batch: int = 8,
+                 traditional_only: bool = False):
         characters = yaml.safe_load((folder / "inference.yml").read_text(encoding="utf-8"))["PostProcess"]["character_dict"]
         self.table = [""] + [str(c) for c in characters] + [" "]
         self.height, self.max_ratio, self.batch = height, max_ratio, batch
         self.session = cpu_session(folder / "inference.onnx", threads)
+        # the model is multilingual and writes Simplified forms on poor Traditional pages
+        self.banned = [i for i, c in enumerate(self.table) if traditional_only and len(c) == 1 and is_simplified(c)]
 
     def read(self, lines: Sequence[np.ndarray]) -> list[LineRead]:
         """Horizontal RGB line images -> one reading each. Lines of similar width share a batch."""
@@ -36,6 +39,7 @@ class PPOCRv6Reader:
                 resized = cv2.resize(pieces[k][1][:, :, ::-1], (widths[k], self.height))  # the model expects BGR
                 tensor[row, :, :, :widths[k]] = (resized.astype(np.float32) / 255 - 0.5).transpose(2, 0, 1) / 0.5
             probabilities = self.session.run(None, {self.session.get_inputs()[0].name: tensor})[0]
+            probabilities[:, :, self.banned] = 0  # these classes never win
             for row, k in enumerate(part):
                 frames = probabilities[row][:math.ceil(probabilities.shape[1] * widths[k] / canvas)]
                 best = frames.argmax(1)

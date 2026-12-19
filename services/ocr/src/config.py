@@ -61,6 +61,7 @@ class Recognizer:
     a_height: int = 48
     a_max_ratio: float = 40.0  # wider lines are read in pieces
     a_batch: int = 8
+    a_traditional_only: bool = True  # PP-OCRv6 never writes Simplified forms; OCR_LANGUAGES overrides
     b_height: int = 0  # 0 keeps the crop's own height
     b_max_ratio: float = 25.0
     b_batch: int = 16
@@ -106,6 +107,12 @@ def _section(kind: type[T], values: dict[str, Any] | None, name: str) -> T:
     return kind(**values)
 
 
+def wants_traditional_only(languages: str) -> bool:
+    """Traditional Chinese is asked for, and nothing that also writes with the Simplified forms."""
+    codes = [code.strip().lower() for code in languages.split(",")]
+    return any("hant" in c for c in codes) and not any("hans" in c or c.startswith("ja") for c in codes)
+
+
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     """Read the YAML file (OCR_CONFIG overrides the default) and apply environment overrides."""
     path = Path(path or os.environ.get("OCR_CONFIG") or DEFAULT_PATH)
@@ -126,13 +133,16 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     for key, variable in (("fast_workers", "OCR_FAST_WORKERS"), ("dual_workers", "OCR_DUAL_WORKERS")):
         if os.environ.get(variable):
             cpu[key] = int(os.environ[variable])
+    recognizer = dict(data.get("recognizer") or {})
+    if os.environ.get("OCR_LANGUAGES"):
+        recognizer["a_traditional_only"] = wants_traditional_only(os.environ["OCR_LANGUAGES"])
     resolved = _section(Models, {key: ROOT / value for key, value in models.items()}, "models")
     return Config(
         models=resolved,
         cpu=_section(Cpu, cpu, "cpu"),
         preprocess=_section(Preprocess, data.get("preprocess"), "preprocess"),
         detector=_section(Detector, data.get("detector"), "detector"),
-        recognizer=_section(Recognizer, data.get("recognizer"), "recognizer"),
+        recognizer=_section(Recognizer, recognizer, "recognizer"),
         arbiter=_section(Arbiter, data.get("arbiter"), "arbiter"),
         full=_section(Full, data.get("full"), "full"),
     )

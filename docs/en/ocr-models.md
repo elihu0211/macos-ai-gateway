@@ -7,7 +7,7 @@ For whoever decides what to put in `model`. How the pipeline works is in the [du
 | Model | How it reads | Use it for | Cost |
 | :--- | :--- | :--- | :--- |
 | `hybrid-ocr` | PP-OCRv6 and SikaDeer-Flash each read every line; disputed lines get a third reading from SikaDeer-OCR | **The default**: print, handwriting, forms, mixed pages | All three models downloaded; lines it cannot settle are marked `⟦a\|b⟧` |
-| `pp-ocr` | PP-OCRv6 alone | Large volumes of clean print | No review marks; sometimes writes Simplified characters |
+| `pp-ocr` | PP-OCRv6 alone | Large volumes of clean print | No review marks |
 | `sikadeer-ocr` | The whole image goes to the full SikaDeer-OCR | Field extraction, Markdown or JSON, handwritten notes | Slow; its plain-text mode misses most filled-in values on ruled forms |
 | `apple-vision` | Apple Vision | Print, when you do not want to download any model | Poor on vertical text and handwriting |
 
@@ -40,7 +40,7 @@ If nothing may be generated, set `full.escalate: false` in `services/ocr/config/
 | Lines and boxes only: the `text` task maps no fields | Use `kv`, or map `lines[].bbox` yourself |
 | `json`, `markdown` and `kv` can still drop values or misread characters | Review important fields |
 | Stamps, checkboxes and table structure are not handled | Do layout analysis separately |
-| PP-OCRv6 and Apple Vision can write Simplified or variant forms | `hybrid-ocr` lets the Simplified reading lose; normalise before comparing with other models |
+| Apple Vision can write Simplified forms, and any model can write variant forms | For Traditional Chinese use `pp-ocr` or `hybrid-ocr` (no Simplified forms, see [`OCR_LANGUAGES`](configuration.md)); normalise before comparing |
 | No Zhuyin, no HEIC | Convert HEIC first: `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 
 No review mark does not mean the text is right. Before it enters a record of consequence, apply your own validation or a human check.

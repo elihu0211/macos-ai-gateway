@@ -40,7 +40,7 @@ class DualReadEngine:
         ppocr = config.models.ppocr
         self.detector = TextDetector(ppocr / "det", config.detector, config.cpu.det_threads)
         self.reader_a = PPOCRv6Reader(ppocr / "rec", config.cpu.reader_a_threads, recognizer.a_height,
-                                      recognizer.a_max_ratio, recognizer.a_batch)
+                                      recognizer.a_max_ratio, recognizer.a_batch, recognizer.a_traditional_only)
         self.arbitrate = Arbitrator(config.arbiter, load_common_characters(config.models.common_chars))
         self.parallel = ThreadPoolExecutor(1, thread_name_prefix="reader-a")
         self._reader_b = None

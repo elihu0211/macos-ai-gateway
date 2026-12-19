@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from recognizers.base import LineRead
+from recognizers.base import LineRead, is_simplified
 
 if TYPE_CHECKING:  # only for the annotation: this module needs the standard library alone
     from config import Arbiter
@@ -50,17 +50,9 @@ def normal(character: str) -> str:
     return unicodedata.normalize("NFKC", character)
 
 
-def _encodes(character: str, encoding: str) -> bool:
-    try:
-        character.encode(encoding)
-        return True
-    except UnicodeEncodeError:
-        return False
-
-
 def simplified(text: str) -> int:
-    """Characters that GB 2312 has and Big5 does not: Simplified forms."""
-    return sum("\u4e00" <= c <= "\u9fff" and not _encodes(c, "cp950") and _encodes(c, "gb2312") for c in text)
+    """How many Simplified forms the text holds."""
+    return sum(map(is_simplified, text))
 
 
 def align(a: str, b: str) -> list[tuple[int | None, int | None]]:

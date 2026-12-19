@@ -51,7 +51,7 @@
 | `hybrid-ocr` 的 `escalated` 一直是 0、爭議很多 | 沒有完整版權重、`full.escalate` 為 `false`，或 `full` 佇列常滿 | 看 `/health` 的 `full` 與 `rejected` |
 | `sikadeer-ocr` 整頁小字錯很多 | 長邊縮到 1280 px | 改 `hybrid-ocr` |
 | 全形標點變半形 | 模型行為 | 比對前做 NFKC 正規化 |
-| 出現簡體或異體字 | `apple-vision`、`pp-ocr` 的行為 | 改用 `hybrid-ocr` |
+| 出現簡體字 | `apple-vision` 的行為；或 `OCR_LANGUAGES` 含簡中、日文 | 改用 `pp-ocr` 或 `hybrid-ocr`，並讓 `OCR_LANGUAGES` 只含繁中與英文 |
 | `finish_reason` 是 `length` | 模型輸出重複或超長 | 該頁人工覆核 |
 
 ## 文件 API
