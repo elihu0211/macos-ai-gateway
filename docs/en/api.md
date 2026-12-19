@@ -10,6 +10,7 @@ For client developers. The interface is OpenAI-compatible Chat Completions: poin
 | :--- | :--- | :--- | :--- |
 | Gateway `:4000` | `POST /v1/chat/completions` | Yes | Inference |
 | | `GET /v1/models` | Yes | Models this key may use |
+| | `/v1/documents` | Yes | Whole PDFs, asynchronously: the [Documents API](documents-api.md) |
 | | `/ui` | Password | Admin UI |
 | | `GET /health/readiness` | No | Includes database status |
 | | `GET /health/liveliness` | No | Whether the process is alive |
@@ -84,6 +85,7 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on disputed lines | `hybrid-ocr` |
 | `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
 | `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr` |
+| `decoder` | What happened to the disputed lines: `used`, `not-needed`, `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
 | `skew_degrees` | The angle preprocessing removed | `pp-ocr`, `hybrid-ocr` |
 | `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and structured tasks |
 

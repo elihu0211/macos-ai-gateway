@@ -37,6 +37,20 @@ general_settings:
   # clients connect directly, so the login rate limit uses their address
   # (gateway/run.sh replaces this when TRUST_LOCAL_PROXY or PROXY_HOSTNAME is set)
   trusted_proxy_ranges: []
+  # The documents API of the OCR service. A key may use it when its `allowed_routes` cover /v1/documents
+  # (scripts/documents-key.sh). `auth: false` is not "open": the gateway still checks the key on every
+  # /v1/documents/... path (it exempts only the exact path, POST), and the service checks every request.
+  # `auth: true` would instead need `allowed_passthrough_routes`, a LiteLLM Enterprise feature.
+  # The added header lets the service refuse anything but documents arriving through this route.
+  pass_through_endpoints:
+    - path: /v1/documents
+      target: http://127.0.0.1:8001/v1/documents
+      include_subpath: true
+      auth: false
+      forward_headers: true
+      headers:
+        x-gateway-route: documents
+      timeout: 3600
 
 router_settings:
   # one local backend per model: a retry would only repeat the same heavy work

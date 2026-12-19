@@ -11,13 +11,18 @@
 https://{$PROXY_HOSTNAME}:{$PROXY_PORT} {
 	tls internal
 
-	# the size limit in LiteLLM itself is an enterprise feature
-	request_body {
+	# the size limit in LiteLLM itself is an enterprise feature; document uploads are larger
+	@documents path /v1/documents /v1/documents/*
+	request_body @documents {
+		max_size {$PROXY_MAX_DOCUMENT_MB}MB
+	}
+	@other not path /v1/documents /v1/documents/*
+	request_body @other {
 		max_size {$PROXY_MAX_BODY_MB}MB
 	}
 
 	# what callers with a virtual key need
-	@api path /v1/chat/completions /v1/models /health/liveliness /health/readiness
+	@api path /v1/chat/completions /v1/models /v1/documents /v1/documents/* /health/liveliness /health/readiness
 	handle @api {
 		reverse_proxy 127.0.0.1:4000
 	}

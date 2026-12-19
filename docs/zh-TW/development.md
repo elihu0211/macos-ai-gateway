@@ -30,6 +30,18 @@ OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project servic
 python3 -m unittest discover -s tests
 ```
 
+文件 API 的測試用假的讀取器與假的閘道跑真的 HTTP 服務，不需要權重：
+
+```bash
+uv run --project services/ocr python -m unittest discover -s services/ocr/tests
+```
+
+改了 `/v1/documents` 的欄位或路徑後重產 OpenAPI，否則上面的測試會失敗：
+
+```bash
+uv run --project services/ocr python services/ocr/export_openapi.py
+```
+
 SikaDeer-OCR 倉庫的測試工具能產生隨機權重的小模型，結構與正式版相同、輸出是亂碼，足以驗排隊、429 與程序重建。在專案目錄執行：
 
 ```bash
@@ -57,6 +69,7 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
 | `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
+| `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
 | `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經代理呼叫得通 |

@@ -32,7 +32,7 @@
 <table>
   <tr>
     <td width="33%" valign="top"><b>🔒 跑在自己的 Mac</b><br>模型在本機執行，輸入與結果不寫進紀錄。</td>
-    <td width="33%" valign="top"><b>🔌 OpenAI 相容</b><br>標準 Chat Completions，用 <code>model</code> 欄位挑引擎。</td>
+    <td width="33%" valign="top"><b>🔌 OpenAI 相容</b><br>標準 Chat Completions，整份 PDF 另有非同步的<a href="docs/zh-TW/documents-api.md">文件 API</a>。</td>
     <td width="33%" valign="top"><b>🚦 會排隊</b><br>有界佇列，滿了回 429；當掉或卡住的程序自動換掉。</td>
   </tr>
   <tr>
@@ -115,6 +115,7 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | [故障排除](docs/zh-TW/troubleshooting.md) | 操作指南 | 依看到的現象排除問題 |
 | [開發](docs/zh-TW/development.md) | 操作指南 | 修改、測試、新增服務、升級與發佈 |
 | [API](docs/zh-TW/api.md) | 參考 | 端點、欄位、錯誤與範例 |
+| [文件 API](docs/zh-TW/documents-api.md) | 操作指南 | 送整份 PDF，追進度、取結果；[OpenAPI](docs/openapi/documents.yaml) |
 | [設定](docs/zh-TW/configuration.md) | 參考 | 設定值、腳本、密鑰與檔案位置 |
 | [OCR 模型怎麼選](docs/zh-TW/ocr-models.md) | 說明 | 決定用哪個 OCR 引擎與它的限制 |
 | [OCR 實測](docs/zh-TW/ocr-evaluation.md) | 參考 | 各版面的錯誤率 |

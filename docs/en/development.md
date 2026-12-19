@@ -30,6 +30,18 @@ First the queueing tests (standard library only):
 python3 -m unittest discover -s tests
 ```
 
+The tests of the documents API run the real HTTP service with a stand-in reader and gateway; no weights are needed:
+
+```bash
+uv run --project services/ocr python -m unittest discover -s services/ocr/tests
+```
+
+After changing a field or path of `/v1/documents`, regenerate the OpenAPI file, or the tests above fail:
+
+```bash
+uv run --project services/ocr python services/ocr/export_openapi.py
+```
+
 The SikaDeer-OCR repository has a tool that builds a tiny model with random weights. It has the real structure and produces gibberish, which is enough to exercise queueing, 429 and process recovery. From the project folder:
 
 ```bash
@@ -57,6 +69,7 @@ The automated tests cover queueing and arbitration (`tests/`). Check the rest by
 | Changed | Check |
 | :--- | :--- |
 | `lib/aigw/`, `pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
+| `documents/` | Both `unittest` sets above, then `services/ocr/examples/documents.py` through the gateway |
 | `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
 | Detection, cropping, arbitration thresholds, preprocessing | Run `src/evaluate.py` on images with known text and re-measure the [OCR evaluation](ocr-evaluation.md) |
 | `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through the proxy works |

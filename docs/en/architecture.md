@@ -38,7 +38,7 @@ flowchart LR
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
 
-Only the gateway faces callers. Services have no authentication and are protected by listening on loopback.
+Only the gateway faces callers. Services are protected by listening on loopback; only the [Documents API](documents-api.md) also confirms keys with the gateway itself.
 
 | Component | Does | Does not | In the repository |
 | :--- | :--- | :--- | :--- |
@@ -47,6 +47,7 @@ Only the gateway faces callers. Services have no authentication and are protecte
 | `fast` processes | Decode images, Apple Vision, PP-OCRv6 | HTTP | `services/ocr/jobs.py`, `vision.py` |
 | `dual` processes | Preprocess, detect, both CTC readers, arbitration | HTTP, language model | `services/ocr/src/pipeline/` |
 | `full` process | Third reading of disputed lines, structured tasks | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
+| Document jobs | Splitting whole PDFs, scheduling, retries, resuming and expiry; state in the service's own SQLite | Writing content to the gateway database | `services/ocr/documents/` |
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
 ```text
@@ -205,6 +206,7 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
 | Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true` |
 | Identity | Callers use virtual keys; the master key is for administration |
+| Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |
 | Database | A dedicated non-superuser role; model credentials encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |

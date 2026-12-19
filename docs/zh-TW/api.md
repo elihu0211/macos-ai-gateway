@@ -10,6 +10,7 @@
 | :--- | :--- | :--- | :--- |
 | 閘道 `:4000` | `POST /v1/chat/completions` | 要 | 推論 |
 | | `GET /v1/models` | 要 | 這把金鑰可用的模型 |
+| | `/v1/documents` | 要 | 整份 PDF 的非同步辨識，見[文件 API](documents-api.md) |
 | | `/ui` | 帳密 | 管理介面 |
 | | `GET /health/readiness` | 否 | 含資料庫狀態 |
 | | `GET /health/liveliness` | 否 | 行程是否活著 |
@@ -84,6 +85,7 @@
 | `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），爭議行另有 `sikadeer_decoder` | `hybrid-ocr` |
 | `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
 | `review`、`escalated` | 仍需覆核的行數、送解碼器的行數 | `hybrid-ocr` |
+| `decoder` | 爭議行怎麼處理：`used`、`not-needed`、`off`、`absent`、`busy`（完整版佇列滿，爭議行保留標記）、`failed` | `hybrid-ocr` |
 | `skew_degrees` | 前處理轉正的角度 | `pp-ocr`、`hybrid-ocr` |
 | `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與結構化 `task` |
 

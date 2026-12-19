@@ -2,6 +2,8 @@
 import asyncio
 import os
 import pathlib
+import signal
+import subprocess
 import sys
 import time
 import unittest
@@ -11,6 +13,10 @@ from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, W
 
 
 # job functions live at module level so that spawned processes can import them
+def pid_of(_):
+    return os.getpid()
+
+
 def sleep(seconds):
     time.sleep(seconds)
     return seconds
@@ -42,6 +48,41 @@ class LaneTest(unittest.IsolatedAsyncioTestCase):
                     pass
             self.assertGreaterEqual(caught.exception.retry_after, 1)
         self.assertEqual((lane.pending, lane.rejected), (0, 1))
+
+
+class OrphanTest(unittest.TestCase):
+    def test_workers_do_not_outlive_a_killed_service(self):
+        service = subprocess.Popen([sys.executable, "-B", "-c", SERVICE], stdout=subprocess.PIPE, text=True,
+                                   env={**os.environ,
+                                        "PYTHONPATH": os.pathsep.join([str(pathlib.Path(__file__).parent), *sys.path])})
+        try:
+            worker = int(service.stdout.readline())
+        finally:
+            service.kill()
+            service.wait()
+            service.stdout.close()
+        for _ in range(100):
+            try:
+                os.kill(worker, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        os.kill(worker, signal.SIGKILL)
+        self.fail("the worker process was still alive 10 seconds after its parent")
+
+
+SERVICE = """
+import asyncio
+import test_queueing
+from aigw.queueing import WorkerPool
+
+async def main():
+    pool = WorkerPool(1)
+    print(await pool.run(test_queueing.pid_of, None), flush=True)
+    await asyncio.sleep(60)
+
+asyncio.run(main())
+"""
 
 
 class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):

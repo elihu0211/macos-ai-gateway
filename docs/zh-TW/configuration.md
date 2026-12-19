@@ -18,6 +18,7 @@
 | `PROXY_PORT` | 443 | Caddy 的埠 |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
 | `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 或 32 | Caddy 接受的最大請求 |
+| `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
 | `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
@@ -39,6 +40,20 @@
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
+
+### 文件 API
+
+見[文件 API](documents-api.md)。
+
+| 名稱 | 預設 | 作用 |
+| :--- | :--- | :--- |
+| `DOCUMENTS_MAX_MB` | 50 | 單一檔案上限 |
+| `DOCUMENTS_MAX_PAGES` | 200 | 單一工作頁數上限 |
+| `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | 每個呼叫者未完成的工作數 |
+| `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | 全部未完成的工作數 |
+| `DOCUMENTS_TTL_HOURS` | 24 | 完成後保存幾小時 |
+| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔 |
+| `DOCUMENTS_GATEWAY_URL` | `http://127.0.0.1:4000` | 服務向哪個閘道查金鑰 |
 
 ## 各機器共用的檔案
 
@@ -62,6 +77,7 @@
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
+| `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
 | `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6 與 SikaDeer-Flash 並核對雜湊；`setup.sh` 會呼叫 |
 | `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
@@ -95,7 +111,7 @@
 | `~/macos-ai-gateway/` | 程式與設定（git） |
 | `~/macos-ai-gateway/models/` | 權重，不進版控 |
 | `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控 |
-| `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/` |
+| `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
 | `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，呼叫端要信任的根憑證 |

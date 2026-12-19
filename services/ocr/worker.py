@@ -9,6 +9,9 @@ so that quick work never waits behind slow work:
 
 A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once
 instead of doing work it will throw away.
+
+The documents API (documents/) reads whole files in the background through the same pools. Its pages
+wait for a free place instead of being rejected, so they never push a caller out of a queue.
 """
 import asyncio
 import json
@@ -17,15 +20,22 @@ import subprocess
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
 import jobs
-import vision
 from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from documents import api as documents_api
+from documents.identity import Gateway
+from documents.render import PageRef
+from documents.results import to_check
+from documents.scheduler import Scheduler
+from documents.store import Store
 from pipeline.arbiter import apply_third_readings, finalise
 
 
@@ -55,6 +65,9 @@ QUEUES = {"fast": setting("OCR_QUEUE_FAST", 64), "dual": setting("OCR_QUEUE_DUAL
 BATCH_LINES = setting("OCR_BATCH_LINES", 32)
 JOB_TIMEOUT = setting("OCR_JOB_TIMEOUT", 300)
 MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
+MAX_DOCUMENT = setting("DOCUMENTS_MAX_MB", 50) * 1024 * 1024
+DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
+                     or Path.home() / "Library/Application Support/macos-ai-gateway/documents")
 
 state = {}
 
@@ -85,24 +98,92 @@ async def run_full(url, task, request):
         return await submit("full", jobs.read_page, (url, task), request)
 
 
+def decoder_unused(crops):
+    """Why the disputed lines do not go to the decoder, or None when they should."""
+    if not crops:
+        return "not-needed"
+    if not config.full.escalate:
+        return "off"
+    if not jobs.present("full"):
+        return "absent"
+    return None
+
+
+def settled(result, readings, decoder):
+    """decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
+    if readings:
+        result = apply_third_readings(result, readings)
+    result = finalise(result)
+    result.update(escalated=len(readings or []), decoder=decoder)
+    return result
+
+
 async def run_hybrid(url, request):
     """Both CTC readers on every line; the disputed lines then go to the decoder of the full model."""
     require("ppocr", "flash")
     with state["lanes"]["dual"].admit():
         size, result, crops = await submit("dual", jobs.first_pass, url, request)
-    escalated = 0
-    if crops and config.full.escalate and jobs.present("full"):
+    readings, decoder = None, decoder_unused(crops)
+    if decoder is None:
         try:
             with state["lanes"]["full"].admit():
                 readings = await submit("full", jobs.read_disputed, crops, request, batch=True)
-        except (Overloaded, WorkerFailed):
-            pass  # the dual read is complete on its own: the disputed lines simply stay marked
+            decoder = "used"
+        # the dual read is complete on its own: the disputed lines simply stay marked
+        except Overloaded:
+            decoder = "busy"
+        except WorkerFailed:
+            decoder = "failed"
+    return size, settled(result, readings, decoder)
+
+
+def unavailable(model, task):
+    """Why a model cannot run for this task, or None."""
+    if model == "sikadeer-ocr" or task != "text":
+        needs = ["full"]
+    else:
+        needs = {"hybrid-ocr": ["ppocr", "flash"], "pp-ocr": ["ppocr"], "apple-vision": []}[model]
+    if all(jobs.present(name) for name in needs):
+        return None
+    return f"model files missing for {model}; see scripts/setup.sh"
+
+
+class PoolReader:
+    """Reads the pages of stored documents through the same pools as the chat endpoint. It waits for a
+    free place instead of being rejected, and never settles for less because a queue is full."""
+
+    def __init__(self, store):
+        self.store = store
+
+    @staticmethod
+    async def run(pool, function, payload, batch=False):
+        async with state["lanes"][pool].background():
+            return await state["pools"][pool].run(function, payload, batch=batch)
+
+    async def count_pages(self, job):
+        return await self.run("fast", jobs.count_pages, (str(self.store.source(job["id"])), job["media_type"]))
+
+    async def read_page(self, job, number):
+        reason = unavailable(job["model"], job["task"])
+        if reason:
+            raise Rejected(503, reason)
+        source = PageRef(str(self.store.source(job["id"])), job["media_type"], number, job["dpi"])
+        if job["lane"] == "full":
+            size, result = await self.run("full", jobs.read_page, (source, job["task"]))
+        elif job["lane"] == "fast":
+            function = jobs.apple_vision if job["model"] == "apple-vision" else jobs.pp_ocr
+            size, result = await self.run("fast", function, source)
         else:
-            escalated = len(readings)
-            result = apply_third_readings(result, readings)
-    result = finalise(result)
-    result["escalated"] = escalated
-    return size, result
+            size, result, crops = await self.run("dual", jobs.first_pass, source)
+            readings, decoder = None, decoder_unused(crops)
+            if decoder is None:
+                # a failed decoder raises, and the scheduler reads the page again
+                readings, decoder = await self.run("full", jobs.read_disputed, crops, batch=True), "used"
+            result = settled(result, readings, decoder)
+        if "status" in result:  # of the structured output; "status" of a page means something else
+            result["parse_status"] = result.pop("status")
+        result.update(width=size[0], height=size[1], review=len(to_check(result)))
+        return result
 
 
 class Part(BaseModel):
@@ -150,7 +231,7 @@ async def read_request(request: Request) -> ChatRequest:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     state["lanes"] = {name: Lane(WORKERS[name], QUEUES[name]) for name in WORKERS}
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
     state["pools"] = {
@@ -158,12 +239,27 @@ async def lifespan(_: FastAPI):
                          record=state["lanes"][name].record)
         for name in WORKERS
     }
+    store = Store(DOCUMENTS_DIR, ttl=setting("DOCUMENTS_TTL_HOURS", 24) * 3600)
+    # one dual runner more than there are processes: it waits for the decoder while the others read
+    scheduler = Scheduler(store, PoolReader(store), {"fast": WORKERS["fast"], "dual": WORKERS["dual"] + 1, "full": 1},
+                          max_pages=setting("DOCUMENTS_MAX_PAGES", 200))
+    gateway = Gateway(os.environ.get("DOCUMENTS_GATEWAY_URL") or "http://127.0.0.1:4000")
+    application.state.documents = documents_api.Documents(
+        store, scheduler, gateway, MAX_DOCUMENT, max_active=setting("DOCUMENTS_MAX_ACTIVE_JOBS", 10),
+        max_queued=setting("DOCUMENTS_MAX_QUEUED_JOBS", 100), unavailable=unavailable)
+    await scheduler.start()
     yield
+    await scheduler.stop()
     for pool in state["pools"].values():
         await pool.close()
+    store.close()
 
 
-app = FastAPI(title="ocr-service", lifespan=lifespan)
+app = FastAPI(title="ocr-service", version="1.0.0", lifespan=lifespan)
+# the multipart framing and the other fields come on top of the file itself
+app.add_middleware(documents_api.GuardUpload, limit=MAX_DOCUMENT + 64 * 1024)
+app.add_middleware(documents_api.DocumentsRouteOnly)
+app.include_router(documents_api.router)
 
 
 def error_response(status, message, headers=None):
@@ -175,6 +271,12 @@ def error_response(status, message, headers=None):
 @app.exception_handler(HTTPException)
 def http_error(_: Request, error: HTTPException):
     return error_response(error.status_code, error.detail, error.headers)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid(_: Request, error: RequestValidationError):
+    first = error.errors()[0]
+    return error_response(422, f"{'.'.join(str(part) for part in first['loc'][1:])}: {first['msg']}")
 
 
 @app.exception_handler(Rejected)
@@ -203,7 +305,8 @@ async def health():
     failed = "failed" in pools.values()
     body = {"status": "failed" if failed else "ok", **pools,
             "lanes": {name: lane.stats() for name, lane in state["lanes"].items()},
-            "merged_jobs": state["pools"]["full"].merged}
+            "merged_jobs": state["pools"]["full"].merged,
+            "documents": {"unfinished": app.state.documents.store.active()}}
     return JSONResponse(body, status_code=503 if failed else 200)
 
 
@@ -232,7 +335,7 @@ async def chat_completions(request: Request):
     if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr"):
         raise HTTPException(400, f"{name} only reads text; use hybrid-ocr or sikadeer-ocr for task {body.task}")
     if name == "apple-vision":
-        (width, height), result = await run_fast(vision.recognise, urls[0], request)
+        (width, height), result = await run_fast(jobs.apple_vision, urls[0], request)
     elif name == "pp-ocr":
         require("ppocr")
         (width, height), result = await run_fast(jobs.pp_ocr, urls[0], request)

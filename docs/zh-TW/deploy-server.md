@@ -202,6 +202,8 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
 ```
 
+文件上傳的大小上限另計（51 MB）。金鑰要用[文件 API](documents-api.md) 需另外授權。
+
 只有呼叫與健康檢查路徑對所有人開放。管理介面與管理路由只給 `PROXY_ADMIN_RANGES` 裡的來源，其他回 403；繼續用 SSH tunnel，或把自己電腦的位址加進去。
 
 ### Cloudflare Tunnel：網際網路

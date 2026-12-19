@@ -13,6 +13,8 @@ dependencies = [
     "pydantic>=2",
     "pyobjc-framework-quartz>=13.1",
     "pyobjc-framework-vision>=13.1",
+    "pypdfium2>=5",
+    "python-multipart>=0.0.20",
     "pyyaml>=6",
     "safetensors>=0.5",
     "sikadeer-flash-ocr",
@@ -22,7 +24,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-client = ["openai>=2", "pypdfium2>=5"]
+client = ["openai>=2"]
 
 [tool.uv]
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]

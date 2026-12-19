@@ -202,6 +202,8 @@ Copy `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` to eac
 curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
 ```
 
+Document uploads have their own size limit (51 MB). A key needs extra access for the [Documents API](documents-api.md).
+
 Only the calling and health paths are open to everyone. The Admin UI and management routes answer 403 unless the source is in `PROXY_ADMIN_RANGES`; keep using the SSH tunnel, or add your computer's address.
 
 ### Cloudflare Tunnel, for the internet

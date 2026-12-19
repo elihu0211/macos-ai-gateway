@@ -38,7 +38,7 @@ flowchart LR
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
 
-只有閘道面向呼叫端。服務沒有驗證機制，靠只聽本機保護。
+只有閘道面向呼叫端。服務靠只聽本機保護；只有[文件 API](documents-api.md)另外自己向閘道確認金鑰。
 
 | 元件 | 做什麼 | 不做什麼 | 倉庫位置 |
 | :--- | :--- | :--- | :--- |
@@ -47,6 +47,7 @@ flowchart LR
 | `fast` 行程 | 解碼影像、Apple Vision、PP-OCRv6 | HTTP | `services/ocr/jobs.py`、`vision.py` |
 | `dual` 行程 | 前處理、偵測、兩個 CTC 讀取器、仲裁 | HTTP、語言模型 | `services/ocr/src/pipeline/` |
 | `full` 行程 | 爭議行第三讀與結構化任務 | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
+| 文件工作 | 整份 PDF 的拆頁、排程、重試、續跑與到期刪除；狀態存服務自己的 SQLite | 把內容寫進閘道資料庫 | `services/ocr/documents/` |
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
 ```text
@@ -206,6 +207,7 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 | 網路 | 閘道與服務只聽 `127.0.0.1`；TLS 由 Caddy 或 Cloudflare Tunnel 提供 |
 | 管理面 | Caddy 只讓 `PROXY_ADMIN_RANGES`（預設本機）開管理介面與管理路由；範例 tunnel 設定只公開呼叫路徑；API 文件預設關閉（`API_DOCS=true` 才開） |
 | 身分 | 呼叫端用虛擬金鑰；主金鑰只做管理 |
+| 文件 API | 閘道轉送到服務；閘道只免驗 `POST /v1/documents`，服務對每個請求向閘道確認金鑰、授權與模型，工作依使用者隔離；這條轉送路由到不了服務的其他端點 |
 | 密鑰 | 存 Keychain，不寫進檔案或行程參數 |
 | 資料庫 | 專用的非超級使用者角色；模型憑證以 salt key 加密 |
 | 內容 | 輸入與結果不寫紀錄；用量紀錄留 90 天 |

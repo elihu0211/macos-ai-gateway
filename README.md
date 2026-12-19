@@ -32,7 +32,7 @@
 <table>
   <tr>
     <td width="33%" valign="top"><b>🔒 Runs on your Mac</b><br>Models run locally. Inputs and results are never logged.</td>
-    <td width="33%" valign="top"><b>🔌 OpenAI-compatible</b><br>Standard Chat Completions. The <code>model</code> field picks the engine.</td>
+    <td width="33%" valign="top"><b>🔌 OpenAI-compatible</b><br>Standard Chat Completions, plus an asynchronous <a href="docs/en/documents-api.md">Documents API</a> for whole PDFs.</td>
     <td width="33%" valign="top"><b>🚦 Built to queue</b><br>Bounded queues, 429 when full, and a crashed or hung worker is replaced on its own.</td>
   </tr>
   <tr>
@@ -115,6 +115,7 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [Troubleshooting](docs/en/troubleshooting.md) | How-to | Fix what you see |
 | [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |
 | [API](docs/en/api.md) | Reference | Endpoints, fields, errors and examples |
+| [Documents API](docs/en/documents-api.md) | How-to | Send whole PDFs, follow and fetch; [OpenAPI](docs/openapi/documents.yaml) |
 | [Configuration](docs/en/configuration.md) | Reference | Settings, scripts, secrets and file locations |
 | [Choosing an OCR model](docs/en/ocr-models.md) | Explanation | Decide which OCR engine to use and know its limits |
 | [OCR evaluation](docs/en/ocr-evaluation.md) | Reference | Error rates by layout |

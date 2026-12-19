@@ -1,0 +1,612 @@
+openapi: 3.1.0
+info:
+  title: macos-ai-gateway Documents API
+  version: 1.0.0
+  description: 'Upload a PDF or an image, follow its progress and fetch the text. Pages are read in the background.
+
+    Every request needs a virtual key of the gateway; a caller only ever sees their own documents.
+
+    Guides: docs/en/documents-api.md and docs/zh-TW/documents-api.md.'
+  license:
+    name: MIT
+servers:
+- url: http://127.0.0.1:4000
+  description: The gateway, on the server itself
+paths:
+  /v1/documents:
+    post:
+      tags:
+      - documents
+      summary: Upload a document
+      description: Store the file and return at once. Pages are then read in the background, several at a time.
+      operationId: create_document_v1_documents_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 255
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_create_document_v1_documents_post'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '400':
+          description: The request or the file has a problem
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Not a PDF or a supported image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid field, or an Idempotency-Key reused for a different request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many unfinished documents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/documents/{document_id}:
+    get:
+      tags:
+      - documents
+      summary: Progress and state of every page
+      operationId: get_document_v1_documents__document_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+      - documents
+      summary: Cancel and delete
+      description: Stops the remaining pages and removes the file and every result.
+      operationId: delete_document_v1_documents__document_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deleted'
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/documents/{document_id}/events:
+    get:
+      tags:
+      - documents
+      summary: Progress as Server-Sent Events
+      operationId: document_events_v1_documents__document_id__events_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Events page, progress, done and deleted
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/documents/{document_id}/result:
+    get:
+      tags:
+      - documents
+      summary: The recognised text
+      operationId: document_result_v1_documents__document_id__result_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      - name: format
+        in: query
+        required: false
+        schema:
+          enum:
+          - json
+          - text
+          - markdown
+          type: string
+          default: json
+          title: Format
+      responses:
+        '200':
+          description: JSON, plain text or Markdown, by `format`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResult'
+            text/plain:
+              schema:
+                type: string
+            text/markdown:
+              schema:
+                type: string
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Not finished yet, or nothing could be read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid field, or an Idempotency-Key reused for a different request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Body_create_document_v1_documents_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+          description: PDF, PNG, JPEG, TIFF, WebP or BMP
+        model:
+          type: string
+          enum:
+          - hybrid-ocr
+          - pp-ocr
+          - sikadeer-ocr
+          - apple-vision
+          title: Model
+          default: hybrid-ocr
+        task:
+          type: string
+          enum:
+          - text
+          - markdown
+          - json
+          - kv
+          title: Task
+          description: Anything but text needs hybrid-ocr or sikadeer-ocr
+          default: text
+        dpi:
+          type: integer
+          maximum: 300.0
+          minimum: 72.0
+          title: Dpi
+          description: Resolution PDF pages are rendered at
+          default: 200
+      type: object
+      required:
+      - file
+      title: Body_create_document_v1_documents_post
+    Deleted:
+      properties:
+        id:
+          type: string
+          title: Id
+        object:
+          type: string
+          const: document
+          title: Object
+        deleted:
+          type: boolean
+          title: Deleted
+      type: object
+      required:
+      - id
+      - object
+      - deleted
+      title: Deleted
+    Document:
+      properties:
+        id:
+          type: string
+          title: Id
+        object:
+          type: string
+          const: document
+          title: Object
+        status:
+          type: string
+          enum:
+          - queued
+          - processing
+          - completed
+          - failed
+          title: Status
+        model:
+          type: string
+          enum:
+          - hybrid-ocr
+          - pp-ocr
+          - sikadeer-ocr
+          - apple-vision
+          title: Model
+        task:
+          type: string
+          enum:
+          - text
+          - markdown
+          - json
+          - kv
+          title: Task
+        filename:
+          type: string
+          title: Filename
+        bytes:
+          type: integer
+          title: Bytes
+        pages:
+          $ref: '#/components/schemas/PageCount'
+        page_status:
+          items:
+            $ref: '#/components/schemas/PageStatus'
+          type: array
+          title: Page Status
+        review_lines:
+          type: integer
+          title: Review Lines
+          description: Lines, or for sikadeer-ocr places, a person still has to check
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+        created_at:
+          type: integer
+          title: Created At
+        updated_at:
+          type: integer
+          title: Updated At
+        expires_at:
+          type: integer
+          title: Expires At
+          description: Unix time after which the job and its results are deleted
+      type: object
+      required:
+      - id
+      - object
+      - status
+      - model
+      - task
+      - filename
+      - bytes
+      - pages
+      - page_status
+      - review_lines
+      - error
+      - created_at
+      - updated_at
+      - expires_at
+      title: Document
+    DocumentResult:
+      properties:
+        id:
+          type: string
+          title: Id
+        object:
+          type: string
+          const: document.result
+          title: Object
+        status:
+          type: string
+          enum:
+          - queued
+          - processing
+          - completed
+          - failed
+          title: Status
+        model:
+          type: string
+          enum:
+          - hybrid-ocr
+          - pp-ocr
+          - sikadeer-ocr
+          - apple-vision
+          title: Model
+        task:
+          type: string
+          enum:
+          - text
+          - markdown
+          - json
+          - kv
+          title: Task
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+          description: Set when the document failed; the pages that were read are still here
+        pages:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Pages
+          description: 'Per page: page, status, error, text, lines and what the engine adds'
+        review:
+          items:
+            $ref: '#/components/schemas/ReviewLine'
+          type: array
+          title: Review
+      type: object
+      required:
+      - id
+      - object
+      - status
+      - model
+      - task
+      - error
+      - pages
+      - review
+      title: DocumentResult
+    Error:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+      type: object
+      required:
+      - error
+      title: Error
+    ErrorDetail:
+      properties:
+        message:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Type
+      type: object
+      required:
+      - message
+      - type
+      title: ErrorDetail
+    PageCount:
+      properties:
+        total:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Total
+          description: Unknown until the file has been opened
+        completed:
+          type: integer
+          title: Completed
+        failed:
+          type: integer
+          title: Failed
+      type: object
+      required:
+      - total
+      - completed
+      - failed
+      title: PageCount
+    PageStatus:
+      properties:
+        page:
+          type: integer
+          title: Page
+        status:
+          type: string
+          enum:
+          - pending
+          - processing
+          - completed
+          - failed
+          title: Status
+        review_lines:
+          type: integer
+          title: Review Lines
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+      type: object
+      required:
+      - page
+      - status
+      - review_lines
+      - error
+      title: PageStatus
+    ReviewLine:
+      properties:
+        page:
+          type: integer
+          title: Page
+        line:
+          type: integer
+          title: Line
+        text:
+          type: string
+          title: Text
+          description: The line, or the surroundings, with the uncertain part as ⟦a|b⟧
+        bbox:
+          anyOf:
+          - items:
+              type: number
+            type: array
+          - type: 'null'
+          title: Bbox
+          description: Null for results of sikadeer-ocr, which have no line boxes
+      type: object
+      required:
+      - page
+      - line
+      - text
+      - bbox
+      title: ReviewLine
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      description: A virtual key of the gateway
+      scheme: bearer

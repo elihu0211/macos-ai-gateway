@@ -54,6 +54,17 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | Simplified or variant characters appear | Behaviour of `apple-vision` and `pp-ocr` | Use `hybrid-ocr` |
 | `finish_reason` is `length` | The model output repeated or ran too long | Review that page by hand |
 
+## Documents API
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `403`: `this key may not use documents` | The key's `allowed_routes` do not list the document paths | `scripts/documents-key.sh grant` |
+| `POST` works but reading answers `401` | Your own `allowed_routes` lack `/v1/documents/*` | The same |
+| `403`: `this key may not use hybrid-ocr` | The key, its user or its team is limited to other models | Change `model`, or widen the model access |
+| `500`: `Cannot connect to host 127.0.0.1:8001` | The OCR service is not running | `scripts/service.sh status` |
+| A job stays `queued` | Other jobs are ahead, or the models are still loading | See `lanes` and `documents` in `/health` |
+| Polling answers `429` | The key's RPM limit | Use `/events` |
+
 ## Updates
 
 | Symptom | Cause | Fix |

@@ -11,6 +11,8 @@ import itertools
 import logging
 import math
 import multiprocessing
+import os
+import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -49,6 +51,8 @@ class Lane:
         self.slots, self.queue = slots, queue
         self.pending = self.done = self.rejected = 0
         self.seconds = 1.0  # moving average of one job, used to estimate Retry-After
+        self.patient = 0  # places held by background work
+        self.freed = asyncio.Event()
 
     @contextlib.contextmanager
     def admit(self):
@@ -61,7 +65,29 @@ class Lane:
         try:
             yield
         finally:
-            self.pending -= 1
+            self._leave()
+
+    @contextlib.asynccontextmanager
+    async def background(self):
+        """A place for work that can wait, which is never rejected.
+
+        It is taken only while a process is free, so callers waiting for an answer come first. One
+        piece of background work may also queue behind them, so that it cannot be starved for ever.
+        """
+        while self.pending >= self.slots and (self.patient or self.pending >= self.slots + self.queue):
+            self.freed.clear()
+            await self.freed.wait()
+        self.pending += 1
+        self.patient += 1
+        try:
+            yield
+        finally:
+            self.patient -= 1
+            self._leave()
+
+    def _leave(self):
+        self.pending -= 1
+        self.freed.set()
 
     def record(self, seconds):
         self.done += 1
@@ -72,11 +98,19 @@ class Lane:
                 "done": self.done, "rejected": self.rejected, "seconds": round(self.seconds, 3)}
 
 
+def _die_with_parent():
+    """A worker of a service that was killed must go too: nothing tells it, and it would keep its models
+    in memory beside those of the restarted service."""
+    parent = multiprocessing.parent_process()
+    threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
+
+
 class _Process:
     """One worker process. Its own executor, so that a crash or a kill affects nothing else."""
 
     def __init__(self, preload):
-        self.executor = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+        self.executor = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
+                                            initializer=_die_with_parent)
         self.state = "absent"
         if preload:
             # load whatever it needs now so that the first requests do not wait for it

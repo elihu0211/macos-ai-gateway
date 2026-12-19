@@ -1,0 +1,169 @@
+# Documents API: whole PDFs, asynchronously
+
+**English** · [繁體中文](../zh-TW/documents-api.md)
+
+For callers that send whole PDFs or multi-page images. An upload returns a job ID at once; the server splits the file into pages, reads several at a time, and you follow the progress, fetch the result and delete it. For a single image, [Chat Completions](api.md) is enough. You need a server installed as in [Deploy a server](deploy-server.md), with the OCR weights. Every field is defined in the [OpenAPI description](../openapi/documents.yaml).
+
+The address is the one of Chat Completions: `http://127.0.0.1:4000` on the server, the public `https://` address from [other machines](deploy-server.md#10-let-other-machines-in).
+
+| Method and path | What it does |
+| :--- | :--- |
+| `POST /v1/documents` | Upload; answers `202` with the job ID |
+| `GET /v1/documents/{id}` | Progress and the state of every page |
+| `GET /v1/documents/{id}/events` | Progress as Server-Sent Events |
+| `GET /v1/documents/{id}/result` | The result, `format=json`, `text` or `markdown` |
+| `DELETE /v1/documents/{id}` | Cancel, and delete the file and the results |
+
+## 1. Let a key use the documents API
+
+An ordinary virtual key cannot: its `allowed_routes` must list the document paths. Make a new key on the server (printed once):
+
+```bash
+scripts/documents-key.sh new my-app alice
+```
+
+Or add the access to an existing key (paste it when asked; it is not echoed):
+
+```bash
+scripts/documents-key.sh grant
+```
+
+- The list is `llm_api_routes`, `info_routes`, `/v1/documents`, `/v1/documents/*`. Give the same when you call `/key/generate` yourself.
+- A key that had no route list is **limited** to these paths afterwards.
+- The master key may always use it.
+- Jobs belong to the key's `user_id`: keys of one user see each other's jobs, a key without a user sees only its own. Anybody else gets `404`.
+- The key's model restrictions apply.
+
+## 2. Upload
+
+```bash
+curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KEY" -H "Idempotency-Key: $(uuidgen)" -F file=@scan.pdf -F model=hybrid-ocr
+```
+
+| Field | Value | Default |
+| :--- | :--- | :--- |
+| `file` | PDF (without password), PNG, JPEG, TIFF (multi-page), WebP, BMP | required |
+| `model` | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` ([how to choose](ocr-models.md)) | `hybrid-ocr` |
+| `task` | `text`, `markdown`, `json`, `kv`; anything but `text` needs `hybrid-ocr` or `sikadeer-ocr` and is read by the full model, a page at a time | `text` |
+| `dpi` | Resolution PDF pages are rendered at, 72 to 300 | 200 |
+
+The answer is `202`, a `Location` header and the job:
+
+```json
+{"id": "doc_5785a2f700069d093cfe87c0", "object": "document", "status": "queued", "model": "hybrid-ocr",
+ "task": "text", "filename": "scan.pdf", "bytes": 202394, "pages": {"total": null, "completed": 0, "failed": 0},
+ "page_status": [], "review_lines": 0, "error": null, "created_at": 1797652000, "updated_at": 1797652000,
+ "expires_at": 1797738400}
+```
+
+**Sending it again does not read it again**: with an `Idempotency-Key` (up to 255 characters), the same key with the same file and fields returns the original job and `Idempotent-Replayed: true`; with anything different it is `422`. A key lasts as long as its job and is private to the caller.
+
+## 3. Follow the progress
+
+```bash
+curl -sN http://127.0.0.1:4000/v1/documents/$ID/events -H "Authorization: Bearer $OCR_API_KEY"
+```
+
+| Event | Content |
+| :--- | :--- |
+| `page` | One page finished or failed: `page`, `status`, `review_lines`, `error` |
+| `progress` | The overall status or the counts changed |
+| `done` | The final state of the job; the stream then ends |
+| `deleted` | The job was deleted or expired |
+
+Reconnect after a drop; finished pages are replayed first. A `: keepalive` line is sent every 15 seconds when nothing happens.
+
+You may poll `GET /v1/documents/{id}` instead. A job is `queued`, `processing`, `completed` or `failed`; one failed page makes the job `failed`, and the other pages can still be fetched. On a key with an RPM limit, polling counts towards it and answers `429`; the event stream counts once.
+
+## 4. Fetch the result
+
+```bash
+curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Authorization: Bearer $OCR_API_KEY"
+```
+
+| `format` | Content |
+| :--- | :--- |
+| `json` (default) | `status`, `error`, `pages[]` and the list of places to check, `review[]` |
+| `text` | Plain text, pages separated by a form feed `\f`; a failed page is empty |
+| `markdown` | A section per page, with notes on review and failures |
+
+`409` means the job is not finished, or nothing could be read at all (damaged file, too many pages); the message says which.
+
+Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`, the fields of a [Chat Completions response](api.md#with-response_format-json_object), and:
+
+| Field | Meaning |
+| :--- | :--- |
+| `decoder` | What happened to the disputed lines of `hybrid-ocr`: `used` (sent to the decoder), `not-needed`, `off` (by configuration), `absent` (no full weights) |
+| `parse_status` | For structured tasks; `invalid` means `text` is not a valid structure |
+| `review` | Places on this page a person should look at |
+
+### Places to check
+
+`review[]` lists every place a person should look at; uncertain characters are written `⟦a|b⟧`:
+
+```json
+{"page": 2, "line": 7, "text": "無機⟦懂泥|護藻⟧", "bbox": [458, 414, 790, 504]}
+```
+
+`sikadeer-ocr` and structured tasks have no line boxes, so `bbox` is `null`; a page whose reading did not finish properly has an entry with `line: 0`. **An empty list does not mean everything is right**: confident mistakes were rare in [the measurements](ocr-evaluation.md), but spot-check fields that matter.
+
+## 5. Delete
+
+```bash
+curl -s -X DELETE http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY"
+```
+
+A running job stops; the source file and the results are removed.
+
+## Runnable examples
+
+| File | Needs |
+| :--- | :--- |
+| [`services/ocr/examples/documents.py`](../../services/ocr/examples/documents.py) | The Python standard library; idempotency key, reconnecting event stream, `429` backoff |
+| [`services/ocr/examples/documents.sh`](../../services/ocr/examples/documents.sh) | Only `curl` and `plutil`, both part of macOS |
+
+```bash
+OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format markdown
+```
+
+## What the server does
+
+- **Queueing**: batch pages enter when a worker is free and take at most one waiting place, so they do not push out interactive requests. When the queue of the full model is full, batch work **waits**; disputed lines are never skipped.
+- **Fairness**: callers take turns, so one long document does not hold up everybody else.
+- **Retries**: a page whose worker crashed or timed out is tried up to 3 times; a problem in the file itself is not retried.
+- **Restarts**: work resumes where it stopped; finished pages are not read again.
+- **Retention**: the source file is deleted when the job ends; results are deleted 24 hours after it finished. A job still unfinished past that is deleted too.
+- **Privacy**: files and results stay in the OCR service's own folder ([where](configuration.md)). They are not written to the gateway database or the logs, and are not part of backups. Use FileVault for encryption at rest.
+
+## Limits
+
+| What | Default | Beyond it |
+| :--- | :--- | :--- |
+| File size | 50 MB | `413` |
+| Pages | 200 | The job is `failed` |
+| Unfinished jobs of one caller | 10 | `429` with `Retry-After` |
+| Unfinished jobs of everybody | 100 | `429` with `Retry-After` |
+
+They can be changed in [the settings](configuration.md#settingsenv). Also:
+
+- The upload (`POST`) is not subject to the gateway's rate and budget limits; the limits above apply. Reads and deletes count towards RPM.
+- A blocked or revoked key keeps working for up to 30 seconds.
+- One server has one job database; several servers do not share jobs.
+
+## Errors
+
+The shape of Chat Completions: `{"error": {"message": "...", "type": "..."}}`.
+
+| Status | Meaning |
+| :--- | :--- |
+| 400 | The file is empty, or the model cannot do that `task` |
+| 401 | No key, or an invalid, blocked or expired one |
+| 403 | The key has no documents access (section 1), or may not use the model |
+| 404 | No such job (including somebody else's) |
+| 409 | Not finished, or nothing could be read |
+| 413 | File too large |
+| 415 | Not a supported format |
+| 422 | Invalid field value, or an `Idempotency-Key` reused for a different request |
+| 429 | Too many unfinished jobs, or over the key's RPM |
+| 500 | The gateway cannot reach the OCR service |
+| 503 | Model weights missing, or the gateway cannot confirm the key right now |

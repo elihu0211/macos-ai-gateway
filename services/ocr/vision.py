@@ -95,9 +95,3 @@ def warm():
     """Load Vision's model now so that the first request does not wait for it."""
     vision_lines(Image.new("RGB", (64, 64), "white"))
 
-
-def recognise(url):
-    """apple-vision: (size, result)."""
-    image = decode_image(url)
-    lines = vision_lines(image)
-    return image.size, {"text": "\n".join(l["text"] for l in lines), "lines": lines}

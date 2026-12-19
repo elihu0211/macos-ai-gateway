@@ -315,6 +315,8 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyobjc-framework-quartz" },
     { name = "pyobjc-framework-vision" },
+    { name = "pypdfium2" },
+    { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "safetensors" },
     { name = "sikadeer-flash-ocr" },
@@ -326,7 +328,6 @@ dependencies = [
 [package.dev-dependencies]
 client = [
     { name = "openai" },
-    { name = "pypdfium2" },
 ]
 
 [package.metadata]
@@ -339,6 +340,8 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "pyobjc-framework-quartz", specifier = ">=13.1" },
     { name = "pyobjc-framework-vision", specifier = ">=13.1" },
+    { name = "pypdfium2", specifier = ">=5" },
+    { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "safetensors", specifier = ">=0.5" },
     { name = "sikadeer-flash-ocr", git = "https://github.com/OpenFormosa/sikadeer-flash-ocr?rev=e69fd16c0961c2b3d1bbde709b887b003ebf7565" },
@@ -348,10 +351,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-client = [
-    { name = "openai", specifier = ">=2" },
-    { name = "pypdfium2", specifier = ">=5" },
-]
+client = [{ name = "openai", specifier = ">=2" }]
 
 [[package]]
 name = "onnxruntime"
@@ -550,6 +550,15 @@ sdist = { url = "https://files.pythonhosted.org/packages/fb/47/8555ff96dd676dd7b
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e7/bb/bf88a781a53c905022b25b2d1fb742c908f86b8076403471f626cc41a508/pypdfium2-5.15.2-py3-none-macosx_13_0_arm64.whl", hash = "sha256:e71fe832e94421ac3c28d6a6ed4a9e61f22417089652d339f391c4ffc2a44c35", size = 3710813, upload-time = "2026-11-09T15:32:39.633Z" },
     { url = "https://files.pythonhosted.org/packages/bd/4b/f3425e1f3759d2a6473cddbba5bdcc25ac0c49939921d568331fee16ca03/pypdfium2-5.15.2-py3-none-pyemscripten_2026_0_wasm32.whl", hash = "sha256:51e380faf433899d3b07a40b3f6aa97b9ab61399e732280f4007dc7aa0d0694f", size = 2695471, upload-time = "2026-11-09T15:33:21.089Z" },
+]
+
+[[package]]
+name = "python-multipart"
+version = "0.0.36"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/e5/e7515a770824d83f30ac7cc805b22dc9b9967d3e79b24c37c4beb1184f68/python_multipart-0.0.36.tar.gz", hash = "sha256:3468d7e9f2d72ccd7d649b99318df3253de0b4c67f2a6db83fd5f40a01d63dcd", size = 54681, upload-time = "2026-12-17T11:27:31.511Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e3/a2/d2348b0d28c7aa56c453e2d0d2594f2e6e2628c255ea15b5ff36e4ba712f/python_multipart-0.0.36-py3-none-any.whl", hash = "sha256:e6d7a974551954caacf5ac128d33f7908a36c75e703eeb532a2a65184ed17e80", size = 33000, upload-time = "2026-12-17T11:27:30.246Z" },
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ import numpy as np
 
 import vision
 from config import load_config
+from documents.render import PageRef, count_pages as pages_in, render
 
 config = load_config()
 loaded = {}
@@ -62,19 +63,38 @@ def warm_full():
         full()
 
 
-def page(url):
-    image = vision.decode_image(url)
+def load(source):
+    """An inline data URI, or one page of an uploaded document."""
+    if isinstance(source, PageRef):
+        return render(source, vision.MAX_PIXELS)
+    return vision.decode_image(source)
+
+
+def page(source):
+    image = load(source)
     return image.size, np.asarray(image)
 
 
-def pp_ocr(url):
-    size, pixels = page(url)
+def count_pages(upload):
+    path, media_type = upload
+    return pages_in(path, media_type)
+
+
+def apple_vision(source):
+    """apple-vision: (size, result)."""
+    image = load(source)
+    lines = vision.vision_lines(image)
+    return image.size, {"text": "\n".join(line["text"] for line in lines), "lines": lines}
+
+
+def pp_ocr(source):
+    size, pixels = page(source)
     return size, engine().read_single(pixels)
 
 
-def first_pass(url):
+def first_pass(source):
     """hybrid-ocr, first half: (size, result, crops of the disputed lines)."""
-    size, pixels = page(url)
+    size, pixels = page(source)
     result, crops = engine().first_pass(pixels)
     return size, result, crops
 
@@ -85,6 +105,6 @@ def read_disputed(crops):
 
 
 def read_page(job):
-    url, task = job
-    size, pixels = page(url)
+    source, task = job
+    size, pixels = page(source)
     return size, full().read(pixels, task)
