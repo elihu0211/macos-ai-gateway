@@ -3,9 +3,11 @@
 #
 #   export OCR_API_KEY=sk-...    a key that may use documents: scripts/documents-key.sh
 #   services/ocr/examples/documents.sh scan.pdf [text|markdown|json]
+# OCR_MODEL picks the engine (hybrid-ocr by default), OCR_BASE_URL the gateway.
 set -euo pipefail
 
 base="${OCR_BASE_URL:-http://127.0.0.1:4000}"
+base="${base%/v1}" # client.py takes the address with /v1, so accept both
 file="${1:?usage: documents.sh FILE [text|markdown|json]}"
 : "${OCR_API_KEY:?set OCR_API_KEY}"
 
@@ -13,7 +15,7 @@ file="${1:?usage: documents.sh FILE [text|markdown|json]}"
 api() { printf 'header = "Authorization: Bearer %s"\n' "$OCR_API_KEY" | curl -sS --fail-with-body -K - "$@"; }
 field() { plutil -extract "$1" raw -o - -; }
 
-document="$(api -F "file=@\"$file\"" "$base/v1/documents")" || { echo "$document" >&2; exit 1; }
+document="$(api -F "file=@\"$file\"" -F "model=${OCR_MODEL:-hybrid-ocr}" "$base/v1/documents")" || { echo "$document" >&2; exit 1; }
 id="$(echo "$document" | field id)"
 trap 'api -X DELETE "$base/v1/documents/$id" >/dev/null' EXIT
 

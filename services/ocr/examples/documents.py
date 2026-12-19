@@ -7,6 +7,8 @@
 Running it again after an interruption picks up the same document (Idempotency-Key). Over the bundled
 Caddy, set SSL_CERT_FILE to its root certificate.
 """
+from __future__ import annotations  # also runs on the Python 3.9 that ships with macOS
+
 import argparse
 import hashlib
 import http.client
@@ -91,7 +93,7 @@ def main() -> None:
     args = parser.parse_args()
     key = os.environ.get("OCR_API_KEY") or sys.exit("set OCR_API_KEY")
 
-    client = Client(args.base, key)
+    client = Client(args.base.rstrip("/").removesuffix("/v1"), key)  # client.py wants /v1
     document = client.upload(args.file, {"model": args.model, "task": args.task, "dpi": str(args.dpi)})
     document_id = document["id"]
     print(document_id, file=sys.stderr)
