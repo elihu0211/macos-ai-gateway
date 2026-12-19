@@ -4,6 +4,55 @@
 
 給要維護或評估本閘道的人：元件怎麼接、請求怎麼走、為什麼這樣設計。安裝步驟見[伺服器部署](deploy-server.md)，請求欄位見 [API](api.md)，設定值見[設定](configuration.md)。
 
+## 完整流程
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  subgraph entry["入口"]
+    direction LR
+    C["呼叫端<br/>影像或 PDF"] --> L["LiteLLM :4000<br/>金鑰、路由"] --> W["OCR 服務 :8001<br/>拆頁、排隊"]
+  end
+  subgraph prep["前處理：pp-ocr、hybrid-ocr"]
+    direction LR
+    O["整頁轉正<br/>PP-LCNet"] --> P["解析度與傾斜"] --> D["找行框<br/>PP-OCRv6 det"]
+  end
+  subgraph read["每一行"]
+    direction LR
+    A["PP-OCRv6"] --> R{{"逐字仲裁"}}
+    B["SikaDeer-Flash<br/>hybrid-ocr 才有"] --> R
+  end
+  T["第三讀<br/>SikaDeer-OCR<br/>只看這一行"]
+  MK["標 ⟦…⟧<br/>人工覆核"]
+  LINES["行文字與框"]
+  S["版面與表格組合<br/>PP-DocLayoutV3<br/>框線或 SLANet_plus"]
+  FULL["整頁轉正後<br/>SikaDeer-OCR<br/>讀整頁"]
+  AV["Apple Vision"]
+  RES["回應"]
+  entry --> prep --> read
+  read -->|"一致或分得出"| LINES
+  read -->|"中文爭議行"| T
+  read -->|"編號、數字爭議行"| MK
+  T -->|"附和任一讀法"| LINES
+  T -->|"其他"| MK
+  MK --> LINES
+  LINES -->|"text"| RES
+  LINES -->|"markdown、json"| S
+  S --> RES
+  entry -->|"sikadeer-ocr、kv"| FULL
+  entry -->|"apple-vision"| AV
+  FULL --> RES
+  AV --> RES
+  style entry fill:transparent,stroke:#3b82f6,stroke-width:1.5px
+  style prep fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style read fill:transparent,stroke:#f59e0b,stroke-width:1.5px
+```
+
+每一行由兩個不生成文字的讀取器各讀一次，語言模型只看中文爭議行與整頁欄位抽取。`pp-ocr` 只有 PP-OCRv6 一讀，不仲裁、沒有覆核標記。模組對照與仲裁規則見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md)。
+
 ## 元件
 
 ```mermaid
@@ -11,29 +60,27 @@
 config:
   look: neo
 ---
-flowchart LR
-  C["呼叫端<br/>OpenAI SDK"]
+flowchart TB
+  C["呼叫端<br/>OpenAI SDK、上傳程式"]
   A["管理者瀏覽器"]
   E["Caddy 或 Cloudflare Tunnel<br/>選用，TLS"]
   subgraph gw["閘道：LiteLLM Proxy，4000 埠"]
-    L["驗金鑰與模型權限<br/>記用量"]
-    U["管理介面"]
+    direction LR
+    L["驗金鑰與模型權限<br/>記用量"] ~~~ U["管理介面"]
   end
   subgraph sv["OCR 服務，8001 埠，只聽本機"]
+    direction LR
     W["HTTP、上限、佇列"]
-    F["fast × N<br/>Apple Vision、PP-OCRv6、版面與表格"]
-    R["dual × N<br/>PP-OCRv6＋SikaDeer-Flash"]
-    U1["full × 1<br/>SikaDeer-OCR"]
+    W -->|"apple-vision、pp-ocr"| F["fast × N<br/>Apple Vision、PP-OCRv6、版面與表格"]
+    W -->|"hybrid-ocr"| R["dual × N<br/>PP-OCRv6＋SikaDeer-Flash"]
+    W -->|"中文爭議行、sikadeer-ocr、kv"| U1["full × 1<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>金鑰、模型、用量")]
-  C --> E --> L
-  A --> U
-  L --> D
-  U --> D
-  L --> W
-  W -->|"apple-vision、pp-ocr"| F
-  W -->|"hybrid-ocr"| R
-  W -->|"爭議行、sikadeer-ocr、markdown／json／kv"| U1
+  C --> E
+  E --> gw
+  A --> gw
+  gw --> sv
+  gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
@@ -106,6 +153,9 @@ flowchart TB
 ---
 config:
   look: neo
+  sequence:
+    actorMargin: 24
+    width: 120
 ---
 sequenceDiagram
   autonumber
@@ -114,22 +164,22 @@ sequenceDiagram
   participant S as OCR 服務
   participant D as dual 行程
   participant F as full 行程
-  C->>L: 影像（data URI）與虛擬金鑰
-  L->>L: 驗金鑰與模型權限
-  L->>S: 轉送請求
+  C->>L: 影像與虛擬金鑰
+  L->>L: 驗金鑰與權限
+  L->>S: 轉送
   alt 佇列有位置
     S->>D: 影像
-    D-->>S: 每行的兩讀與仲裁結果、爭議行裁圖
-    opt 有爭議行且 full 佇列有位
-      S->>F: 爭議行裁圖，與其他請求併批
-      F-->>S: 解碼器讀法
+    D-->>S: 雙讀、仲裁結果<br/>爭議行裁圖
+    opt 有中文爭議行且 full 有位
+      S->>F: 裁圖併批
+      F-->>S: 第三讀
     end
     S-->>L: 依閱讀順序的結果
     L-->>C: OpenAI 格式回應
   else 佇列已滿
     S-->>L: 429
     L-->>C: 429
-    Note over C: OpenAI SDK 退避後重送
+    Note over C: SDK 退避後重送
   end
 ```
 

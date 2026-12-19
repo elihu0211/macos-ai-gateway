@@ -25,18 +25,26 @@ scripts/update.sh
 config:
   look: neo
 ---
-flowchart TB
-  S["執行 update.sh"] --> D{"工作目錄<br/>有本機變更？"}
-  D -->|"有"| X["拒絕"]
-  D -->|"沒有"| N{"遠端有<br/>新提交？"}
-  N -->|"沒有"| E["結束"]
-  N -->|"有"| C{"該提交的<br/>CI 通過？"}
-  C -->|"否"| X
-  C -->|"是"| B["列出提交、備份資料庫"]
-  B --> A["套用：安裝相依、重裝服務"]
-  A --> H{"健康檢查與<br/>冒煙測試通過？"}
-  H -->|"是"| OK["完成"]
-  H -->|"否"| R["退回原版本並重新套用"]
+flowchart LR
+  subgraph check["檢查：任一項不過就不動"]
+    direction TB
+    S["執行 update.sh"] --> D{{"有本機<br/>變更？"}}
+    D -->|"沒有"| N{{"遠端有<br/>新提交？"}}
+    N -->|"有"| C{{"該提交<br/>CI 通過？"}}
+    D -->|"有"| X["拒絕"]
+    N -->|"沒有"| E["結束"]
+    C -->|"否"| X
+  end
+  subgraph apply["套用：服務會中斷"]
+    direction TB
+    B["列出提交<br/>備份資料庫"] --> AP["安裝相依<br/>重裝服務"]
+    AP --> H{{"健康檢查與<br/>冒煙測試？"}}
+    H -->|"通過"| OK["完成"]
+    H -->|"不通過"| RB["退回原版本<br/>重新套用"]
+  end
+  check -->|"CI 通過"| apply
+  style check fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style apply fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
 
 只部署 [CI](development.md#ci-做什麼) 的 `ci` 工作通過的提交：剛推送的版本要等 CI 跑完，沒過就停在原版本。查詢走 GitHub 的公開 API，不需要 token；GitHub 連不上而必須更新時，在 `settings.env` 設 `REQUIRE_CI=false`，更新完移除。

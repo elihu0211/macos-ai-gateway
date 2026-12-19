@@ -51,72 +51,38 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 
 ## 2. 端到端資料流
 
-```
- image (data URI)
-        │
-        ▼
- ┌──────────────────┐   整頁方向 0／90／180／270（PP-LCNet），不足 3 個文字框不轉
- │ orientation.py   │
- └────────┬─────────┘
-          ▼
- ┌──────────────────┐   解析度正規化 → 去噪(關) → 傾斜校正 → 二值化(關)
- │ preprocessor.py  │
- └────────┬─────────┘
-          ▼
- ┌──────────────────┐   PP-OCRv6 det：文字行四點多邊形 → 透視拉正 → 濾掉空白框
- │ detector.py      │
- └────────┬─────────┘
-          │ line crops（同一批送兩邊）
-     ┌────┴───────────────────────┐
-     ▼                            ▼
- ┌───────────────┐        ┌──────────────────┐
- │ Reader A      │  平行  │ Reader B         │   都在 CPU、都是 CTC、
- │ PP-OCRv6 rec  │ ◀────▶ │ SikaDeer-Flash   │   都不生成文字
- └───────┬───────┘        └────────┬─────────┘
-         └────────────┬────────────┘
-                      ▼
-            ┌──────────────────┐
-            │ arbiter.py       │  字元對齊、信心度、常用字表、簡體懲罰
-            └───┬──────────┬───┘
-       agreed / │          │ review 的中文行
-       resolved │          ▼
-                │   ┌──────────────────────┐
-                │   │ 完整版解碼器（第三讀）│  只看這一行的裁切圖
-                │   └──────────┬───────────┘
-                │              ▼
-                │   同 A 或同 B → resolved；都不同 → ⟦雙讀|解碼器⟧
-                ▼              ▼
-            text（含覆核標記）＋每行框、信心度、三個讀法
-
- task = markdown | json ──▶ 上面的行 ＋ structure.py（版面 PP-DocLayoutV3、表格格線或 SLANet_plus）
- task = kv、model = sikadeer-ocr ──▶ 完整版 SikaDeer-OCR 讀整頁（不經上面的管線）
-```
-
 ```mermaid
 ---
 config:
   look: neo
 ---
 flowchart TB
-    img["影像"] --> task{"task"}
-    task -- "kv" --> page["完整版讀整頁"]
-    task -- "text / markdown / json" --> pre["方向校正與前處理"]
-    subgraph fast["CPU：每一行"]
-        pre --> det["PP-OCRv6 偵測<br/>多邊形與透視拉正"]
-        det --> a["Reader A<br/>PP-OCRv6 CTC"]
-        det --> b["Reader B<br/>SikaDeer-Flash CTC"]
-        a --> arb["仲裁"]
-        b --> arb
-    end
-    arb -- "一致或已定案" --> out["文字、框、信心度、覆核標記"]
-    arb -- "中文爭議行" --> third["完整版解碼器<br/>逐行第三讀"]
-    third --> out
-    out -- "markdown / json" --> doc["版面與表格組合<br/>不經語言模型"]
-    page --> out2["欄位與值"]
-    style fast fill:transparent,stroke:#2a7de1,stroke-width:1.5px
+  IMG["影像"]
+  subgraph prep["前處理"]
+    direction LR
+    O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> D["detector.py<br/>找行框、透視拉正"]
+  end
+  subgraph read["逐行雙讀：CPU、CTC、不生成文字"]
+    direction LR
+    A["Reader A<br/>PP-OCRv6 rec"] --> ARB{{"arbiter.py"}}
+    B["Reader B<br/>SikaDeer-Flash"] --> ARB
+  end
+  T["完整版解碼器<br/>只看這行裁圖"]
+  OUT["文字與覆核標記<br/>每行框、信心度、讀法"]
+  ST["structure.py<br/>版面與表格 → markdown、json"]
+  FULL["完整版<br/>轉正後讀整頁"]
+  IMG -->|"pp-ocr、hybrid-ocr"| prep
+  IMG -->|"kv、sikadeer-ocr"| FULL
+  prep --> read
+  read -->|"定案或不送第三讀"| OUT
+  read -->|"中文爭議行"| T
+  T --> OUT
+  OUT -->|"markdown、json"| ST
+  style prep fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style read fill:transparent,stroke:#3b82f6,stroke-width:1.5px
 ```
 
-每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰爭議行與欄位抽取。Markdown 與 JSON 的每個字都來自辨識出的行。
+整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；去噪與二值化有實作、預設關閉。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。
 
 ### 服務行程
 
@@ -126,15 +92,13 @@ config:
   look: neo
 ---
 flowchart LR
-    gw["LiteLLM<br/>:4000"] --> api["worker.py<br/>:8001 只做 HTTP、排隊、仲裁收尾"]
+    gw["LiteLLM<br/>:4000"] --> api["worker.py :8001<br/>HTTP、排隊<br/>仲裁收尾"]
     subgraph pools["行程池"]
         direction TB
-        f["fast ×4<br/>Apple Vision、PP-OCRv6、版面與表格"]
-        d["dual ×2<br/>偵測＋兩個 CTC 讀取器"]
-        u["full ×1<br/>完整版 SikaDeer-OCR"]
+        f["fast ×4<br/>Apple Vision、PP-OCRv6<br/>版面與表格"] ~~~ d["dual ×2<br/>偵測＋兩個讀取器"] ~~~ u["full ×1<br/>SikaDeer-OCR"]
     end
     api --> pools
-    style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
+  style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
 三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
@@ -148,23 +112,18 @@ flowchart LR
 config:
   look: neo
 ---
-flowchart LR
+flowchart TB
     subgraph full["SikaDeer-OCR 12.2 億參數"]
-        direction TB
-        enc["encoder.*<br/>8,700 萬"]
-        ctc["ctc.*<br/>800 萬"]
-        proj["projector.*<br/>700 萬"]
-        llm["llm.*（Barbet）<br/>11.2 億"]
+        direction LR
+        enc["encoder.*<br/>8,700 萬"] ~~~ ctc["ctc.*<br/>800 萬"] ~~~ proj["projector.*<br/>700 萬"] ~~~ llm["llm.*（Barbet）<br/>11.2 億"]
     end
     subgraph flash["SikaDeer-Flash-OCR 9,500 萬參數"]
-        direction TB
-        enc2["encoder.*"]
-        ctc2["ctc.*"]
+        direction LR
+        enc2["encoder.*"] ~~~ ctc2["ctc.*"]
     end
-    enc --> enc2
-    ctc --> ctc2
-    style full fill:transparent,stroke:#888888,stroke-width:1.5px
-    style flash fill:transparent,stroke:#2a7de1,stroke-width:1.5px
+    full -->|"只取 encoder.* 與 ctc.*"| flash
+  style full fill:transparent,stroke:#888888,stroke-width:1.5px
+  style flash fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
 Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 Barbet。`dual` 行程只載入 Flash，任何情況都不讀 `llm.*` 或 `projector.*`。
@@ -240,11 +199,11 @@ stateDiagram-v2
     Align --> Score: 有差異片段
     Score --> Resolved: 分差 ≥ 0.2 且勝方信心 ≥ 0.9
     Score --> Review: 分不出，或只有一邊讀到字
-    Review --> Third: 已開啟、有模型、佇列有位
+    Review --> Third: 中文行、有模型、佇列有位
     Review --> Marked: 否則
     Third --> Resolved: 等於 A、B 或仲裁結果
     Third --> Marked: 與三者都不同
-    Third --> Marked: 空白、迴圈或長度失控（保留雙讀標記）
+    Third --> Marked: 空白、迴圈、失控或新數字（保留雙讀標記）
     Agreed --> [*]
     Resolved --> [*]
     Marked --> [*]

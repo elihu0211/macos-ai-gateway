@@ -4,6 +4,55 @@
 
 For people who maintain or evaluate this gateway: how the parts connect, how a request travels, and why it is built this way. To install it, see [Server deployment](deploy-server.md); request fields are in the [API reference](api.md) and settings in [Configuration](configuration.md).
 
+## The full pipeline
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  subgraph entry["Entry"]
+    direction LR
+    C["Caller<br/>image or PDF"] --> L["LiteLLM :4000<br/>keys, routing"] --> W["OCR service :8001<br/>split pages, queue"]
+  end
+  subgraph prep["Preparation: pp-ocr, hybrid-ocr"]
+    direction LR
+    O["Turn page upright<br/>PP-LCNet"] --> P["Scale and deskew"] --> D["Find line boxes<br/>PP-OCRv6 det"]
+  end
+  subgraph read["Each line"]
+    direction LR
+    A["PP-OCRv6"] --> R{{"Arbitrate"}}
+    B["SikaDeer-Flash<br/>hybrid-ocr only"] --> R
+  end
+  T["Third reading<br/>SikaDeer-OCR<br/>this line only"]
+  MK["Mark ⟦…⟧<br/>human review"]
+  LINES["Line text and boxes"]
+  S["Layout and tables<br/>PP-DocLayoutV3<br/>rules or SLANet_plus"]
+  FULL["Turn upright<br/>SikaDeer-OCR<br/>reads the page"]
+  AV["Apple Vision"]
+  RES["Response"]
+  entry --> prep --> read
+  read -->|"agree or settled"| LINES
+  read -->|"disputed Chinese line"| T
+  read -->|"disputed code or number"| MK
+  T -->|"backs a reader"| LINES
+  T -->|"otherwise"| MK
+  MK --> LINES
+  LINES -->|"text"| RES
+  LINES -->|"markdown, json"| S
+  S --> RES
+  entry -->|"sikadeer-ocr, kv"| FULL
+  entry -->|"apple-vision"| AV
+  FULL --> RES
+  AV --> RES
+  style entry fill:transparent,stroke:#3b82f6,stroke-width:1.5px
+  style prep fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style read fill:transparent,stroke:#f59e0b,stroke-width:1.5px
+```
+
+Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration and no review marks. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
+
 ## Components
 
 ```mermaid
@@ -11,29 +60,27 @@ For people who maintain or evaluate this gateway: how the parts connect, how a r
 config:
   look: neo
 ---
-flowchart LR
-  C["Client<br/>OpenAI SDK"]
+flowchart TB
+  C["Caller<br/>OpenAI SDK, uploader"]
   A["Admin browser"]
   E["Caddy or Cloudflare Tunnel<br/>optional, TLS"]
   subgraph gw["Gateway: LiteLLM Proxy, port 4000"]
-    L["Check key and model access<br/>record usage"]
-    U["Admin UI"]
+    direction LR
+    L["Check key and model access<br/>record usage"] ~~~ U["Admin UI"]
   end
   subgraph sv["OCR service, port 8001, loopback only"]
+    direction LR
     W["HTTP, limits, queues"]
-    F["fast × N<br/>Apple Vision, PP-OCRv6, layout and tables"]
-    R["dual × N<br/>PP-OCRv6 + SikaDeer-Flash"]
-    U1["full × 1<br/>SikaDeer-OCR"]
+    W -->|"apple-vision, pp-ocr"| F["fast × N<br/>Apple Vision, PP-OCRv6, layout, tables"]
+    W -->|"hybrid-ocr"| R["dual × N<br/>PP-OCRv6 + SikaDeer-Flash"]
+    W -->|"disputed Chinese lines, sikadeer-ocr, kv"| U1["full × 1<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>keys, models, usage")]
-  C --> E --> L
-  A --> U
-  L --> D
-  U --> D
-  L --> W
-  W -->|"apple-vision, pp-ocr"| F
-  W -->|"hybrid-ocr"| R
-  W -->|"disputed lines, sikadeer-ocr, markdown / json / kv"| U1
+  C --> E
+  E --> gw
+  A --> gw
+  gw --> sv
+  gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
@@ -106,6 +153,9 @@ Everything on the machine is one of three kinds: what comes from git (rebuildabl
 ---
 config:
   look: neo
+  sequence:
+    actorMargin: 24
+    width: 120
 ---
 sequenceDiagram
   autonumber
@@ -114,22 +164,22 @@ sequenceDiagram
   participant S as OCR service
   participant D as dual process
   participant F as full process
-  C->>L: Image (data URI) and virtual key
-  L->>L: Check key and model access
+  C->>L: Image, virtual key
+  L->>L: Check key
   L->>S: Forward
   alt a queue place is free
     S->>D: Image
-    D-->>S: Both readings and arbitration per line, crops of disputed lines
-    opt there are disputed lines and the full queue has room
-      S->>F: Disputed crops, merged with other requests
-      F-->>S: Decoder readings
+    D-->>S: Readings, arbitration,<br/>disputed crops
+    opt disputed Chinese lines, full has room
+      S->>F: Batched crops
+      F-->>S: Third reading
     end
     S-->>L: Result in reading order
     L-->>C: OpenAI-format reply
   else queue full
     S-->>L: 429
     L-->>C: 429
-    Note over C: The OpenAI SDK backs off and retries
+    Note over C: SDK backs off, retries
   end
 ```
 

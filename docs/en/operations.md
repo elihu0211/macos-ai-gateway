@@ -25,18 +25,26 @@ scripts/update.sh
 config:
   look: neo
 ---
-flowchart TB
-  S["Run update.sh"] --> D{"Local changes<br/>in the checkout?"}
-  D -->|"yes"| X["Refuse"]
-  D -->|"no"| N{"New commits<br/>upstream?"}
-  N -->|"no"| E["Stop"]
-  N -->|"yes"| C{"CI passed for<br/>that commit?"}
-  C -->|"no"| X
-  C -->|"yes"| B["List commits, back up the database"]
-  B --> A["Apply: install dependencies, reinstall services"]
-  A --> H{"Health and smoke<br/>tests pass?"}
-  H -->|"yes"| OK["Done"]
-  H -->|"no"| R["Return to the old version and apply again"]
+flowchart LR
+  subgraph check["Checks: any failure changes nothing"]
+    direction TB
+    S["Run update.sh"] --> D{{"Local<br/>changes?"}}
+    D -->|"no"| N{{"New<br/>commits?"}}
+    N -->|"yes"| C{{"CI<br/>passed?"}}
+    D -->|"yes"| X["Refuse"]
+    N -->|"no"| E["Stop"]
+    C -->|"no"| X
+  end
+  subgraph apply["Apply: the service is down meanwhile"]
+    direction TB
+    B["List commits<br/>back up database"] --> AP["Install dependencies<br/>reinstall services"]
+    AP --> H{{"Health and<br/>smoke tests?"}}
+    H -->|"pass"| OK["Done"]
+    H -->|"fail"| RB["Restore old version<br/>apply again"]
+  end
+  check -->|"CI passed"| apply
+  style check fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style apply fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
 
 Only a commit that passed the `ci` job of [CI](development.md#what-ci-does) is deployed: a version pushed a moment ago has to wait for its run, and a failed one leaves the server as it is. The question goes to GitHub's public API and needs no token. If GitHub is unreachable and you have to update, set `REQUIRE_CI=false` in `settings.env` and remove it afterwards.
