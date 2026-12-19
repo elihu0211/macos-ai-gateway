@@ -36,7 +36,8 @@ Vision 常把同一行手寫字切成好幾框，逐框重讀會讓模型只看�
 | :--- | :--- |
 | Vision 漏框的字不會出現在 `hybrid-ocr` 結果裡 | 漏字不可接受時，另跑 `sikadeer-ocr` 比對 |
 | 只輸出一行行文字，沒有欄位對應 | 依 `lines[].bbox` 自行對欄位 |
-| `kv` 在手寫填寫表單上常漏欄位值；`markdown`、`json` 的錯字比 `text` 多 | 用 `text` 後自行解析 |
+| `sikadeer-ocr` 的 `text` 任務在框線表單上會漏掉大多數手寫填寫值 | 表單用 `hybrid-ocr`；只用 `sikadeer-ocr` 時改 `task` 為 `json`、`markdown` 或 `kv` |
+| `json`、`markdown`、`kv` 仍可能漏值或錯字 | 重要欄位人工覆核 |
 | 印章、勾選框、表格結構不處理 | 另做版面分析 |
 | Apple Vision 在 `zh-Hant` 設定下仍可能輸出簡體或異體字形 | 比對前做字形正規化 |
 | SikaDeer-OCR 常把全形標點輸出成半形 | 比對前做 NFKC 正規化 |

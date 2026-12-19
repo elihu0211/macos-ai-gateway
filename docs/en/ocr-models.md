@@ -36,7 +36,8 @@ For the `text` task `sikadeer-ocr` runs only the main decoder, not the library's
 | :--- | :--- |
 | Text Vision did not box is missing from `hybrid-ocr` results | If omissions are unacceptable, also run `sikadeer-ocr` and compare |
 | Output is lines of text, not fields | Map fields yourself using `lines[].bbox` |
-| `kv` often misses values on handwritten forms; `markdown` and `json` have more errors than `text` | Use `text` and parse it yourself |
+| The `text` task of `sikadeer-ocr` drops most handwritten values on ruled forms | Use `hybrid-ocr` for forms; with `sikadeer-ocr` alone set `task` to `json`, `markdown` or `kv` |
+| `json`, `markdown` and `kv` can still drop or misread values | Review important fields by hand |
 | Stamps, checkboxes and table structure are not handled | Use a separate layout analysis |
 | Apple Vision may return Simplified or variant forms even with `zh-Hant` | Normalize character forms before comparing |
 | SikaDeer-OCR often outputs full-width punctuation as half-width | Apply NFKC normalization before comparing |
