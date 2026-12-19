@@ -21,19 +21,20 @@
 ### 服務健康狀態
 
 ```json
-{"status": "ok", "vision": "ready", "model": "ready",
- "lanes": {"vision": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
-           "model": {"slots": 3, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+{"status": "ok", "fast": "ready", "dual": "ready", "full": "ready",
+ "lanes": {"fast": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
+           "dual": {"slots": 2, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
+           "full": {"slots": 1, "queue": 16, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
  "merged_jobs": 0}
 ```
 
 | 欄位 | 意義 |
 | :--- | :--- |
-| `vision`、`model` | `ready`、`loading`、`absent`（沒有權重）或 `failed` |
+| `fast`、`dual`、`full` | 三個行程池：`ready`、`loading`、`absent`（沒有權重）或 `failed` |
 | `slots`、`queue` | 工作程序數與可等待的位置 |
 | `pending`、`done`、`rejected` | 目前在服務內的數量；啟動以來完成與退回的數量 |
 | `seconds` | 單一工作的移動平均耗時 |
-| `merged_jobs` | 與別的請求共用一次模型呼叫的請求數 |
+| `merged_jobs` | 爭議行併進同一次解碼的請求數 |
 
 ## 請求
 
@@ -41,8 +42,8 @@
 
 | 欄位 | 值 | 作用 |
 | :--- | :--- | :--- |
-| `model` | `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` | 挑引擎 |
-| `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | 只有 `sikadeer-ocr` 使用 |
+| `model` | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` | 挑引擎（[怎麼選](ocr-models.md)） |
+| `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | `text` 以外只限 `hybrid-ocr` 與 `sikadeer-ocr`，由完整版整頁處理 |
 | `response_format` | `{"type": "json_object"}` | `content` 改為 JSON 字串，見下 |
 | `stream` | 不支援 | `true` 回 400 |
 
@@ -77,15 +78,18 @@
 | 欄位 | 內容 | 出現在 |
 | :--- | :--- | :--- |
 | `text`、`engine`、`width`、`height`、`seconds` | 全文、引擎、影像尺寸、耗時 | 全部 |
-| `lines[].text`、`confidence`、`bbox` | 單行文字、Vision 信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`hybrid-ocr` |
-| `lines[].vision_text`、`marked`、`agreement` | Vision 原讀法、分歧標記、兩種解碼的一致度 | `hybrid-ocr` |
-| `lines[].stop`、`stop` | `eos` 正常；`cap`、`loop` 代表被中止 | `hybrid-ocr`（兩者）、`sikadeer-ocr`（只有 `stop`） |
-| `status` | 結構化輸出的檢查結果，`invalid` 代表不符 schema | `sikadeer-ocr` 且 `task` 非 `text` |
-| `fallback` | `whole-image`：Vision 找不到任何行，改整張辨識 | `hybrid-ocr` |
+| `lines[].text`、`confidence`、`bbox` | 單行文字、信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
+| `lines[].polygon`、`vertical` | 四點多邊形、是否直書 | `pp-ocr`、`hybrid-ocr` |
+| `lines[].marked`、`status`、`agreement` | 覆核標記、`agreed`／`resolved`／`review`、兩讀一致度 | `hybrid-ocr` |
+| `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），爭議行另有 `sikadeer_decoder` | `hybrid-ocr` |
+| `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
+| `review`、`escalated` | 仍需覆核的行數、送解碼器的行數 | `hybrid-ocr` |
+| `skew_degrees` | 前處理轉正的角度 | `pp-ocr`、`hybrid-ocr` |
+| `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與結構化 `task` |
 
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
-`⟦…⟧` 是要人工核對的位置：`hybrid-ocr` 為 `⟦解碼器|CTC⟧`，`kv` 的欄位值對不上時為 `⟦值|?⟧`。`kv` 的 `bbox` 用 0 到 999 的相對座標。`sikadeer-ocr` 的 `text` 任務不帶標記。
+`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：雙讀爭議為 `⟦PP-OCRv6|Flash⟧`，解碼器與雙讀都不同時為 `⟦雙讀結果|解碼器⟧`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。
 
 ## 錯誤
 

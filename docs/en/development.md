@@ -45,20 +45,20 @@ uv run --project services/ocr python /tmp/sikadeer-src/tests/make_tiny_release.p
 ```
 
 ```bash
-SIKADEER_MODEL_DIR=/tmp/sikadeer-tiny OCR_WORKERS=3 OCR_QUEUE=2 services/ocr/run.sh
+SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 ```
 
-More than 5 simultaneous `sikadeer-ocr` requests should produce 429s. Each model process logs its PID in its `SikaDeer-OCR loaded` line. Kill one with `kill -9` while it is idle and it is replaced without a request failing; kill it mid-job and that request gets 503. Values in `settings.env` override the ones on the command line.
+More than 3 simultaneous `sikadeer-ocr` requests should produce 429s. The `full` process logs its PID in its `SikaDeer-OCR loaded` line: kill it with `kill -9` while it is idle and it is replaced without a request failing; kill it mid-job and a `sikadeer-ocr` request gets 503 while `hybrid-ocr` still returns the dual read. Values in `settings.env` override the ones on the command line.
 
 ## What to check after a change
 
-The automated tests cover queueing only. Check the rest by hand according to what changed:
+The automated tests cover queueing and arbitration (`tests/`). Check the rest by hand according to what changed:
 
 | Changed | Check |
 | :--- | :--- |
-| `lib/aigw/` | The queueing tests |
-| `worker.py`, `vision.py`, `engine.py` | One image through each model (`smoke.py 8001` covers `apple-vision` and `hybrid-ocr`); for concurrency changes also the section above |
-| Reading order, box merging, cropping | Re-measure the [evaluation](ocr-evaluation.md) numbers on images with known answers |
+| `lib/aigw/`, `pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
+| `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
+| Detection, cropping, arbitration thresholds, preprocessing | Run `src/evaluate.py` on images with known text and re-measure the [OCR evaluation](ocr-evaluation.md) |
 | `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through the proxy works |
 | `scripts/` | `bash -n` for syntax, then run the script |
 
@@ -76,9 +76,9 @@ scripts/backup.sh && scripts/setup.sh
 
 `setup.sh` rejects versions that ship without the Admin UI. Database migrations run when the gateway starts; once it starts cleanly, commit and push.
 
-## Upgrade SikaDeer-OCR
+## Upgrade the OCR models
 
-The library version is `rev` in `services/ocr/pyproject.toml`; the weights version is `--revision` in the [download command](deploy-server.md#6-download-the-sikadeer-ocr-weights). They are pinned separately. `barbet/` in the weights repository contains code that runs on load, so read the diff before changing it. Then relock:
+The library versions are the two `rev` values in `services/ocr/pyproject.toml`; the revisions and hashes of PP-OCRv6 and Flash are in `services/ocr/fetch.sh`; the full model's revision is `--revision` in the [download command](deploy-server.md#6-download-the-sikadeer-weights). `barbet/` in the full weights repository contains code that runs on load, so read the diff before changing it. Then relock:
 
 ```bash
 uv lock --project services/ocr

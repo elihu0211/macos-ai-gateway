@@ -95,15 +95,21 @@ It installs from the lockfiles, creates four Keychain items and the `litellm` da
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 ```
 
-## 6. Download the SikaDeer-OCR weights
+## 6. Download the SikaDeer weights
 
-Request access on the [model page](https://huggingface.co/OpenFormosa/sikadeer-ocr), create a fine-grained token with only "Read contents of gated repos you can access", and store it in the Keychain (paste, then press Enter; nothing is shown):
+`setup.sh` already fetched PP-OCRv6 in step 4. Both SikaDeer models need you to accept their terms on the model page (approved automatically): [sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr) (required by `hybrid-ocr`) and [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr) (third reading of disputed lines, `sikadeer-ocr` and structured tasks). Create a fine-grained token with only "Read contents of gated repos you can access" and store it in the Keychain (paste, then press Enter; nothing is shown):
 
 ```bash
 read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-About 2.5 GB. Keep `--revision` pinned: `barbet/` in the weights repository contains Python code that runs on load.
+The script downloads Flash (about 130 MB) and checks its hash:
+
+```bash
+cd ~/macos-ai-gateway && services/ocr/fetch.sh
+```
+
+The full model is about 2.5 GB. Keep the pinned `--revision`: `barbet/` in the weights repository is Python code that runs on load.
 
 ```bash
 cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run --project services/ocr hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
@@ -129,13 +135,13 @@ The first start loads the models. Wait a minute or two, then:
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr` and `gateway` should be `running`, the OCR health should show `"status":"ok"` and `"model":"ready"`, and readiness `healthy`; `backup` not running is normal. In the health output, `slots` is the number of processes: 3 for `model` on a 48 GB machine.
+`ocr` and `gateway` should be `running`, the OCR health should show `"status":"ok"` with `fast`, `dual` and `full` all `ready`, and readiness `healthy`; `backup` not running is normal. `full` as `absent` means the full weights are missing: `hybrid-ocr` still works and only marks disputed lines.
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 ```
 
-One line per model process, each ending in `on mps`.
+One line from the `full` process, ending in `on cpu` (`on mps` when `full.device` is `mps`).
 
 ## 8. Issue keys
 

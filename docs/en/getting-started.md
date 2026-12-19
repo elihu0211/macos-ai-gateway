@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/getting-started.md)
 
-Send your first request to the gateway on your own Apple Silicon Mac, using the OCR service and the sample image in this repository, and create an API key in the Admin UI. It uses `apple-vision`, which needs no model download. For an always-on machine, see [Server deployment](deploy-server.md).
+Send your first request to the gateway on your own Apple Silicon Mac, using the OCR service and the sample image in this repository, and create an API key in the Admin UI. It uses `apple-vision`; `setup.sh` also downloads the public PP-OCRv6 (about 140 MB). For an always-on machine, see [Server deployment](deploy-server.md).
 
 You need [Homebrew](https://brew.sh/) and three terminal tabs.
 
@@ -42,7 +42,7 @@ It is ready when you see `Uvicorn running on http://127.0.0.1:8001`.
 cd ~/macos-ai-gateway && gateway/run.sh
 ```
 
-The log lists `apple-vision`, `sikadeer-ocr` and `hybrid-ocr`. Check it from the third tab:
+The log lists the four models `apple-vision`, `pp-ocr`, `sikadeer-ocr` and `hybrid-ocr`. Check it from the third tab:
 
 ```bash
 curl -s http://127.0.0.1:4000/health/readiness
@@ -105,5 +105,5 @@ Press `Ctrl+C` in both service tabs. The database and keys are kept; next time s
 ## Next
 
 - Try your own images. Response format and coordinates are in the [API reference](api.md).
-- For handwriting, [download the weights](deploy-server.md#6-download-the-sikadeer-ocr-weights), restart the OCR service, then use `sikadeer-ocr` or `hybrid-ocr` ([which one](ocr-models.md)).
+- For handwriting, [download the weights](deploy-server.md#6-download-the-sikadeer-weights), restart the OCR service, then use `hybrid-ocr` ([which one](ocr-models.md)).
 - To serve others: [Server deployment](deploy-server.md).

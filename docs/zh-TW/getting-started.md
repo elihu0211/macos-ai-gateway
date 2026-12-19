@@ -2,7 +2,7 @@
 
 [English](../en/getting-started.md) · **繁體中文**
 
-在自己的 Apple Silicon Mac 上，用本倉庫的 OCR 服務與範例影像送出第一個請求，並在管理介面建一把 API 金鑰。只用 `apple-vision`，不必下載模型。要裝成長期運行的機器見[伺服器部署](deploy-server.md)。
+在自己的 Apple Silicon Mac 上，用本倉庫的 OCR 服務與範例影像送出第一個請求，並在管理介面建一把 API 金鑰。只用 `apple-vision`；`setup.sh` 另外會下載公開的 PP-OCRv6（約 140 MB）。要裝成長期運行的機器見[伺服器部署](deploy-server.md)。
 
 需要 [Homebrew](https://brew.sh/) 與三個終端機分頁。
 
@@ -42,7 +42,7 @@ cd ~/macos-ai-gateway && services/ocr/run.sh
 cd ~/macos-ai-gateway && gateway/run.sh
 ```
 
-紀錄會列出 `apple-vision`、`sikadeer-ocr`、`hybrid-ocr`。在第三個分頁確認：
+紀錄會列出 `apple-vision`、`sikadeer-ocr`、`hybrid-ocr`（`pp-ocr` 同樣在清單裡）。在第三個分頁確認：
 
 ```bash
 curl -s http://127.0.0.1:4000/health/readiness
@@ -105,5 +105,5 @@ Weight 230 kg, checked
 ## 接下來
 
 - 換成自己的影像。回應格式與座標見 [API](api.md)。
-- 要辨識手寫：[下載權重](deploy-server.md#6-下載-sikadeer-ocr-權重)後重啟 OCR 服務，用 `sikadeer-ocr` 或 `hybrid-ocr`（[怎麼選](ocr-models.md)）。
+- 要辨識手寫：[下載權重](deploy-server.md#6-下載-sikadeer-權重)後重啟 OCR 服務，用 `hybrid-ocr`（[怎麼選](ocr-models.md)）。
 - 給別人用：[伺服器部署](deploy-server.md)。

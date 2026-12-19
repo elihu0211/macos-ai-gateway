@@ -53,7 +53,7 @@ Do not edit tracked files on the server; `update.sh` will refuse to run. The var
 
 ## Tune concurrency
 
-Load test with your own images. Change one setting at a time (`OCR_VISION_WORKERS` for `apple-vision`, `OCR_WORKERS` for the SikaDeer models), restart, and run again:
+Load test with your own images. Change one setting at a time (`OCR_FAST_WORKERS` for `apple-vision` and `pp-ocr`, `OCR_DUAL_WORKERS` for `hybrid-ocr`), restart, and run again:
 
 ```bash
 read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
@@ -73,7 +73,7 @@ Pick the highest throughput with an acceptable p95. Wait until the models have l
 footprint $(pgrep -f spawn_main) | grep phys_footprint
 ```
 
-Every process holds its own copy of its engine, so watch the total. Requests beyond processes plus queue get a 429: `OCR_VISION_WORKERS + OCR_VISION_QUEUE` for `apple-vision`, `OCR_WORKERS + OCR_QUEUE` for the SikaDeer models.
+Every process holds its own copy of its engine, so watch the total. Requests beyond processes plus queue get a 429, counted per pool; `full` is always one process.
 
 ## Switch to a personal admin account
 
@@ -136,7 +136,7 @@ scripts/service.sh install
 read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-3. Run `scripts/setup.sh`, then copy the backup file, `models/sikadeer-ocr` and `settings.env` from the old machine.
+3. Run `scripts/setup.sh`, then copy the backup file, `models/` and `settings.env` from the old machine.
 4. Import with [Restore the database](#restore-the-database). Virtual keys, users and usage come with the database; the `admin` password is the one the new machine generated.
 
 ## Upgrade dependencies

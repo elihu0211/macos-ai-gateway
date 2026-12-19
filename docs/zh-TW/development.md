@@ -45,20 +45,20 @@ uv run --project services/ocr python /tmp/sikadeer-src/tests/make_tiny_release.p
 ```
 
 ```bash
-SIKADEER_MODEL_DIR=/tmp/sikadeer-tiny OCR_WORKERS=3 OCR_QUEUE=2 services/ocr/run.sh
+SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 ```
 
-同時送超過 5 個 `sikadeer-ocr` 請求應看到 429；每個模型程序的 PID 寫在它的 `SikaDeer-OCR loaded` 那行紀錄。閒置時用 `kill -9` 結束一個，它會被換掉、不影響任何請求；工作中結束，該請求回 503。`settings.env` 有同名設定時會蓋過指令列的值。
+同時送超過 3 個 `sikadeer-ocr` 請求應看到 429。`full` 行程的 PID 寫在 `SikaDeer-OCR loaded` 那行紀錄：閒置時用 `kill -9` 結束它，它會被換掉、不影響任何請求；工作中結束，`sikadeer-ocr` 請求回 503，`hybrid-ocr` 仍回雙讀結果。`settings.env` 有同名設定時會蓋過指令列的值。
 
 ## 改完要驗什麼
 
-自動化測試只涵蓋排隊元件，其餘依改動範圍手動驗：
+自動化測試涵蓋排隊元件與仲裁邏輯（`tests/`），其餘依改動範圍手動驗：
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
-| `lib/aigw/` | 排隊測試 |
-| `worker.py`、`vision.py`、`engine.py` | 每個模型各打一張（`smoke.py 8001` 涵蓋 `apple-vision` 與 `hybrid-ocr`）；併發改動另照上一節 |
-| 排版順序、併框、裁切 | 用有標準答案的影像重量[OCR 實測](ocr-evaluation.md)的數字 |
+| `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
+| `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
+| 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
 | `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經代理呼叫得通 |
 | `scripts/` | `bash -n` 檢查語法，再實際跑該腳本 |
 
@@ -76,9 +76,9 @@ scripts/backup.sh && scripts/setup.sh
 
 `setup.sh` 會擋掉沒附 Admin UI 的版本。啟動閘道時資料表遷移自動套用，確認能啟動後提交推送。
 
-## 升級 SikaDeer-OCR
+## 升級 OCR 模型
 
-函式庫版本在 `services/ocr/pyproject.toml` 的 `rev`，權重版本在[部署指令](deploy-server.md#6-下載-sikadeer-ocr-權重)的 `--revision`，兩者分開釘。權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
+函式庫版本是 `services/ocr/pyproject.toml` 裡兩個 `rev`；PP-OCRv6 與 Flash 的權重版本和雜湊在 `services/ocr/fetch.sh`；完整版權重版本在[部署指令](deploy-server.md#6-下載-sikadeer-權重)的 `--revision`。完整版權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
 
 ```bash
 uv lock --project services/ocr

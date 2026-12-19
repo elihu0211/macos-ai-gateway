@@ -11,6 +11,9 @@ pg_isready -q || die "PostgreSQL does not answer on port $PGPORT (brew services 
 
 echo "== installing dependencies from the lockfiles"
 for name in $(services); do uv sync --locked --project "services/$name"; done
+for name in $(services); do
+  [ ! -x "services/$name/fetch.sh" ] || "services/$name/fetch.sh"
+done
 uv sync --locked --project gateway
 
 site="$(gateway/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"

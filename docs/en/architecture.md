@@ -21,8 +21,9 @@ flowchart LR
   end
   subgraph sv["OCR service, port 8001, loopback only"]
     W["HTTP, limits, queues"]
-    V["Vision processes × N<br/>Apple Vision"]
-    M["Model processes × N<br/>SikaDeer-OCR"]
+    F["fast × N<br/>Apple Vision, PP-OCRv6"]
+    R["dual × N<br/>PP-OCRv6 + SikaDeer-Flash"]
+    U1["full × 1<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>keys, models, usage")]
   C --> E --> L
@@ -30,8 +31,9 @@ flowchart LR
   L --> D
   U --> D
   L --> W
-  W -->|"apple-vision, hybrid-ocr line boxes"| V
-  W -->|"sikadeer-ocr, hybrid-ocr lines"| M
+  W -->|"apple-vision, pp-ocr"| F
+  W -->|"hybrid-ocr"| R
+  W -->|"disputed lines, sikadeer-ocr, markdown / json / kv"| U1
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
@@ -42,8 +44,9 @@ Only the gateway faces callers. Services have no authentication and are protecte
 | :--- | :--- | :--- | :--- |
 | LiteLLM Proxy | Keys, permissions, usage, Admin UI | Inference | `gateway/` |
 | Service front end | HTTP, size limits, admission, queues, supervising workers | Recognition | `services/ocr/worker.py`, `lib/aigw/queueing.py` |
-| Vision processes | Decode images, run Apple Vision, order lines | HTTP | `services/ocr/vision.py` |
-| Model processes | Each holds one SikaDeer-OCR | HTTP | `services/ocr/engine.py` |
+| `fast` processes | Decode images, Apple Vision, PP-OCRv6 | HTTP | `services/ocr/jobs.py`, `vision.py` |
+| `dual` processes | Preprocess, detect, both CTC readers, arbitration | HTTP, language model | `services/ocr/src/pipeline/` |
+| `full` process | Third reading of disputed lines, structured tasks | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
 ```text
@@ -105,41 +108,42 @@ config:
 ---
 sequenceDiagram
   autonumber
-  participant C as Client
+  participant C as Caller
   participant L as Gateway
   participant S as OCR service
-  participant V as Vision process
-  participant M as Model process
+  participant D as dual process
+  participant F as full process
   C->>L: Image (data URI) and virtual key
   L->>L: Check key and model access
-  L->>S: Forward request
-  alt A place is free in both queues
-    S->>V: Image
-    V-->>S: Line crops
-    S->>M: Crops, merged with other waiting requests
-    M-->>S: Text and agreement per line
+  L->>S: Forward
+  alt a queue place is free
+    S->>D: Image
+    D-->>S: Both readings and arbitration per line, crops of disputed lines
+    opt there are disputed lines and the full queue has room
+      S->>F: Disputed crops, merged with other requests
+      F-->>S: Decoder readings
+    end
     S-->>L: Result in reading order
     L-->>C: OpenAI-format reply
-  else A queue is full
+  else queue full
     S-->>L: 429
     L-->>C: 429
     Note over C: The OpenAI SDK backs off and retries
   end
 ```
 
-The gateway records status and duration, never content. If the database is unreachable, the key check fails and the gateway answers 503 instead of letting the request through.
 
 ## Design decisions
 
-Why OCR has three models is covered in [Choosing a model](ocr-models.md).
+Why the OCR pipeline is split this way is in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Traditional Chinese); which model to use is in [Choosing a model](ocr-models.md).
 
 ### Queueing
 
 - **Admission first.** A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
-- **Two lanes.** Vision jobs and model jobs queue separately, so a slow handwritten page does not block a printed one.
+- **Three pools.** Quick work, dual reads and the full model queue separately, so slow decoding does not hold up printed pages. If `full` is busy or its process dies, `hybrid-ocr` returns the dual read with its marks instead of an error.
 - **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or an out-of-memory kill takes down one job; that process is replaced and the HTTP service keeps answering.
 - **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
-- **Merging.** Line crops of `hybrid-ocr` requests that are waiting together go to the model in one call, up to `OCR_BATCH_LINES`. Whole images are not merged. With the real weights a merged line took 248 ms against 377 ms one at a time (M4 Pro, checked 2026-12).
+- **Merging.** Disputed lines that are waiting together go to the decoder in one call, up to `OCR_BATCH_LINES`; crops of the same size share a batch.
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
 
 ### Processes, not threads
@@ -156,28 +160,13 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
-### BF16 on the Apple GPU
+### Inference on the CPU
 
-The SikaDeer-OCR library runs BF16 only on CUDA, which leaves a Mac in FP32. The model processes load the weights in BF16 and run under MPS autocast (M4 Pro, synthetic Traditional Chinese, checked 2026-12):
+The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
 
-| 48 lines and 4 pages | FP32 | BF16 |
-| :--- | :--- | :--- |
-| Seconds per 8-line page | 5.0 | 2.8 |
-| GPU memory | 7.3 GB | 4.5 GB |
-| Character errors on the pages | 1.1% | 0.9% |
+### Memory: size for the peak
 
-### Memory: sized for the peak
-
-Model processes default to `(physical memory in GB − 16) ÷ 10`, between 1 and 4. One peaks around 5.5 GB (checked 2026-12). On a 48 GB machine:
-
-| Use | Approximate memory |
-| :--- | :--- |
-| 3 model processes | 17 GB |
-| Vision processes (about 0.5 GB each) | 3 GB |
-| LiteLLM gateway | 1.5 GB |
-| System, PostgreSQL and headroom | about 26 GB left |
-
-All model processes share one GPU, so throughput grows far less than the process count. With the real weights on a 24 GB M4 Pro, two processes served 22% to 24% more images per minute than one; three and four have not been measured. Raise `OCR_WORKERS` only after a [load test](operations.md#tune-concurrency) on the deployment machine.
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB, about 16 GB in total; a 48 GB machine keeps about 30 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 

@@ -53,7 +53,7 @@ flowchart TB
 
 ## 調整併發
 
-用自己的實際影像壓測。一次改一個設定（`apple-vision` 改 `OCR_VISION_WORKERS`，SikaDeer 模型改 `OCR_WORKERS`），重啟後再跑一次：
+用自己的實際影像壓測。一次改一個設定（`apple-vision`、`pp-ocr` 改 `OCR_FAST_WORKERS`，`hybrid-ocr` 改 `OCR_DUAL_WORKERS`），重啟後再跑一次：
 
 ```bash
 read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
@@ -73,7 +73,7 @@ uv run --project services/ocr --group client python services/ocr/bench.py hybrid
 footprint $(pgrep -f spawn_main) | grep phys_footprint
 ```
 
-每個程序各載一份引擎，留意總量。超過「程序數加佇列」的請求會收到 429：`apple-vision` 是 `OCR_VISION_WORKERS + OCR_VISION_QUEUE`，SikaDeer 模型是 `OCR_WORKERS + OCR_QUEUE`。
+每個程序各載一份引擎，留意總量。超過「程序數加佇列」的請求會收到 429，三個行程池各算各的；`full` 固定一個程序。
 
 ## 改用個人管理員帳號
 
@@ -136,7 +136,7 @@ scripts/service.sh install
 read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-3. 執行 `scripts/setup.sh`，複製舊機器的備份檔、`models/sikadeer-ocr` 與 `settings.env`。
+3. 執行 `scripts/setup.sh`，複製舊機器的備份檔、`models/` 與 `settings.env`。
 4. 照[還原資料庫](#還原資料庫)匯入。虛擬金鑰、使用者與用量隨資料庫帶過去；`admin` 密碼是新機器產生的。
 
 ## 升級相依

@@ -1,4 +1,4 @@
-"""Image decoding and Apple Vision. Runs in the Vision processes (and decodes for the model path).
+"""Image decoding and Apple Vision (bound to the CPU). Runs in the worker processes.
 
 Vision serialises its work inside a process, so throughput comes from running several processes:
 four recognise about three times as many pages as one.
@@ -9,7 +9,6 @@ import contextlib
 import io
 import os
 
-import numpy as np
 import objc
 import Quartz
 import Vision
@@ -17,11 +16,10 @@ from Foundation import NSData
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from aigw.queueing import Rejected
+from pipeline.layout import reading_order
 
 LANGUAGES = os.environ.get("OCR_LANGUAGES", "zh-Hant,en-US").split(",")
 MAX_PIXELS = int(os.environ.get("OCR_MAX_MEGAPIXELS") or 50) * 1_000_000
-CROP_PAD = 0.18
-ROW_GAP = 0.6
 SRGB = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
 
 
@@ -45,24 +43,16 @@ def decode_image(url: str) -> Image.Image:
         return ImageOps.exif_transpose(image).convert("RGB")
 
 
-def is_column(line):
-    """A column of vertical text: tall, and more than one character (a single narrow glyph is tall too)."""
-    x0, y0, x1, y1 = line["bbox"]
-    return y1 - y0 > 1.5 * (x1 - x0) and len(line["text"]) > 1
-
-
-def reading_order(lines):
-    """Mostly columns: right to left. Otherwise rows top to bottom, left to right within a row."""
-    if sum(map(is_column, lines)) * 2 > len(lines):
-        return sorted(lines, key=lambda l: -l["bbox"][0])
-    rows = []
-    for line in sorted(lines, key=lambda l: (l["bbox"][1] + l["bbox"][3]) / 2):
-        center = (line["bbox"][1] + line["bbox"][3]) / 2
-        if rows and rows[-1][0]["bbox"][1] <= center <= rows[-1][0]["bbox"][3]:
-            rows[-1].append(line)
-        else:
-            rows.append([line])
-    return [line for row in rows for line in sorted(row, key=lambda l: l["bbox"][0])]
+def bind_to_cpu(request):
+    """Run recognition on the CPU instead of letting Vision pick the Neural Engine or the GPU."""
+    devices, error = request.supportedComputeStageDevicesAndReturnError_(None)
+    if error:
+        raise RuntimeError(f"Apple Vision has no compute device list: {error}")
+    for stage, available in devices.items():
+        cpu = next((d for d in available if type(d).__name__ == "MLCPUComputeDevice"), None)
+        if cpu is None:
+            raise RuntimeError(f"Apple Vision cannot run stage {stage} on the CPU")
+        request.setComputeDevice_forComputeStage_(cpu, stage)
 
 
 def vision_lines(image: Image.Image):
@@ -80,6 +70,7 @@ def vision_lines(image: Image.Image):
         request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
         request.setRecognitionLanguages_(LANGUAGES)
         request.setUsesLanguageCorrection_(True)
+        bind_to_cpu(request)
         handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(picture, None)
         ok, error = handler.performRequests_error_([request], None)
         if not ok:
@@ -98,24 +89,6 @@ def vision_lines(image: Image.Image):
     return reading_order(lines)
 
 
-def merge_rows(lines):
-    """Vision often splits one handwritten line into several boxes; join neighbours on the same row."""
-    merged = []
-    for line in lines:
-        if merged:
-            a, b = merged[-1]["bbox"], line["bbox"]
-            heights = (a[3] - a[1], b[3] - b[1])
-            overlap = min(a[3], b[3]) - max(a[1], b[1])
-            upright = not (is_column(merged[-1]) or is_column(line))
-            if upright and b[0] >= a[0] and overlap > 0.5 * min(heights) and b[0] - a[2] < ROW_GAP * max(heights):
-                merged[-1] = {"text": merged[-1]["text"] + line["text"],
-                              "confidence": min(merged[-1]["confidence"], line["confidence"]),
-                              "bbox": [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]}
-                continue
-        merged.append(line)
-    return merged
-
-
 # Jobs: what the worker processes run. Arguments and results cross process boundaries.
 
 def warm():
@@ -128,28 +101,3 @@ def recognise(url):
     image = decode_image(url)
     lines = vision_lines(image)
     return image.size, {"text": "\n".join(l["text"] for l in lines), "lines": lines}
-
-
-def find_lines(url):
-    """First half of hybrid-ocr: (size, lines, [(crop, vertical)], page).
-
-    Only the crops travel on, so the full page is freed while the request waits for the model.
-    `page` is set only when no line was found, for the whole-image fallback.
-    """
-    image = decode_image(url)
-    lines = merge_rows(vision_lines(image))
-    width, height = image.size
-    pixels = np.asarray(image)
-    crops = []
-    for line in lines:
-        x0, y0, x1, y1 = line["bbox"]
-        pad = int(min(x1 - x0, y1 - y0) * CROP_PAD)
-        crop = pixels[max(0, y0 - pad):min(height, y1 + pad), max(0, x0 - pad):min(width, x1 + pad)]
-        crops.append((crop.copy(), is_column(line)))
-    return image.size, lines, crops, None if lines else pixels
-
-
-def load_page(url):
-    """sikadeer-ocr: (size, pixels)."""
-    image = decode_image(url)
-    return image.size, np.asarray(image)

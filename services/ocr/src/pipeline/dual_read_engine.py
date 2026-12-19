@@ -1,0 +1,145 @@
+"""Stage 3 and the main line: prepare, detect, read every line twice in parallel, arbitrate, and send
+only the disputed lines to a third reader.
+
+One engine lives in each worker process. The two CTC readers run on the CPU.
+"""
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+from config import Config
+from pipeline.arbiter import REVIEW, Arbitrator, apply_third_readings, finalise, load_common_characters
+from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
+from pipeline.layout import reading_order
+from pipeline.preprocessor import PreparedPage, prepare
+from recognizers.base import LineRead
+from recognizers.ppocr_v6_reader import PPOCRv6Reader
+
+# crops -> the decoder's text for each, "" where it has none
+ThirdReader = Callable[[list[np.ndarray]], list[str]]
+
+
+@dataclass
+class Segmented:
+    page: PreparedPage
+    polygons: list[np.ndarray]
+    crops: list[np.ndarray]
+    vertical: list[bool]
+
+
+class DualReadEngine:
+    def __init__(self, config: Config, third_reader: ThirdReader | None = None):
+        self.third_reader = third_reader
+        self.config = config
+        recognizer = config.recognizer
+        ppocr = config.models.ppocr
+        self.detector = TextDetector(ppocr / "det", config.detector, config.cpu.det_threads)
+        self.reader_a = PPOCRv6Reader(ppocr / "rec", config.cpu.reader_a_threads, recognizer.a_height,
+                                      recognizer.a_max_ratio, recognizer.a_batch)
+        self.arbitrate = Arbitrator(config.arbiter, load_common_characters(config.models.common_chars))
+        self.parallel = ThreadPoolExecutor(1, thread_name_prefix="reader-a")
+        self._reader_b = None
+
+    @property
+    def reader_b(self):
+        """Loaded on first use: processes that only run PP-OCRv6 never import PyTorch."""
+        if self._reader_b is None:
+            from recognizers.sikadeer_flash_reader import SikaDeerFlashReader
+
+            recognizer = self.config.recognizer
+            self._reader_b = SikaDeerFlashReader(self.config.models.sikadeer, self.config.cpu.reader_b_threads,
+                                                 recognizer.b_backend, recognizer.b_height, recognizer.b_max_ratio,
+                                                 recognizer.b_batch)
+        return self._reader_b
+
+    def segment(self, image: np.ndarray) -> Segmented:
+        """RGB page -> straightened line crops; boxes with nothing written in them are dropped."""
+        page = prepare(image, self.config.preprocess)
+        polygons, crops = [], []
+        for polygon in self.detector(page.image):
+            crop = crop_line(page.image, polygon)
+            if not is_blank(crop):
+                polygons.append(polygon)
+                crops.append(crop)
+        return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops])
+
+    def _read_a(self, segmented: Segmented) -> list[LineRead]:
+        # PP-OCRv6 reads left to right only, so a column is turned on its side
+        return self.reader_a.read([np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)])
+
+    @staticmethod
+    def _place(segmented: Segmented, index: int, line: dict) -> dict:
+        polygon = segmented.polygons[index]
+        low, high = polygon.min(0), polygon.max(0)
+        line["bbox"] = [float(low[0]), float(low[1]), float(high[0]), float(high[1])]
+        line["polygon"] = polygon
+        line["vertical"] = segmented.vertical[index]
+        return line
+
+    @staticmethod
+    def _finish(segmented: Segmented, lines: list[dict], shape: tuple[int, ...]) -> list[dict]:
+        """Reading order on the straightened page, coordinates on the original image."""
+        lines = reading_order(lines)
+        limit = np.array([shape[1], shape[0]])
+        for line in lines:
+            points = np.clip(segmented.page.original_points(line.pop("polygon")), 0, limit)
+            line["polygon"] = [[round(float(x)), round(float(y))] for x, y in points]
+            line["bbox"] = [*(int(v) for v in points.min(0)), *(int(round(v)) for v in points.max(0))]
+        return lines
+
+    def read_single(self, image: np.ndarray) -> dict:
+        """PP-OCRv6 alone: fast, no second opinion."""
+        segmented = self.segment(image)
+        lines = [self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
+                 for i, read in enumerate(self._read_a(segmented)) if read.text.strip()]
+        lines = self._finish(segmented, lines, image.shape)
+        return {"text": "\n".join(line["text"] for line in lines), "lines": lines,
+                "skew_degrees": round(segmented.page.angle, 1)}
+
+    def first_pass(self, image: np.ndarray) -> tuple[dict, list[np.ndarray]]:
+        """Both CTC readers and arbitration. Also returns the crops of the lines that are still disputed;
+        pass their third readings to apply_third_readings(), or call finalise() if there is no third reader."""
+        reader_b = self.reader_b
+        clock = [time.perf_counter()]
+        segmented = self.segment(image)
+        clock.append(time.perf_counter())
+        future = self.parallel.submit(self._read_a, segmented)
+        second = reader_b.read(segmented.crops, segmented.vertical)
+        first = future.result()
+        clock.append(time.perf_counter())
+
+        lines = []
+        for i, (a, b) in enumerate(zip(first, second)):
+            if not a.text.strip() and not b.text.strip():
+                continue
+            verdict = self.arbitrate(a, b)
+            readings = {reader.name: {"text": read.text, "confidence": round(read.confidence, 3),
+                                      "uncertain": read.uncertain(self.config.arbiter.uncertain_below)}
+                        for reader, read in ((self.reader_a, a), (reader_b, b))}
+            lines.append(self._place(segmented, i, {
+                "text": verdict.text, "marked": verdict.marked, "status": verdict.status,
+                "confidence": round(verdict.confidence, 3), "agreement": round(verdict.agreement, 3),
+                "differences": [asdict(d) for d in verdict.differences], "readings": readings,
+                "verdict": verdict, "crop": segmented.crops[i]}))
+        lines = self._finish(segmented, lines, image.shape)
+        crops = [line["crop"] for line in lines if line["status"] == REVIEW]
+        for line in lines:
+            del line["crop"]
+        result = {"lines": lines, "skew_degrees": round(segmented.page.angle, 1),
+                  "timings": {"segment": round(clock[1] - clock[0], 3), "read": round(clock[2] - clock[1], 3)}}
+        return result, crops
+
+    def read(self, image: np.ndarray) -> dict:
+        """The whole cascade in one process."""
+        result, crops = self.first_pass(image)
+        if self.third_reader is None or not crops:
+            return finalise(result)
+        started = time.perf_counter()
+        result = apply_third_readings(result, self.third_reader(crops))
+        result["timings"]["third"] = round(time.perf_counter() - started, 3)
+        return result

@@ -1,0 +1,58 @@
+"""The full SikaDeer-OCR: vision encoder, projector and Barbet 1B decoder.
+
+It generates text token by token, so it can write what a sentence ought to say instead of what is on
+the paper. The cascade therefore gives it only the lines the CTC readers dispute, and marks its
+reading unless one of them agrees. Page-level reading is for layout and field extraction.
+"""
+from __future__ import annotations
+
+import contextlib
+from pathlib import Path
+
+import numpy as np
+import torch
+from sikadeer_ocr import load, read
+from sikadeer_ocr.infer import llm_read
+
+DEVICES = ("auto", "cpu", "mps")
+
+
+class SikaDeerFullReader:
+    name = "sikadeer_full"
+
+    def __init__(self, folder: Path, device: str = "cpu", threads: int = 8):
+        if device not in DEVICES:
+            raise ValueError(f"full.device must be one of {', '.join(DEVICES)}")
+        if device == "auto":
+            device = "mps" if torch.backends.mps.is_available() else "cpu"
+        self.device = device
+        if device == "cpu":
+            torch.set_num_threads(threads)
+        # on the Apple GPU BF16 needs less memory and time than FP32; on the CPU it is the other way round
+        self.dtype = torch.bfloat16 if device == "mps" else torch.float32
+        self.model, self.charset = load(str(folder), device=device, dtype=self.dtype)
+
+    def _precision(self):
+        """Images arrive as FP32, so BF16 weights need autocast around every model call."""
+        return torch.autocast("mps", dtype=self.dtype) if self.device == "mps" else contextlib.nullcontext()
+
+    def read_lines(self, crops: list[np.ndarray]) -> list[str]:
+        """Third reader for disputed line crops; crops of the same size share a batch.
+        "" where the decoder ran into its limit or looped."""
+        with self._precision():
+            results = llm_read(self.model, [np.ascontiguousarray(crop) for crop in crops], "text")
+        return [text.strip() if info["stop"] == "eos" else "" for text, info in results]
+
+    def read(self, image: np.ndarray, task: str = "text") -> dict:
+        """RGB page -> {text, stop, status?}."""
+        with self._precision():
+            if task == "text":
+                # not read(task="text"): on white paper it re-checks line by line and splits widely
+                # spaced handwriting into single characters
+                text, info = llm_read(self.model, [image], "text")[0]
+                return {"text": text, "stop": info["stop"]}
+            result = read(self.model, self.charset, image, task=task)
+        output = {"text": result.get("marked") or result["text"], "stop": result["stop"]}
+        if "status" in result:
+            output["status"] = result["status"]
+        return output

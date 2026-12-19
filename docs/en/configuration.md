@@ -29,16 +29,16 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 
 | Name | Default | Effect |
 | :--- | :--- | :--- |
-| `OCR_WORKERS` | `(GB − 16) ÷ 10`, 1 to 4 | Model processes |
-| `OCR_QUEUE` | 32 | Model jobs that may wait |
-| `OCR_VISION_WORKERS` | Half the performance cores, 1 to 8 | Apple Vision processes |
-| `OCR_VISION_QUEUE` | 64 | Vision jobs that may wait |
-| `OCR_BATCH_LINES` | 32 | Line crops merged into one model call; 0 turns merging off |
+| `OCR_FAST_WORKERS` | Half the performance cores, 1 to 8 | Apple Vision and PP-OCRv6 processes |
+| `OCR_DUAL_WORKERS` | Performance cores ÷ 4 | Dual-read processes |
+| `OCR_QUEUE_FAST`, `OCR_QUEUE_DUAL`, `OCR_QUEUE_FULL` | 64, 32, 16 | Jobs that may wait for each pool |
+| `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order |
-| `SIKADEER_MODEL_DIR` | `models/sikadeer-ocr` | Where the weights are |
+| `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR` | Under `models/` | Where the weights are |
+| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used |
 
 ## Files shared by all machines
 
@@ -63,6 +63,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
 | `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
+| `services/ocr/fetch.sh` | Downloads PP-OCRv6 and SikaDeer-Flash at pinned revisions and checks their hashes; `setup.sh` calls it |
 | `services/ocr/bench.py` | Load test: `bench.py <model> <images>... -c concurrency -n requests` |
 | `services/ocr/client.py` | Example client: `client.py <model> <image or PDF> [task]` |
 

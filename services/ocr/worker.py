@@ -1,12 +1,19 @@
-"""OCR service with an OpenAI-compatible interface: apple-vision, sikadeer-ocr, hybrid-ocr.
+"""OCR service with an OpenAI-compatible interface: apple-vision, pp-ocr, hybrid-ocr, sikadeer-ocr.
 
-This process only speaks HTTP and queues. Apple Vision and SikaDeer-OCR each run in their own pool
-of processes, so fast and slow work do not wait for each other. A request takes its places before any
-pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
+This process only speaks HTTP, queues and arbitrates. Three pools of worker processes do the reading,
+so that quick work never waits behind slow work:
+
+  fast  Apple Vision and PP-OCRv6
+  dual  PP-OCRv6 + SikaDeer-Flash-OCR on every line
+  full  the whole SikaDeer-OCR: disputed lines of hybrid-ocr, and whole pages for sikadeer-ocr
+
+A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once
+instead of doing work it will throw away.
 """
 import asyncio
 import json
 import os
+import subprocess
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -15,25 +22,36 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
-from sikadeer_ocr.infer import mark
 
-import engine
+import jobs
 import vision
 from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from pipeline.arbiter import apply_third_readings, finalise
 
 
 def setting(name, default):
     return int(os.environ.get(name) or default)
 
 
-MODELS = ("apple-vision", "sikadeer-ocr", "hybrid-ocr")
-# model processes (one copy of the model each) and jobs that may wait for them
-WORKERS = setting("OCR_WORKERS", 1)
-QUEUE = setting("OCR_QUEUE", 32)
-# Apple Vision processes (about 0.5 GB each) and jobs that may wait for them
-VISION_WORKERS = setting("OCR_VISION_WORKERS", 2)
-VISION_QUEUE = setting("OCR_VISION_QUEUE", 64)
-# line crops from waiting hybrid-ocr requests merged into one model call; 0 turns merging off
+def performance_cores():
+    try:
+        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
+        return int(out.stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return os.cpu_count() or 4
+
+
+config = jobs.config
+CORES = performance_cores()
+MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr")
+# processes per pool, and jobs that may wait for each
+WORKERS = {
+    "fast": config.cpu.fast_workers or min(8, max(1, CORES // 2)),
+    "dual": config.cpu.dual_workers or max(1, CORES // 4),
+    "full": 1,  # one copy of the large model; line crops of waiting requests are merged into its calls
+}
+QUEUES = {"fast": setting("OCR_QUEUE_FAST", 64), "dual": setting("OCR_QUEUE_DUAL", 32), "full": setting("OCR_QUEUE_FULL", 16)}
+# disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
 BATCH_LINES = setting("OCR_BATCH_LINES", 32)
 JOB_TIMEOUT = setting("OCR_JOB_TIMEOUT", 300)
 MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
@@ -46,44 +64,45 @@ async def submit(pool, function, payload, request, batch=False):
     async def wanted():
         return not await request.is_disconnected()
 
-    return await state[pool].run(function, payload, batch=batch, wanted=wanted)
+    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted)
 
 
-async def read_page(function, payload, request, batch=False):
-    if not os.path.isdir(engine.MODEL_DIR):
-        raise HTTPException(503, f"model weights not found in {engine.MODEL_DIR}")
-    return await submit("model_pool", function, payload, request, batch)
+def require(*models):
+    for name in models:
+        if not jobs.present(name):
+            where = {"ppocr": config.models.ppocr, "flash": config.models.sikadeer, "full": config.models.sikadeer_full}[name]
+            raise HTTPException(503, f"model files missing in {where}; see scripts/setup.sh")
 
 
-async def run_apple_vision(url, request):
-    with state["vision"].admit():
-        return await submit("vision_pool", vision.recognise, url, request)
+async def run_fast(function, url, request):
+    with state["lanes"]["fast"].admit():
+        return await submit("fast", function, url, request)
 
 
-async def run_sikadeer(url, request, task):
-    with state["model"].admit():
-        size, pixels = await asyncio.to_thread(vision.load_page, url)
-        return size, await read_page(engine.read_image, (pixels, task), request)
+async def run_full(url, task, request):
+    require("full")
+    with state["lanes"]["full"].admit():
+        return await submit("full", jobs.read_page, (url, task), request)
 
 
 async def run_hybrid(url, request):
-    """Apple Vision only finds where the lines are; SikaDeer-OCR re-reads each at full resolution."""
-    with state["model"].admit():
-        with state["vision"].admit():
-            size, lines, crops, page = await submit("vision_pool", vision.find_lines, url, request)
-        if not lines:
-            result = await read_page(engine.read_image, (page, "text"), request)
-            return size, {**result, "fallback": "whole-image"}
-        readings = await read_page(engine.read_crops, crops, request, batch=True)
-    for line, reading in zip(lines, readings):
-        line["vision_text"] = line["text"]
-        line["text"] = reading["text"]
-        line["marked"] = mark(reading["text"], reading["uncertain"])
-        line["agreement"] = round(reading["agreement"], 3)
-        line["stop"] = reading["stop"]
-    stops = {l["stop"] for l in lines}
-    stop = "loop" if "loop" in stops else "cap" if "cap" in stops else "eos"
-    return size, {"text": "\n".join(l["marked"] for l in lines), "stop": stop, "lines": lines}
+    """Both CTC readers on every line; the disputed lines then go to the decoder of the full model."""
+    require("ppocr", "flash")
+    with state["lanes"]["dual"].admit():
+        size, result, crops = await submit("dual", jobs.first_pass, url, request)
+    escalated = 0
+    if crops and config.full.escalate and jobs.present("full"):
+        try:
+            with state["lanes"]["full"].admit():
+                readings = await submit("full", jobs.read_disputed, crops, request, batch=True)
+        except (Overloaded, WorkerFailed):
+            pass  # the dual read is complete on its own: the disputed lines simply stay marked
+        else:
+            escalated = len(readings)
+            result = apply_third_readings(result, readings)
+    result = finalise(result)
+    result["escalated"] = escalated
+    return size, result
 
 
 class Part(BaseModel):
@@ -106,6 +125,7 @@ class ChatRequest(BaseModel):
     messages: list[Message]
     stream: bool = False
     response_format: ResponseFormat | None = None
+    # markdown, json and kv need layout or field extraction: they go to the full model
     task: Literal["text", "markdown", "json", "kv"] = "text"
 
 
@@ -131,15 +151,16 @@ async def read_request(request: Request) -> ChatRequest:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    present = os.path.isdir(engine.MODEL_DIR)
-    state["vision"] = Lane(VISION_WORKERS, VISION_QUEUE)
-    state["model"] = Lane(WORKERS, QUEUE)
-    state["vision_pool"] = WorkerPool(VISION_WORKERS, vision.warm, timeout=JOB_TIMEOUT, record=state["vision"].record)
-    state["model_pool"] = WorkerPool(WORKERS, engine.preload if present else None, BATCH_LINES, JOB_TIMEOUT,
-                                     record=state["model"].record)
+    state["lanes"] = {name: Lane(WORKERS[name], QUEUES[name]) for name in WORKERS}
+    warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
+    state["pools"] = {
+        name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
+                         record=state["lanes"][name].record)
+        for name in WORKERS
+    }
     yield
-    await state["vision_pool"].close()
-    await state["model_pool"].close()
+    for pool in state["pools"].values():
+        await pool.close()
 
 
 app = FastAPI(title="ocr-service", lifespan=lifespan)
@@ -178,11 +199,11 @@ def abandoned(_: Request, __: Abandoned):
 
 @app.get("/health")
 async def health():
-    pools = {"vision": state["vision_pool"].state(), "model": state["model_pool"].state()}
+    pools = {name: pool.state() for name, pool in state["pools"].items()}
     failed = "failed" in pools.values()
     body = {"status": "failed" if failed else "ok", **pools,
-            "lanes": {"vision": state["vision"].stats(), "model": state["model"].stats()},
-            "merged_jobs": state["model_pool"].merged}
+            "lanes": {name: lane.stats() for name, lane in state["lanes"].items()},
+            "merged_jobs": state["pools"]["full"].merged}
     return JSONResponse(body, status_code=503 if failed else 200)
 
 
@@ -208,10 +229,15 @@ async def chat_completions(request: Request):
         raise HTTPException(400, f"exactly one image per request, got {len(urls)}")
 
     started = time.perf_counter()
+    if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr"):
+        raise HTTPException(400, f"{name} only reads text; use hybrid-ocr or sikadeer-ocr for task {body.task}")
     if name == "apple-vision":
-        (width, height), result = await run_apple_vision(urls[0], request)
-    elif name == "sikadeer-ocr":
-        (width, height), result = await run_sikadeer(urls[0], request, body.task)
+        (width, height), result = await run_fast(vision.recognise, urls[0], request)
+    elif name == "pp-ocr":
+        require("ppocr")
+        (width, height), result = await run_fast(jobs.pp_ocr, urls[0], request)
+    elif name == "sikadeer-ocr" or body.task != "text":
+        (width, height), result = await run_full(urls[0], body.task, request)
     else:
         (width, height), result = await run_hybrid(urls[0], request)
     result.update(engine=name, width=width, height=height, seconds=round(time.perf_counter() - started, 3))

@@ -2,21 +2,32 @@
 
 **English** · [繁體中文](../zh-TW/ocr-evaluation.md)
 
-Character error rate (CER, lower is better) of the three models on different layouts; in brackets, images read without a single error. Checked 2026-12. How models are chosen is in [Choosing a model](ocr-models.md).
+Character error rate (CER, lower is better) of each model by layout. Measured on an M4 Pro, checked 2026-12. The architectures that were compared are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據) (Traditional Chinese).
 
-| Images | `apple-vision` | `sikadeer-ocr` | `hybrid-ocr` |
-| :--- | :--- | :--- | :--- |
-| Handwritten lines and short notes | 8.3% (69/126) | **0.0% (126/126)** | **0.0% (126/126)** |
-| Handwritten vertical, two columns | 43.7% (1/8) | **0.0% (8/8)** | **0.0% (8/8)** |
-| Very widely spaced, photographed | 24.6% (4/20) | **0.0% (20/20)** | 15.7% (8/20) |
-| Dense handwritten page | 8.0% (0/4) | 1.8% (2/4) | **0.2% (2/4)** |
-| Handwritten filled form | 5.6% (0/12) | 15.7% (0/12) | **0.0% (12/12)** |
-| Dense printed A4 | 0.6% (0/1) | 17.1% (0/1) | **0.0% (1/1)** |
+| Images (count) | `apple-vision` | `pp-ocr` | `sikadeer-ocr` (`text`) | `hybrid-ocr` |
+| :--- | ---: | ---: | ---: | ---: |
+| Handwritten lines (30) | 12.3% | 1.4% | **0.0%** | **0.0%** |
+| Handwritten vertical (8) | 100% | 1.0% | **0.0%** | **0.0%** |
+| Chinese typefaces (24) | 0.6% | **0.0%** | 0.6% | 0.3% |
+| Printed pages (4) | 0.4% | **0.0%** | 0.9% | 0.9% |
+| Touching characters (16) | 61.4% | 31.5% | **25.4%** | 27.4% |
+| Low resolution (16) | 14.9% | 4.6% | **0.0%** | 0.5% |
+| Print and handwriting (3) | 6.2% | 1.1% | 1.1% | **0.4%** |
+| Form field values (36) | 30 | 33 | 7 | **36** |
+| Stamped form field values (36) | 23 | 27 | 2 | **30** |
+
+The two form rows count the values found, so higher is better.
 
 ## Method
 
-The test images were assembled from the public [Traditional Chinese handwriting character set](https://github.com/AI-FREE-Team/Traditional-Chinese-Handwriting-Dataset) (CC BY-NC-SA 4.0, not included here) into lines, columns, forms and pages with known answers. "Photographed" means simulated tilt, uneven light, blur, noise and JPEG compression.
+113 images. Handwriting is composed from a public [Traditional Chinese handwritten character set](https://github.com/AI-FREE-Team/Traditional-Chinese-Handwriting-Dataset) (CC BY-NC-SA 4.0, not included here) into lines, columns, forms and pages with known text. Photos are simulated with tilt, uneven light, blur, noise and JPEG compression. "Touching characters" overlap each other, the closest thing to joined-up writing in the set.
 
-## Limits of these numbers
+## What these numbers do not say
 
-**They do not represent your documents.** Assembled characters have no cursive strokes, layouts and wording are synthetic, and the routing rules and code fixes were tuned on the same kind of samples. Vertical text was only tested as short handwritten columns. Test with your own samples before using it on real data.
+**They are not the accuracy on your documents**: composed characters have no joined strokes, layouts and sentences are synthetic, and the arbitration thresholds were chosen on the same images. Measure your own samples before relying on the output:
+
+```bash
+services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-page
+```
+
+`labels.jsonl` has one image per line: `{"image": "page.png", "text": "the full ground truth"}`.

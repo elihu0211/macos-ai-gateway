@@ -1,0 +1,59 @@
+#!/bin/bash
+# Model files this service needs, pinned to a revision and checked by hash.
+#   PP-OCRv6 medium             public, Apache 2.0, about 140 MB
+#   SikaDeer-Flash-OCR (int8)   gated, Apache 2.0, about 130 MB: needs a Hugging Face token with access
+#   SikaDeer-OCR (full, 2.3 GB) gated, downloaded by hand: see docs/en/getting-started.md
+# FETCH_TRAINING=1 also fetches the FP32 Flash weights (380 MB) that trainer_ctc.py needs.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+target="${PPOCR_MODEL_DIR:-models/pp-ocrv6}"
+
+get() { # <repository> <revision> <file> <sha256> <path>
+  if [ -f "$5" ] && echo "$4  $5" | shasum -a 256 -c - >/dev/null 2>&1; then return; fi
+  mkdir -p "$(dirname "$5")"
+  echo "downloading $1/$3"
+  curl -fsSL --retry 5 -o "$5.part" "https://huggingface.co/$1/resolve/$2/$3"
+  echo "$4  $5.part" | shasum -a 256 -c - >/dev/null || { echo "checksum mismatch: $1/$3" >&2; exit 1; }
+  mv "$5.part" "$5"
+}
+
+det=PaddlePaddle/PP-OCRv6_medium_det_onnx
+det_rev=61323801669c338b7891481ec7bac61ce31b576a
+rec=PaddlePaddle/PP-OCRv6_medium_rec_onnx
+rec_rev=50c7eacafc52fa7bcf4194e8cd08e46f8558504b
+
+get "$det" "$det_rev" inference.onnx eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1 "$target/det/inference.onnx"
+get "$det" "$det_rev" inference.yml 7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871 "$target/det/inference.yml"
+get "$rec" "$rec_rev" inference.onnx 9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba "$target/rec/inference.onnx"
+get "$rec" "$rec_rev" inference.yml 991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129 "$target/rec/inference.yml"
+
+# Flash is behind a form on Hugging Face (approved automatically). The token is read from HF_TOKEN or the
+# Keychain and passed on standard input, so that it does not appear in the process list.
+flash=OpenFormosa/sikadeer-flash-ocr
+flash_rev=9db17377839b84ff9596e4393d5e6bb357c16335
+folder="${SIKADEER_MODEL_DIR:-models/sikadeer-flash-ocr}"
+token="${HF_TOKEN:-$(security find-generic-password -a "$USER" -s HF_TOKEN -w 2>/dev/null || true)}"
+
+gated() { # <file> <sha256>
+  if [ -f "$folder/$1" ] && echo "$2  $folder/$1" | shasum -a 256 -c - >/dev/null 2>&1; then return; fi
+  [ -n "$token" ] || return 1
+  mkdir -p "$(dirname "$folder/$1")"
+  echo "downloading $flash/$1"
+  printf 'Authorization: Bearer %s' "$token" |
+    curl -fsSL --retry 5 -H @- -o "$folder/$1.part" "https://huggingface.co/$flash/resolve/$flash_rev/$1" || return 1
+  echo "$2  $folder/$1.part" | shasum -a 256 -c - >/dev/null || { echo "checksum mismatch: $flash/$1" >&2; exit 1; }
+  mv "$folder/$1.part" "$folder/$1"
+}
+
+flash_files() {
+  gated charset.json e3a9045f034e8485c93ba5a8b59cbd6ad2a9a810911f5e129ed512b9e8d751a8 || return 1
+  gated config.json 505f9647559fd59022e2aa0cd23e7f4a9c333cf49e44b58925fb00ea9bb5ac17 || return 1
+  gated onnx/flash.int8.onnx 145af5f643f90cc9e91659a3bc690a1a36e261f9383903a7f976e2ca9f1e0930 || return 1
+  [ "${FETCH_TRAINING:-0}" != 1 ] || gated model.safetensors b0659aca66806c76a15d95dfd595dcccfec1a8a75da0ba007f2f4830b634cf28 || return 1
+}
+
+flash_files || cat >&2 <<MSG
+SikaDeer-Flash-OCR was not downloaded, so hybrid-ocr will answer 503. Ask for access at
+https://huggingface.co/$flash, then store a read token:
+  security add-generic-password -a "\$USER" -s HF_TOKEN -U -w
+MSG

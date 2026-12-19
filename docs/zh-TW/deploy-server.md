@@ -95,15 +95,21 @@ cd ~/macos-ai-gateway && scripts/setup.sh
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 ```
 
-## 6. 下載 SikaDeer-OCR 權重
+## 6. 下載 SikaDeer 權重
 
-到[模型頁](https://huggingface.co/OpenFormosa/sikadeer-ocr)申請存取，建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
+PP-OCRv6 在步驟 4 的 `setup.sh` 已下載。兩個 SikaDeer 模型要先在模型頁同意條款（自動核准）：[sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr)（`hybrid-ocr` 必需）與 [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr)（爭議行第三讀與 `sikadeer-ocr`、結構化任務）。建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
 
 ```bash
 read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-下載約 2.5 GB。固定 `--revision` 不要拿掉：權重倉庫的 `barbet/` 是載入時會執行的 Python 程式碼。
+Flash（約 130 MB）由腳本下載並核對雜湊：
+
+```bash
+cd ~/macos-ai-gateway && services/ocr/fetch.sh
+```
+
+完整版約 2.5 GB。固定 `--revision` 不要拿掉：權重倉庫的 `barbet/` 是載入時會執行的 Python 程式碼。
 
 ```bash
 cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run --project services/ocr hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
@@ -129,13 +135,13 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr`、`gateway` 應為 `running`，OCR 健康狀態為 `"status":"ok"`、`"model":"ready"`，readiness 為 `healthy`；`backup` 顯示 not running 正常。健康狀態裡的 `slots` 是程序數：48 GB 機器的 `model` 是 3。
+`ocr`、`gateway` 應為 `running`，OCR 健康狀態為 `"status":"ok"`，`fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 ```
 
-每個模型程序一行，行尾應是 `on mps`。
+`full` 行程一行，行尾是 `on cpu`（`full.device` 設為 `mps` 時是 `on mps`）。
 
 ## 8. 發金鑰
 

@@ -1,16 +1,21 @@
 [project]
 name = "ocr-service"
 version = "0.1.0"
-description = "OCR service: Apple Vision and SikaDeer-OCR behind an OpenAI-compatible interface"
+description = "OCR service: a Traditional Chinese OCR cascade and Apple Vision behind an OpenAI-compatible interface"
 license = "MIT"
 requires-python = "==3.13.*"
 dependencies = [
     "fastapi>=0.168.3",
     "numpy>=2",
+    "onnxruntime>=1.30",
+    "opencv-python-headless>=4.10",
     "pillow>=13",
     "pydantic>=2",
     "pyobjc-framework-quartz>=13.1",
     "pyobjc-framework-vision>=13.1",
+    "pyyaml>=6",
+    "safetensors>=0.5",
+    "sikadeer-flash-ocr",
     "sikadeer-ocr",
     "torch>=2.4",
     "uvicorn>=0.58",
@@ -23,4 +28,5 @@ client = ["openai>=2", "pypdfium2>=5"]
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [tool.uv.sources]
+sikadeer-flash-ocr = { git = "https://github.com/OpenFormosa/sikadeer-flash-ocr", rev = "e69fd16c0961c2b3d1bbde709b887b003ebf7565" }
 sikadeer-ocr = { git = "https://github.com/OpenFormosa/sikadeer-ocr", rev = "efee55f0efcf879573e4a2f77547783ec98de104" }

@@ -33,12 +33,12 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 400 `image_url must be an inline data:...;base64, URI` | A URL was sent | Send a base64 data URI |
 | 400 `cannot decode image` | Unsupported format such as HEIC, or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
-| 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `sikadeer-ocr`, `hybrid-ocr` |
+| 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
 | 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
 | 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
-| 503 `model weights not found` | Weights not downloaded | [Download the weights](deploy-server.md#6-download-the-sikadeer-ocr-weights) and restart |
-| 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_WORKERS` |
+| 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh` for PP-OCRv6 and Flash, do [step 6](deploy-server.md#6-download-the-sikadeer-weights) for the full model, then restart |
+| 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_DUAL_WORKERS` and `OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |
 | Every request is 503 and so is `/health/readiness` | The database is down | Start PostgreSQL; it recovers within seconds |
 
@@ -46,11 +46,12 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| Handwriting is read badly | `apple-vision` was used | Use `sikadeer-ocr` or `hybrid-ocr` |
-| `hybrid-ocr` misses some text | Vision did not box it | Compare with `sikadeer-ocr` |
-| `sikadeer-ocr` makes many errors on small text of a full page | Long edge resized to 1280 px | Use `hybrid-ocr`, or cut the page into tiles |
+| Handwriting is read badly | `apple-vision` was used | Use `hybrid-ocr`; for joined-up writing try `sikadeer-ocr`, or [fine-tune](../../services/ocr/docs/ARCHITECTURE.md#8-微調) |
+| `hybrid-ocr` misses some text | The detector did not box it | Compare with `sikadeer-ocr` |
+| `escalated` stays 0 in `hybrid-ocr` while many lines are disputed | No full weights, `full.escalate` is `false`, or the `full` queue is usually full | Check `full` and `rejected` in `/health` |
+| `sikadeer-ocr` makes many errors on small text of a full page | Long edge resized to 1280 px | Use `hybrid-ocr` |
 | Full-width punctuation becomes half-width | Model behaviour | Apply NFKC normalization before comparing |
-| Simplified or variant characters appear | Apple Vision behaviour | Use one of the SikaDeer models |
+| Simplified or variant characters appear | Behaviour of `apple-vision` and `pp-ocr` | Use `hybrid-ocr` |
 | `finish_reason` is `length` | The model output repeated or ran too long | Review that page by hand |
 
 ## Updates

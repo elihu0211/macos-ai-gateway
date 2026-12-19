@@ -1,0 +1,52 @@
+# Cascade: every line is read by PP-OCRv6 and SikaDeer-Flash-OCR (CTC); only disputed lines go to the
+# decoder of the full SikaDeer-OCR. markdown / json / kv use the full model on the whole page.
+# Relative paths start at the repository root.
+# Environment overrides: SIKADEER_MODEL_DIR, SIKADEER_FULL_MODEL_DIR, PPOCR_MODEL_DIR, OCR_FAST_WORKERS,
+# OCR_DUAL_WORKERS, OCR_CONFIG.
+
+models:
+  ppocr: models/pp-ocrv6                        # det/ and rec/, fetched by services/ocr/fetch.sh
+  sikadeer: models/sikadeer-flash-ocr           # charset.json, config.json, onnx/flash.int8.onnx, model.safetensors
+  sikadeer_full: models/sikadeer-ocr            # the full model (2.3 GB): disputed lines and structured tasks
+  common_chars: services/ocr/config/tw_common_chars.txt   # Big5 frequently used block, 5401 characters
+
+cpu:
+  fast_workers: 0        # processes for apple-vision and pp-ocr; 0 = half the performance cores, at most 8
+  dual_workers: 0        # processes for hybrid-ocr; 0 = performance cores / reader threads
+  det_threads: 4
+  reader_a_threads: 4    # the two readers run at the same time, each with its own threads
+  reader_b_threads: 4
+
+preprocess:
+  max_side: 4000         # larger images are scaled down first
+  min_side: 64           # tiny images are scaled up
+  deskew: true
+  deskew_max_angle: 10
+  denoise: none          # none | median | nlmeans
+  binarize: none         # none | adaptive
+
+detector:
+  max_side: 2048         # detection only; lines are cut from the prepared page
+  threshold: null        # null = value shipped with the model
+  box_threshold: null
+  unclip_ratio: null
+
+recognizer:
+  a_height: 48
+  a_max_ratio: 40        # a line wider than 40 x its height is read in pieces
+  a_batch: 8
+  b_height: 0            # 0 = keep the crop's own height
+  b_max_ratio: 25
+  b_batch: 16
+  b_backend: onnx        # onnx: int8, no PyTorch | torch: fp32, for fine-tuned weights
+
+arbiter:
+  accept_confidence: 0.9   # a disagreement is settled only if the winner is at least this sure
+  margin: 0.2              # and leads the other reading by this much
+  dictionary_weight: 0.2   # bonus for common Traditional characters
+  uncertain_below: 0.9     # characters each reader reports as unsure
+
+full:
+  escalate: true           # false: the text task uses no language model; disputed lines stay marked
+  device: cpu              # cpu | mps | auto. mps reads about 3 times faster
+  threads: 8               # used when device is cpu

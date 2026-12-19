@@ -33,12 +33,12 @@
 | 400 `image_url must be an inline data:...;base64, URI` | 給了網址 | 改傳 base64 data URI |
 | 400 `cannot decode image` | 格式不支援（例如 HEIC）或檔案損壞 | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | 金鑰錯或過期 | 在管理介面查虛擬金鑰 |
-| 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱只有 `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` |
+| 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱只有 `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` |
 | 400 `Invalid model name passed in` | 用 master key 呼叫且 `model` 拼錯 | 修正名稱 |
 | 413 `request body larger than 32 MB` 或 `image larger than 50 megapixels` | 超過上限 | 縮小或切分影像 |
 | 429 `queue full` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
-| 503 `model weights not found` | 沒下載權重 | 做[部署第 6 步](deploy-server.md#6-下載-sikadeer-ocr-權重)後重啟 |
-| 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_WORKERS` |
+| 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6 與 Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |
+| 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_DUAL_WORKERS`、`OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | 工作超過 `OCR_JOB_TIMEOUT` | 找出呼叫端是哪一頁造成；確屬正常就調高逾時 |
 | 所有請求 503，`/health/readiness` 也是 503 | 資料庫中斷 | 啟動 PostgreSQL，幾秒內自己恢復 |
 
@@ -46,11 +46,12 @@
 
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
-| 手寫讀得很差 | 用了 `apple-vision` | 改 `sikadeer-ocr` 或 `hybrid-ocr` |
-| `hybrid-ocr` 漏掉某些字 | Vision 沒框到 | 改 `sikadeer-ocr` 對照 |
-| `sikadeer-ocr` 整頁小字錯很多 | 長邊縮到 1280 px | 改 `hybrid-ocr`，或先把頁面切塊 |
+| 手寫讀得很差 | 用了 `apple-vision` | 改 `hybrid-ocr`；連筆仍差時試 `sikadeer-ocr`，或[微調](../../services/ocr/docs/ARCHITECTURE.md#8-微調) |
+| `hybrid-ocr` 漏掉某些字 | 偵測沒框到 | 改 `sikadeer-ocr` 對照 |
+| `hybrid-ocr` 的 `escalated` 一直是 0、爭議很多 | 沒有完整版權重、`full.escalate` 為 `false`，或 `full` 佇列常滿 | 看 `/health` 的 `full` 與 `rejected` |
+| `sikadeer-ocr` 整頁小字錯很多 | 長邊縮到 1280 px | 改 `hybrid-ocr` |
 | 全形標點變半形 | 模型行為 | 比對前做 NFKC 正規化 |
-| 出現簡體或異體字 | Apple Vision 的行為 | 改用 SikaDeer 的兩個模型 |
+| 出現簡體或異體字 | `apple-vision`、`pp-ocr` 的行為 | 改用 `hybrid-ocr` |
 | `finish_reason` 是 `length` | 模型輸出重複或超長 | 該頁人工覆核 |
 
 ## 更新

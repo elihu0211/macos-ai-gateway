@@ -29,13 +29,15 @@ bands:
   - color: green
     name: Engines
     rows:
-      - - {id: vision, at: [4, 18], text: [Apple Vision × N, one per process]}
-        - {id: sika, at: [26, 23], text: [SikaDeer-OCR × N, model processes · Metal GPU]}
+      - - {id: vision, at: [1, 15], text: [Quick engines, "Apple Vision, PP-OCRv6"]}
+        - {id: dual, at: [17, 16], text: [Dual read, PP-OCRv6 + SikaDeer-Flash]}
+        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, "disputed lines, fields"]}
 edges:
   - {from: app, to: entry, label: /v1}
   - {from: entry, to: gateway}
   - {from: admin, to: gateway, label: /ui}
   - {from: gateway, to: db, arrow: both}
   - {from: gateway, to: ocr, weight: thick, label: "127.0.0.1:8001"}
-  - {from: ocr.bottom, to: vision.top, label: apple-vision}
-  - {from: ocr.bottom, to: sika.top, label: sikadeer-ocr}
+  - {from: ocr.bottom, to: vision.top}
+  - {from: ocr.bottom, to: dual.top}
+  - {from: ocr.bottom, to: sika.top}

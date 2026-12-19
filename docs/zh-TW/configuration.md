@@ -29,16 +29,16 @@
 
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
-| `OCR_WORKERS` | `(GB − 16) ÷ 10`，1 到 4 | 模型程序數 |
-| `OCR_QUEUE` | 32 | 可等待的模型工作數 |
-| `OCR_VISION_WORKERS` | 效能核心數的一半，1 到 8 | Apple Vision 程序數 |
-| `OCR_VISION_QUEUE` | 64 | 可等待的 Vision 工作數 |
-| `OCR_BATCH_LINES` | 32 | 併成一次模型呼叫的行裁圖上限；0 關閉併批 |
+| `OCR_FAST_WORKERS` | 效能核心數的一半，1 到 8 | Apple Vision 與 PP-OCRv6 程序數 |
+| `OCR_DUAL_WORKERS` | 效能核心數 ÷ 4 | 雙讀程序數 |
+| `OCR_QUEUE_FAST`、`OCR_QUEUE_DUAL`、`OCR_QUEUE_FULL` | 64、32、16 | 各行程池可等待的工作數 |
+| `OCR_BATCH_LINES` | 32 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序 |
-| `SIKADEER_MODEL_DIR` | `models/sikadeer-ocr` | 權重位置 |
+| `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR` | `models/` 下 | 權重位置 |
+| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
 
 ## 各機器共用的檔案
 
@@ -63,6 +63,7 @@
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
+| `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6 與 SikaDeer-Flash 並核對雜湊；`setup.sh` 會呼叫 |
 | `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
 | `services/ocr/client.py` | 呼叫範例：`client.py <模型> <影像或 PDF> [task]` |
 

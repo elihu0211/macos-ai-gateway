@@ -1,0 +1,381 @@
+# 繁體中文雙讀 OCR 系統架構
+
+給要部署、調整或微調這套系統的人。它在 Apple Silicon 上以 CPU 讀繁體中文印刷與手寫文件：每一行由兩個 CTC 辨識器各讀一次，只有兩邊喊不定的行才交給語言模型解碼器當第三讀。服務介面與安裝見 [OCR models](../../../docs/zh-TW/ocr-models.md) 與 [Getting started](../../../docs/zh-TW/getting-started.md)。
+
+## 1. 選定的架構與依據
+
+同一批 113 張合成測試圖（手寫、直書、字型、整頁、相連字、低解析度、混排、表單、蓋章），量測於 M4 Pro（2026-12）：
+
+| 架構 | 平均 CER | 表單／蓋章欄位（各 36） | 免覆核行（其中讀錯） |
+| --- | ---: | ---: | ---: |
+| Apple Vision | 27.97 % | 30／23 | 無逐行標記 |
+| PP-OCRv6 單讀 | 5.65 % | 33／27 | 無逐行標記 |
+| SikaDeer-Flash 官方管線（傳統切行） | 18.98 % | 30／23 | 無逐行標記 |
+| 完整版 SikaDeer-OCR 讀整頁 | 3.99 % | **7／2** | 無逐行標記 |
+| 整頁分流（雙讀，難頁整頁改用完整版） | 3.78 % | 35／28 | 64 %（0 %） |
+| 雙讀（完全不用語言模型） | 5.03 % | 35／28 | 64 %（0 %） |
+| **雙讀＋爭議行由解碼器第三讀（採用）** | **4.14 %** | **36／30** | **77 %（0 %）** |
+
+- 偵測沿用 PP-OCRv6：Flash 官方管線（傳統切行、單讀）在手寫上的錯誤率是 38 %。
+- 完整版讀整頁的平均錯誤率最低一檔，但純文字模式讀表單只對得上 7 個欄位值。
+- 逐行升級保留每一行的框與覆核標記。
+
+表中是離線比較的結果。採用的架構接成服務後量得 4.21 %、36／30、78 %（0 %），解碼器只看 352 行中的 66 行（19 %）。
+
+這些數字只能拿來排序架構，不能當成你的文件上的準確率，理由見〈限制〉。用自己的資料重量：
+
+```bash
+services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-page
+```
+
+### 與原始規格不同處
+
+| 規格 | 實作 | 原因 |
+| --- | --- | --- |
+| 零 LLM | 兩個主讀取器零 LLM；爭議行交給完整版解碼器；`full.escalate: false` 可整個關閉 | 覆核行從 36 % 降到 23 %，且沒有多出錯讀 |
+| 移除 `markdown`／`json`／`kv` | 保留，走完整版整頁 | 欄位抽取與版面需要語言模型 |
+| 兩讀都用高度 48 px | PP-OCRv6 固定 48；Flash 保留裁切原高（`b_height: 0`） | 壓到 48 時出現免覆核卻讀錯的行 |
+| 自適應二值化與去噪 | 有實作，預設關閉 | 見下表 |
+
+前處理各步驟的平均 CER（%，整頁、混排、手寫與字型圖，雙讀）：
+
+| 設定 | 原圖 | 旋轉 6° | 單側陰影 | 高斯雜訊 |
+| --- | ---: | ---: | ---: | ---: |
+| 不處理／只做傾斜校正 | 0.66 | 0.71 | 0.81 | 0.71 |
+| 加中值濾波 | 0.81 | 0.76 | 0.76 | 0.66 |
+| 加 NL-means | 0.86 | 0.61 | 0.81 | 0.66 |
+| 加自適應二值化 | 1.21 | 0.96 | 0.86 | 97.93 |
+
+二值化在雜訊圖上會毀掉整頁；去噪互有勝負；偵測框本身可旋轉，所以傾斜校正量不出差異（仍開著，供閱讀順序使用）。
+
+## 2. 端到端資料流
+
+```
+ image (data URI)
+        │
+        ▼
+ ┌──────────────────┐   解析度正規化 → 去噪(關) → 傾斜校正 → 二值化(關)
+ │ preprocessor.py  │
+ └────────┬─────────┘
+          ▼
+ ┌──────────────────┐   PP-OCRv6 det：文字行四點多邊形 → 透視拉正 → 濾掉空白框
+ │ detector.py      │
+ └────────┬─────────┘
+          │ line crops（同一批送兩邊）
+     ┌────┴───────────────────────┐
+     ▼                            ▼
+ ┌───────────────┐        ┌──────────────────┐
+ │ Reader A      │  平行  │ Reader B         │   都在 CPU、都是 CTC、
+ │ PP-OCRv6 rec  │ ◀────▶ │ SikaDeer-Flash   │   都不生成文字
+ └───────┬───────┘        └────────┬─────────┘
+         └────────────┬────────────┘
+                      ▼
+            ┌──────────────────┐
+            │ arbiter.py       │  字元對齊、信心度、常用字表、簡體懲罰
+            └───┬──────────┬───┘
+       agreed / │          │ review（約 19 % 的行）
+       resolved │          ▼
+                │   ┌──────────────────────┐
+                │   │ 完整版解碼器（第三讀）│  只看這一行的裁切圖
+                │   └──────────┬───────────┘
+                │              ▼
+                │   同 A 或同 B → resolved；都不同 → ⟦雙讀|解碼器⟧
+                ▼              ▼
+            text（含覆核標記）＋每行框、信心度、三個讀法
+
+ task = markdown | json | kv ──▶ 完整版 SikaDeer-OCR 讀整頁（不經上面的管線）
+```
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+    img["影像"] --> task{"task"}
+    task -- "markdown / json / kv" --> page["完整版讀整頁"]
+    task -- "text" --> pre["前處理"]
+    subgraph fast["CPU：每一行"]
+        pre --> det["PP-OCRv6 偵測<br/>多邊形與透視拉正"]
+        det --> a["Reader A<br/>PP-OCRv6 CTC"]
+        det --> b["Reader B<br/>SikaDeer-Flash CTC"]
+        a --> arb["仲裁"]
+        b --> arb
+    end
+    arb -- "一致或已定案" --> out["文字、框、信心度、覆核標記"]
+    arb -- "爭議行" --> third["完整版解碼器<br/>逐行第三讀"]
+    third --> out
+    page --> out2["Markdown / JSON"]
+    style fast fill:transparent,stroke:#2a7de1,stroke-width:1.5px
+```
+
+每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰爭議行與結構化任務。
+
+### 服務行程
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    gw["LiteLLM<br/>:4000"] --> api["worker.py<br/>:8001 只做 HTTP、排隊、仲裁收尾"]
+    subgraph pools["行程池"]
+        direction TB
+        f["fast ×4<br/>Apple Vision、PP-OCRv6"]
+        d["dual ×2<br/>偵測＋兩個 CTC 讀取器"]
+        u["full ×1<br/>完整版 SikaDeer-OCR"]
+    end
+    api --> pools
+    style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
+```
+
+三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
+
+## 3. 模型與權重拆解
+
+### 3.1 從完整版剔除解碼器
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart LR
+    subgraph full["SikaDeer-OCR 12.2 億參數"]
+        direction TB
+        enc["encoder.*<br/>8,700 萬"]
+        ctc["ctc.*<br/>800 萬"]
+        proj["projector.*<br/>700 萬"]
+        llm["llm.*（Barbet）<br/>11.2 億"]
+    end
+    subgraph flash["SikaDeer-Flash-OCR 9,500 萬參數"]
+        direction TB
+        enc2["encoder.*"]
+        ctc2["ctc.*"]
+    end
+    enc --> enc2
+    ctc --> ctc2
+    style full fill:transparent,stroke:#888888,stroke-width:1.5px
+    style flash fill:transparent,stroke:#2a7de1,stroke-width:1.5px
+```
+
+Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 Barbet。`dual` 行程只載入 Flash，任何情況都不讀 `llm.*` 或 `projector.*`。
+
+| 模型 | 角色 | 參數 | 檔案 | 執行環境 |
+| --- | --- | ---: | --- | --- |
+| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU |
+| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU |
+| SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
+| SikaDeer-OCR | 第三讀、結構化任務 | 12.2 億 | 2.3 GB | PyTorch CPU（可改 `mps`） |
+
+授權：PP-OCRv6 與兩個 SikaDeer 模型都是 Apache 2.0；SikaDeer 兩個模型在 Hugging Face 要先填表同意可接受使用政策。
+
+### 3.2 張量維度
+
+PP-OCRv6 偵測：
+
+```
+image  [1, 3, H, W]        長邊 ≤ 2048、邊長為 32 的倍數、ImageNet 正規化
+  └─▶ LCNetV4 + RepLKFPN
+prob   [1, 1, H, W]        每個像素是文字的機率
+  └─▶ 門檻 0.2 → 輪廓 → 框分數 ≥ 0.45 → unclip 1.4 → 四點多邊形
+```
+
+Reader A（PP-OCRv6 辨識）：
+
+```
+line   [B, 3, 48, W]       高固定 48、寬依長寬比、值域 [-1, 1]
+  └─▶ LCNetV4 + LightSVTR
+序列   T = W / 8
+  └─▶ 詞表投影
+probs  [B, T, 18710]       18,708 個字元＋blank＋空格
+  └─▶ greedy CTC：取 argmax → 合併重複 → 去掉 blank；每字取最高機率
+```
+
+Reader B（SikaDeer-Flash）：
+
+```
+image  [1, 3, H, W]        短邊 ≥ 48、長邊 ≤ 1280、白底補到 32 的倍數
+  └─▶ ConvNeXt stem（64/128/256）＋12 層 Transformer（768 維）
+feats  [1, H/16, W/16, 768]
+  └─▶ CTC 頭：沿短軸平均 → [W/16, 768]
+  └─▶ 線性層每欄展開 2 個 frame → [W/8, 512] → LayerNorm、GELU
+logp   [1, T = W/8, 13245]  13,244 個字元＋blank（直書時沿另一軸，T = H/8）
+  └─▶ greedy CTC，同上
+```
+
+第三讀（完整版）：同一個編碼器的特徵 → projector → Barbet 1B（Mamba2＋attention）逐字生成，直到結束符號。達到長度上限或重複迴圈的輸出會丟棄。
+
+超寬的行（寬度超過高度的 40 倍，Flash 為 25 倍）在墨跡最少的欄切段分讀再接回，避免被縮到筆畫糊掉。
+
+## 4. 雙讀仲裁
+
+```mermaid
+---
+config:
+  look: neo
+---
+stateDiagram-v2
+    [*] --> Align
+    state "字元對齊（Levenshtein）" as Align
+    state "一致 agreed" as Agreed
+    state "比分" as Score
+    state "已定案 resolved" as Resolved
+    state "爭議 review" as Review
+    state "解碼器第三讀" as Third
+    state "標記 ⟦甲|乙⟧" as Marked
+
+    Align --> Agreed: 全部相同
+    Align --> Score: 有差異片段
+    Score --> Resolved: 分差 ≥ 0.2 且勝方信心 ≥ 0.9
+    Score --> Review: 分不出，或只有一邊讀到字
+    Review --> Third: 已開啟、有模型、佇列有位
+    Review --> Marked: 否則
+    Third --> Resolved: 等於 A、B 或仲裁結果
+    Third --> Marked: 與三者都不同
+    Third --> Marked: 空白、迴圈或長度失控（保留雙讀標記）
+    Agreed --> [*]
+    Resolved --> [*]
+    Marked --> [*]
+```
+
+只有「分得出勝負」或「第三讀附和某一邊」才不標記。
+
+| 規則 | 內容 |
+| --- | --- |
+| 相同的定義 | NFKC 正規化後相同即一致（全形半形、空格不算差異） |
+| 片段信心 | 片段內最低的逐字 CTC softmax 機率 |
+| 比分 | 信心＋0.2 × 常用字占比；含簡體專用字再減 1.0 |
+| 常用字表 | `config/tw_common_chars.txt`：Big5 常用字區 5,401 字（源自教育部常用字，非 4,808 字標準表本身） |
+| 只有一邊讀到 | 一律爭議，沒有可比較的對象 |
+| 第三讀防護 | 長度超過兩讀 2 倍加 5 字視為失控 |
+
+輸出標記：雙讀爭議是 `重量2⟦3|8⟧0公斤`（左 PP-OCRv6、右 Flash）；第三讀與雙讀都不同時，左是雙讀結果、右是解碼器。
+
+## 5. 目錄結構與模組職責
+
+```
+services/ocr/
+├── config/
+│   ├── ocr_config.yaml          模型路徑、行程與執行緒、門檻
+│   └── tw_common_chars.txt      繁體常用字
+├── docs/ARCHITECTURE.md         本文件
+├── src/
+│   ├── config.py                讀設定；不認得的鍵直接報錯
+│   ├── pipeline/
+│   │   ├── preprocessor.py      解析度、去噪、傾斜、二值化；座標可換回原圖
+│   │   ├── detector.py          偵測、透視拉正、空白過濾、超寬切段
+│   │   ├── layout.py            閱讀順序
+│   │   ├── arbiter.py           對齊、比分、第三讀（只用標準函式庫）
+│   │   └── dual_read_engine.py  主控管線
+│   ├── recognizers/
+│   │   ├── base.py              逐字信心度與 CTC 解碼
+│   │   ├── ppocr_v6_reader.py   Reader A
+│   │   ├── sikadeer_flash_reader.py  Reader B（ONNX 或 PyTorch）
+│   │   └── sikadeer_full_reader.py   第三讀與結構化任務
+│   ├── trainer_ctc.py           CTC 微調
+│   └── evaluate.py              用自己的資料比較架構
+├── worker.py                    HTTP 介面與行程池
+├── jobs.py                      各行程池執行的工作
+├── vision.py                    影像解碼與 Apple Vision（綁 CPU）
+├── fetch.sh                     下載固定版本的模型並核對雜湊
+└── run.sh
+```
+
+不經服務直接用管線：
+
+```python
+from config import load_config
+from pipeline.dual_read_engine import DualReadEngine
+from recognizers.sikadeer_full_reader import SikaDeerFullReader
+
+config = load_config()
+full = SikaDeerFullReader(config.models.sikadeer_full, config.full.device, config.full.threads)
+result = DualReadEngine(config, full.read_lines).read(rgb)
+```
+
+`rgb` 是 `uint8` 的 H×W×3 陣列；`PYTHONPATH` 要含 `services/ocr/src`。第二個參數省略就是完全不用語言模型。
+
+## 6. Mac 48 GB 的 CPU 執行緒與記憶體
+
+### 行程與執行緒
+
+| 行程池 | 行程數（預設） | 每行程執行緒 | 依據 |
+| --- | --- | --- | --- |
+| fast | 效能核心數的一半，上限 8 | ONNX 4 | 短工作，多行程提高吞吐 |
+| dual | 效能核心數 ÷ 4 | 偵測 4、A 4、B 4（4 條單緒並行） | 8 效能核心上，整頁每分鐘 1／2／3 行程為 38／46／41 頁 |
+| full | 1 | PyTorch 8 | 模型大，只留一份；等待中的爭議行併成一批 |
+
+單一行程中，三組執行緒各設 1、2、4 時，每張圖 0.67、0.40、0.28 秒。
+
+### ONNX Runtime 與 PyTorch 設定
+
+```python
+options = onnxruntime.SessionOptions()
+options.intra_op_num_threads = threads
+options.inter_op_num_threads = 1
+options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
+options.enable_cpu_mem_arena = False
+options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+```
+
+- `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
+- `enable_cpu_mem_arena = False`：一張大圖用過的記憶體會歸還。
+- `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
+- 完整版在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍）；改 `device: mps` 時用 BF16，逐行由 0.70 秒降為 0.24 秒、整頁由 5.2 秒降為 1.9 秒。
+
+### 記憶體與速度
+
+併發負載下各行程的記憶體峰值：
+
+| 行程 | 峰值 |
+| --- | ---: |
+| full ×1 | 6.4 GB |
+| dual ×2 | 各 2.3–2.6 GB |
+| fast ×4 | 各約 1 GB |
+| 合計（含 HTTP 行程） | 約 16 GB |
+
+48 GB 機器上還有約 30 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
+
+| 工作 | 耗時 |
+| --- | --- |
+| `hybrid-ocr` 單張測試圖 | 中位數 0.25 秒，平均 0.6 秒，最長 6 秒 |
+| `hybrid-ocr` 整頁 A4，併發 | 每分鐘約 46 頁 |
+| 完整版 `kv` 抽一張表單 | 約 14 秒 |
+
+## 7. 限制
+
+- **手寫樣本是合成的**：由公開字集的單字拼成，沒有真實連筆。最接近的「相連字」類，錯誤率仍有 27 %。Flash 官方也說明它不適合手寫照片。
+- **門檻是在同一批測試圖上選的**，換文件類型要重新驗證。
+- **第三讀會生成文字**：它可能寫出「應該是什麼」而不是「紙上是什麼」。附和某一個 CTC 讀法才免標記，但兩者同錯仍可能發生。
+- **兩讀一致不代表正確**：免覆核行在測試圖上沒有錯讀，但只有約 80 行的樣本，真實錯誤率的上限約 4 %。
+- 公文、合約、醫療與法律文件仍需人工校對。
+
+## 8. 微調
+
+資料是一行一張的裁切圖，清單每行一筆：
+
+```json
+{"image": "crops/0001.png", "text": "第一條　本法所稱", "vertical": false}
+```
+
+SikaDeer-Flash 的 CTC 頭（預設只訓練 760 萬參數的頭部，`--part top`／`all` 放寬）：
+
+```bash
+FETCH_TRAINING=1 services/ocr/fetch.sh
+```
+
+```bash
+services/ocr/.venv/bin/python services/ocr/src/trainer_ctc.py sikadeer --train train.jsonl --valid valid.jsonl --out models/my-flash
+```
+
+訓練完把 `models.sikadeer` 指向輸出資料夾、`recognizer.b_backend` 改 `torch`。
+
+PP-OCRv6 的 ONNX 檔不能訓練。同一支程式可把資料轉成 PaddleOCR 的標註檔並列出訓練指令（這一段未實際訓練驗證）：
+
+```bash
+services/ocr/.venv/bin/python services/ocr/src/trainer_ctc.py ppocr --train train.jsonl --valid valid.jsonl --out runs/ppocr
+```

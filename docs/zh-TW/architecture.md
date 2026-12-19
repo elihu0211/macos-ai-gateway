@@ -21,8 +21,9 @@ flowchart LR
   end
   subgraph sv["OCR 服務，8001 埠，只聽本機"]
     W["HTTP、上限、佇列"]
-    V["Vision 程序 × N<br/>Apple Vision"]
-    M["模型程序 × N<br/>SikaDeer-OCR"]
+    F["fast × N<br/>Apple Vision、PP-OCRv6"]
+    R["dual × N<br/>PP-OCRv6＋SikaDeer-Flash"]
+    U1["full × 1<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>金鑰、模型、用量")]
   C --> E --> L
@@ -30,8 +31,9 @@ flowchart LR
   L --> D
   U --> D
   L --> W
-  W -->|"apple-vision、hybrid-ocr 找行框"| V
-  W -->|"sikadeer-ocr、hybrid-ocr 讀行"| M
+  W -->|"apple-vision、pp-ocr"| F
+  W -->|"hybrid-ocr"| R
+  W -->|"爭議行、sikadeer-ocr、markdown／json／kv"| U1
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
 ```
@@ -42,8 +44,9 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | LiteLLM Proxy | 金鑰、權限、用量、管理介面 | 推論 | `gateway/` |
 | 服務前端 | HTTP、大小上限、入場控管、佇列、看管工作程序 | 辨識 | `services/ocr/worker.py`、`lib/aigw/queueing.py` |
-| Vision 程序 | 解碼影像、跑 Apple Vision、排閱讀順序 | HTTP | `services/ocr/vision.py` |
-| 模型程序 | 各載一份 SikaDeer-OCR | HTTP | `services/ocr/engine.py` |
+| `fast` 行程 | 解碼影像、Apple Vision、PP-OCRv6 | HTTP | `services/ocr/jobs.py`、`vision.py` |
+| `dual` 行程 | 前處理、偵測、兩個 CTC 讀取器、仲裁 | HTTP、語言模型 | `services/ocr/src/pipeline/` |
+| `full` 行程 | 爭議行第三讀與結構化任務 | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
 ```text
@@ -108,16 +111,18 @@ sequenceDiagram
   participant C as 呼叫端
   participant L as 閘道
   participant S as OCR 服務
-  participant V as Vision 程序
-  participant M as 模型程序
+  participant D as dual 行程
+  participant F as full 行程
   C->>L: 影像（data URI）與虛擬金鑰
   L->>L: 驗金鑰與模型權限
   L->>S: 轉送請求
-  alt 兩條佇列都有位置
-    S->>V: 影像
-    V-->>S: 各行裁圖
-    S->>M: 裁圖，與其他等待中的請求併批
-    M-->>S: 每行文字與一致度
+  alt 佇列有位置
+    S->>D: 影像
+    D-->>S: 每行的兩讀與仲裁結果、爭議行裁圖
+    opt 有爭議行且 full 佇列有位
+      S->>F: 爭議行裁圖，與其他請求併批
+      F-->>S: 解碼器讀法
+    end
     S-->>L: 依閱讀順序的結果
     L-->>C: OpenAI 格式回應
   else 佇列已滿
@@ -131,15 +136,15 @@ sequenceDiagram
 
 ## 設計取捨
 
-OCR 為什麼有三個模型見[模型怎麼選](ocr-models.md)。
+OCR 管線為什麼這樣分工見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md)，模型怎麼選見[模型怎麼選](ocr-models.md)。
 
 ### 排隊
 
 - **先入場再做事。** 請求在解碼任何像素之前就要拿到位置，過載時立刻回 429，不做事後要丟掉的工。
-- **兩條車道。** Vision 與模型的工作分開排隊，慢的手寫頁不擋印刷頁。
+- **三個行程池。** 快的工作、雙讀、完整版分開排隊，慢的解碼不擋印刷頁。`full` 滿了或行程當掉時，`hybrid-ocr` 回雙讀結果並保留標記，不回錯誤。
 - **一個工作者一個程序。** 當掉、卡住（`OCR_JOB_TIMEOUT`）或記憶體不足被殺，只損失一個工作；該程序換新，HTTP 服務照常回應。
 - **呼叫端走了就不做。** 等待中斷線的請求直接丟棄。
-- **併批。** 同時在等的 `hybrid-ocr` 行裁圖併成一次模型呼叫，上限 `OCR_BATCH_LINES`。整張影像不併批。真實權重下，併批時每行 248 ms，逐行 377 ms（M4 Pro，查證於 2026-12）。
+- **併批。** 同時在等的爭議行併成一次解碼呼叫，上限 `OCR_BATCH_LINES`，同尺寸的裁圖共用一批。
 - **不冷卻。** LiteLLM 預設把失敗的後端暫停一段時間。這裡每個模型只有一個後端，暫停等於全部拒絕。
 
 ### 用程序，不用執行緒
@@ -156,28 +161,13 @@ Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用�
 
 把照片編碼成 PNG 再交給 Vision，花的時間比辨識還多。改把解碼後的像素包成 `CGImage`：1200 萬像素照片從 0.89 秒降到 0.33 秒，結果完全相同（查證於 2026-12）。
 
-### 在 Apple GPU 上用 BF16
+### 推論在 CPU
 
-SikaDeer-OCR 函式庫只在 CUDA 上用 BF16，Mac 因此停在 FP32。模型程序改以 BF16 載入權重，在 MPS autocast 下執行（M4 Pro、合成繁體中文、查證於 2026-12）：
+偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，完整版用 PyTorch CPU，Apple Vision 也指定 CPU 運算裝置。純 CPU 下解碼器每行約 0.7 秒，只有爭議行需要它。要換速度時把 `full.device` 改成 `mps`，約快 3 倍（查證於 2026-12）。
 
-| 48 行與 4 頁 | FP32 | BF16 |
-| :--- | :--- | :--- |
-| 8 行一頁的秒數 | 5.0 | 2.8 |
-| GPU 記憶體 | 7.3 GB | 4.5 GB |
-| 整頁字元錯誤率 | 1.1% | 0.9% |
+### 記憶體：按峰值配
 
-### 記憶體：按峰值配，不塞滿
-
-模型程序數預設 `(實體記憶體 GB − 16) ÷ 10`，1 到 4。一個峰值約 5.5 GB（查證於 2026-12）。48 GB 的機器：
-
-| 用途 | 約需記憶體 |
-| :--- | :--- |
-| 模型程序 3 個 | 17 GB |
-| Vision 程序（每個約 0.5 GB） | 3 GB |
-| LiteLLM 閘道 | 1.5 GB |
-| 系統、PostgreSQL 與餘裕 | 剩約 26 GB |
-
-所有模型程序共用一顆 GPU，吞吐量的成長遠小於程序數。用真實權重在 24 GB 的 M4 Pro 上，兩個程序比一個每分鐘多處理 22% 到 24% 的影像；三個、四個沒有量過。要調高 `OCR_WORKERS`，先在部署機上[壓測](operations.md#調整併發)。
+併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB，合計約 16 GB；48 GB 的機器還有約 30 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
 
 ### 原生、不用容器
 

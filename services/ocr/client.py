@@ -1,4 +1,4 @@
-"""Example client. Usage: client.py <model> <image or PDF> [task]"""
+"""Example client. Usage: client.py <model> <image or PDF> [text|markdown|json|kv]"""
 import base64
 import io
 import mimetypes

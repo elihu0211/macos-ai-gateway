@@ -2,46 +2,45 @@
 
 [English](../en/ocr-models.md) · **繁體中文**
 
-給要決定 `model` 填什麼、或想知道分流理由的人。錯誤率數字在[OCR 實測](ocr-evaluation.md)，呼叫方式在 [API](api.md)。
+給要決定 `model` 填什麼的人。管線怎麼運作見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md)，錯誤率數字在[OCR 實測](ocr-evaluation.md)，呼叫方式在 [API](api.md)。
 
 | 模型 | 做法 | 適用 | 代價 |
 | :--- | :--- | :--- | :--- |
-| `apple-vision` | Vision 直接輸出各行文字 | 印刷頁、螢幕截圖、清晰公文 | 不必下載模型；手寫容易讀錯 |
-| `sikadeer-ocr` | 整張影像交給 SikaDeer-OCR | 手寫便條、單行、直書、字距很開的字 | 權重約 2.5 GB、記憶體預留 8 GB 以上；長邊縮到 1280 px |
-| `hybrid-ocr` | Vision 找行框，SikaDeer-OCR 在原解析度逐行重讀 | 填寫表單、整頁密排、手寫與印刷混排 | 同樣要載入 SikaDeer 權重；Vision 沒框到的字不會出現 |
+| `hybrid-ocr` | 每行由 PP-OCRv6 與 SikaDeer-Flash 各讀一次，爭議行交給 SikaDeer-OCR 第三讀 | **預設選它**：印刷、手寫、表單、混排 | 三個模型都要下載；拿不定的行以 `⟦甲\|乙⟧` 標記 |
+| `pp-ocr` | 只用 PP-OCRv6 | 大量清晰印刷頁，求快 | 沒有覆核標記；偶爾輸出簡體字 |
+| `sikadeer-ocr` | 整張影像交給完整版 SikaDeer-OCR | 抽欄位、轉 Markdown 或 JSON、手寫便條 | 慢；純文字模式讀框線表單會漏掉大多數填寫值 |
+| `apple-vision` | Apple Vision | 不想下載任何模型時的印刷頁 | 直書與手寫讀得差 |
 
 整頁文件本身有文字層時，直接取字，不要送 OCR。
 
-## 手寫繁體中文依版面分流
+## `task`
 
-沒有一個模型在所有版面都最好。
+| `task` | `hybrid-ocr` | `sikadeer-ocr` | 其他 |
+| :--- | :--- | :--- | :--- |
+| `text`（預設） | 雙讀管線 | 整頁讀 | 可用 |
+| `markdown`、`json`、`kv` | 轉給完整版整頁處理 | 同左 | 回 400 |
 
-| 影像 | 用 | 用錯會怎樣 |
-| :--- | :--- | :--- |
-| 只有手寫文字：便條、單行、直書 | `sikadeer-ocr` | `hybrid-ocr` 多半一樣好，但字距很開的翻拍照會被切成單字讀錯 |
-| 表單、印刷與手寫混排 | `hybrid-ocr` | `sikadeer-ocr` 整張讀會漏欄、插入不存在的字 |
-| 整頁密排、長邊超過 1280 px | `hybrid-ocr` | `sikadeer-ocr` 把影像縮小後讀錯字與數字，且沒有標記 |
+## 語言模型用在哪裡
 
-## 混合模式的取捨
+| 路徑 | 生成文字 |
+| :--- | :--- |
+| `apple-vision`、`pp-ocr` | 不會 |
+| `hybrid-ocr` 兩邊讀法一致或分得出勝負的行 | 不會 |
+| `hybrid-ocr` 爭議行 | 會，但只看那一行，且附和其中一個 CTC 讀法才免標記 |
+| `sikadeer-ocr`、`markdown`／`json`／`kv` | 會 |
 
-`hybrid-ocr` 只向 Vision 拿行框，文字全部由 SikaDeer-OCR 重讀，沒有做「Vision 信心高就直接採用」的省算力捷徑。Vision 的信心只落在 0.3、0.5、1.0 三檔：完全讀對的印刷行常是 0.5，漏字的行也拿得到 1.0，手寫行讀錯首字仍與正確行同分（查證於 2026-12）。任何固定門檻都分不開對錯。
-
-Vision 常把同一行手寫字切成好幾框，逐框重讀會讓模型只看到片段。所以同一列水平相鄰、間距小於行高 0.6 倍的框先併起來。直書的欄不併，欄序由右到左。
-
-`sikadeer-ocr` 的 `text` 任務只跑主解碼器，不用函式庫的 `text` 模式：後者對白底影像會加跑逐行複查，字距大的手寫行被拆成單字，讀出不相干的內容。代價是整張辨識沒有分歧標記。
+完全不准生成時，把 `services/ocr/config/ocr_config.yaml` 的 `full.escalate` 設為 `false`：爭議行保留標記交給人看。
 
 ## 限制
 
 | 限制 | 因應 |
 | :--- | :--- |
-| Vision 漏框的字不會出現在 `hybrid-ocr` 結果裡 | 漏字不可接受時，另跑 `sikadeer-ocr` 比對 |
-| 只輸出一行行文字，沒有欄位對應 | 依 `lines[].bbox` 自行對欄位 |
-| `sikadeer-ocr` 的 `text` 任務在框線表單上會漏掉大多數手寫填寫值 | 表單用 `hybrid-ocr`；只用 `sikadeer-ocr` 時改 `task` 為 `json`、`markdown` 或 `kv` |
+| 連筆、字黏在一起的手寫錯誤率最高 | 人工覆核；用自己的資料[微調](../../services/ocr/docs/ARCHITECTURE.md#8-微調) |
+| 偵測框漏掉的字不會出現 | 漏字不可接受時，另跑 `sikadeer-ocr` 比對 |
+| 只輸出行與框，`text` 任務沒有欄位對應 | 用 `kv`，或依 `lines[].bbox` 自行對欄位 |
 | `json`、`markdown`、`kv` 仍可能漏值或錯字 | 重要欄位人工覆核 |
 | 印章、勾選框、表格結構不處理 | 另做版面分析 |
-| Apple Vision 在 `zh-Hant` 設定下仍可能輸出簡體或異體字形 | 比對前做字形正規化 |
-| SikaDeer-OCR 常把全形標點輸出成半形 | 比對前做 NFKC 正規化 |
-| SikaDeer-OCR 不支援注音，直排印刷文件錯字多 | 人工覆核 |
-| 不支援 HEIC | 先轉檔：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 可能輸出簡體或異體字形（PP-OCRv6、Apple Vision） | `hybrid-ocr` 會讓簡體讀法讓位；其他模型比對前做字形正規化 |
+| 不支援注音與 HEIC | HEIC 先轉檔：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 
-沒有分歧標記不代表讀對。寫進正式紀錄前，要有自己的校驗規則或人工覆核。
+沒有覆核標記不代表讀對。寫進正式紀錄前，要有自己的校驗規則或人工覆核。

@@ -46,13 +46,13 @@
 
 | Service | Models | What it does | More |
 | :--- | :--- | :--- | :--- |
-| OCR | `apple-vision`, `sikadeer-ocr`, `hybrid-ocr` | Reads text from images and PDF pages: print, screenshots, and Traditional Chinese handwriting | [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
+| OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
 
 Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).
 
 ## 🏗️ Architecture
 
-<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Caddy or Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs Apple Vision and SikaDeer-OCR in separate processes" width="100%">
+<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Caddy or Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs the quick engines, the dual read and the full model in three process pools" width="100%">
 
 ## 👀 Demo
 
@@ -80,7 +80,7 @@ The built-in Admin UI manages a key for every caller:
 | A4 scan | 8 | 590 | 0.76 s |
 | 12 MP photo | 8 | 530 | 0.88 s |
 
-Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. With the real SikaDeer-OCR weights on a 24 GB M4 Pro, two model processes served about 44 small synthetic forms and pages per minute with `sikadeer-ocr` and 56 with `hybrid-ocr`.
+Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. `hybrid-ocr`, on the CPU only, read about 46 synthetic A4 pages a minute, with a median of 0.25 s for a small image.
 
 ## 🚀 Quick start
 
@@ -121,6 +121,6 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 
 ## 📄 License
 
-The code is released under the [MIT License](LICENSE). Models keep their own terms: SikaDeer-OCR and its weights are Apache 2.0, and using the weights is also subject to the [OpenFormosa acceptable use policy](https://openformosa.com/acceptable-use/).
+The code is released under the [MIT License](LICENSE). Models keep their own terms: PP-OCRv6, SikaDeer-OCR and SikaDeer-Flash-OCR are Apache 2.0, and using the SikaDeer weights is also subject to the [OpenFormosa acceptable use policy](https://openformosa.com/acceptable-use/).
 
-Built on [LiteLLM](https://github.com/BerriAI/litellm), [SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) and Apple's Vision framework.
+Built on [LiteLLM](https://github.com/BerriAI/litellm), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), [SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) and Apple's Vision framework.

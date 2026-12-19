@@ -21,19 +21,20 @@ Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created 
 ### Service health
 
 ```json
-{"status": "ok", "vision": "ready", "model": "ready",
- "lanes": {"vision": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
-           "model": {"slots": 3, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+{"status": "ok", "fast": "ready", "dual": "ready", "full": "ready",
+ "lanes": {"fast": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
+           "dual": {"slots": 2, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
+           "full": {"slots": 1, "queue": 16, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
  "merged_jobs": 0}
 ```
 
 | Field | Meaning |
 | :--- | :--- |
-| `vision`, `model` | `ready`, `loading`, `absent` (no weights) or `failed` |
+| `fast`, `dual`, `full` | The three process pools: `ready`, `loading`, `absent` (no weights) or `failed` |
 | `slots`, `queue` | Worker processes, and places to wait |
 | `pending`, `done`, `rejected` | In the service now; finished and turned away since start |
 | `seconds` | Moving average of one job |
-| `merged_jobs` | Requests that shared a model call with another |
+| `merged_jobs` | Requests whose disputed lines shared a decoder call |
 
 ## Request
 
@@ -41,8 +42,8 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 
 | Field | Values | Effect |
 | :--- | :--- | :--- |
-| `model` | `apple-vision`, `sikadeer-ocr`, `hybrid-ocr` | Picks the engine |
-| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | Used by `sikadeer-ocr` only |
+| `model` | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` | Picks the engine ([which one](ocr-models.md)) |
+| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | Other than `text`: `hybrid-ocr` and `sikadeer-ocr` only, read by the full model |
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
@@ -77,15 +78,18 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | Field | Content | Models |
 | :--- | :--- | :--- |
 | `text`, `engine`, `width`, `height`, `seconds` | Full text, engine, image size, time taken | All |
-| `lines[].text`, `confidence`, `bbox` | Line text, Vision confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `hybrid-ocr` |
-| `lines[].vision_text`, `marked`, `agreement` | Vision's original reading, disagreement marks, agreement between the two decoders | `hybrid-ocr` |
-| `lines[].stop`, `stop` | `eos` is normal; `cap` and `loop` mean decoding was cut off | `hybrid-ocr` (both), `sikadeer-ocr` (`stop` only) |
-| `status` | Check of structured output; `invalid` means it does not match the schema | `sikadeer-ocr`, tasks other than `text` |
-| `fallback` | `whole-image`: Vision found no lines, so the whole image was read | `hybrid-ocr` |
+| `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
+| `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
+| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr` |
+| `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on disputed lines | `hybrid-ocr` |
+| `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
+| `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr` |
+| `skew_degrees` | The angle preprocessing removed | `pp-ocr`, `hybrid-ocr` |
+| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and structured tasks |
 
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
-`⟦…⟧` marks what a person should check: `⟦decoder|CTC⟧` in `hybrid-ocr`, and `⟦value|?⟧` for unmatched field values in `kv`. The `bbox` of `kv` uses relative coordinates from 0 to 999. The `text` task of `sikadeer-ocr` adds no marks.
+`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and a decoder reading that differs from both is `⟦dual read|decoder⟧`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
 
 ## Errors
 

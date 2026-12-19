@@ -46,13 +46,13 @@
 
 | 服務 | 模型 | 做什麼 | 延伸閱讀 |
 | :--- | :--- | :--- | :--- |
-| OCR | `apple-vision`、`sikadeer-ocr`、`hybrid-ocr` | 讀影像與 PDF 頁面上的文字：印刷、截圖、繁體中文手寫 | [模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
+| OCR | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision` | 讀影像與 PDF 頁面上的文字：印刷、截圖、表單、繁體中文手寫 | [雙讀架構](services/ocr/docs/ARCHITECTURE.md)・[模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
 
 一個服務就是 `services/` 下的一個資料夾，見[新增服務](docs/zh-TW/development.md#新增服務)。
 
 ## 🏗️ 架構
 
-<img src="docs/assets/architecture.zh-TW.png" alt="應用程式直接或經由 Caddy、Cloudflare Tunnel 呼叫 LiteLLM 閘道，閘道轉給只聽本機的模型服務；OCR 服務在不同程序執行 Apple Vision 與 SikaDeer-OCR" width="100%">
+<img src="docs/assets/architecture.zh-TW.png" alt="應用程式直接或經由 Caddy、Cloudflare Tunnel 呼叫 LiteLLM 閘道，閘道轉給只聽本機的模型服務；OCR 服務用三個行程池分別跑快速引擎、雙讀與完整版" width="100%">
 
 ## 👀 範例
 
@@ -80,7 +80,7 @@ Weight 230 kg, checked
 | A4 掃描 | 8 | 590 | 0.76 秒 |
 | 1200 萬像素照片 | 8 | 530 | 0.88 秒 |
 
-在 8 個效能核心的 M4 Pro 上用合成頁面量測，查證於 2026-12。小請求經過閘道約多 45 ms。請用 `bench.py` 量自己的文件。用真實的 SikaDeer-OCR 權重在 24 GB 的 M4 Pro 上，兩個模型程序每分鐘約處理 44 張（`sikadeer-ocr`）或 56 張（`hybrid-ocr`）小型合成表單與頁面。
+在 8 個效能核心的 M4 Pro 上用合成頁面量測，查證於 2026-12。小請求經過閘道約多 45 ms。請用 `bench.py` 量自己的文件。`hybrid-ocr`（純 CPU）讀合成 A4 整頁每分鐘約 46 頁，單張小圖中位數 0.25 秒。
 
 ## 🚀 快速開始
 
@@ -121,6 +121,6 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 
 ## 📄 授權
 
-程式以 [MIT License](LICENSE) 釋出。模型各自沿用原授權：SikaDeer-OCR 與權重為 Apache 2.0，使用權重另須遵守 [OpenFormosa 使用規範](https://openformosa.com/acceptable-use/)。
+程式以 [MIT License](LICENSE) 釋出。模型各自沿用原授權：PP-OCRv6、SikaDeer-OCR 與 SikaDeer-Flash-OCR 為 Apache 2.0；使用 SikaDeer 權重另須遵守 [OpenFormosa 使用規範](https://openformosa.com/acceptable-use/)。
 
-建立在 [LiteLLM](https://github.com/BerriAI/litellm)、[SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) 與 Apple 的 Vision framework 之上。
+建立在 [LiteLLM](https://github.com/BerriAI/litellm)、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)、[SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr) 與 Apple 的 Vision framework 之上。
