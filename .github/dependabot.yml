@@ -1,0 +1,16 @@
+# Updates arrive as pull requests and go through CI like any change. A release has to be a week old
+# before it is proposed, which leaves time for a malicious one to be pulled from the index.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directories: [/services/ocr, /gateway]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

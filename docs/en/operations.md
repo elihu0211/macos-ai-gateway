@@ -30,12 +30,18 @@ flowchart TB
   D -->|"yes"| X["Refuse"]
   D -->|"no"| N{"New commits<br/>upstream?"}
   N -->|"no"| E["Stop"]
-  N -->|"yes"| B["List commits, back up the database"]
+  N -->|"yes"| C{"CI passed for<br/>that commit?"}
+  C -->|"no"| X
+  C -->|"yes"| B["List commits, back up the database"]
   B --> A["Apply: install dependencies, reinstall services"]
   A --> H{"Health and smoke<br/>tests pass?"}
   H -->|"yes"| OK["Done"]
   H -->|"no"| R["Return to the old version and apply again"]
 ```
+
+Only a commit that passed the `ci` job of [CI](development.md#what-ci-does) is deployed: a version pushed a moment ago has to wait for its run, and a failed one leaves the server as it is. The question goes to GitHub's public API and needs no token. If GitHub is unreachable and you have to update, set `REQUIRE_CI=false` in `settings.env` and remove it afterwards.
+
+A person runs the update; nothing schedules it. This machine holds keys and documents, so the administrator decides when new code goes live.
 
 The smoke test runs one real recognition per engine, so an update that starts but cannot recognize is rolled back too. Database migrations cannot be reversed. If the gateway misbehaves after going back, [restore](#restore-the-database) the backup taken just before the update.
 

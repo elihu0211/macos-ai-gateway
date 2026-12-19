@@ -288,7 +288,7 @@ class Background(unittest.IsolatedAsyncioTestCase):
                 order.append(name)
                 await release.wait()
 
-        first, second, third = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        first, second = asyncio.Event(), asyncio.Event()
         with lane.admit():  # a caller occupies the only process
             tasks = [asyncio.create_task(batch("a", first)), asyncio.create_task(batch("b", second))]
             await asyncio.sleep(0.01)

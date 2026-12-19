@@ -62,9 +62,24 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 
 More than 3 simultaneous `sikadeer-ocr` requests should produce 429s. The `full` process logs its PID in its `SikaDeer-OCR loaded` line: kill it with `kill -9` while it is idle and it is replaced without a request failing; kill it mid-job and a `sikadeer-ocr` request gets 503 while `hybrid-ocr` still returns the dual read. Values in `settings.env` override the ones on the command line.
 
+## What CI does
+
+Every push and pull request runs [`ci.yml`](../../.github/workflows/ci.yml) on GitHub-hosted runners, and so does a weekly schedule, which catches changes in Homebrew, the runner image and the model host:
+
+| Job | What it runs |
+| :--- | :--- |
+| `lint` | shellcheck, ruff (syntax and pyflakes), actionlint |
+| `test` | Both `unittest` suites: queues, arbiter and the deploy script, then the Documents API over HTTP |
+| `install` | The deployment steps on a clean Mac, launchd services, smoke tests, chat and Documents calls with a virtual key, a backup, uninstall |
+| `ci` | Succeeds only when the three above do; this is the one `update.sh` reads |
+
+CI holds no secret, so the two gated SikaDeer models are left out: verify `hybrid-ocr` and `sikadeer-ocr` on your own machine. CodeQL also scans the code and the workflows, and Dependabot opens weekly pull requests for dependencies and Actions (a release has to be a week old).
+
+The server runs no self-hosted runner: on a public repository a pull request could run arbitrary code on it ([GitHub's security guidance](https://docs.github.com/en/actions/reference/security/secure-use)). The server pulls instead.
+
 ## What to check after a change
 
-The automated tests cover queueing and arbitration (`tests/`). Check the rest by hand according to what changed:
+The automated tests cover queueing, arbitration, the Documents API and the deploy script. Check the rest by hand according to what changed:
 
 | Changed | Check |
 | :--- | :--- |
@@ -73,7 +88,7 @@ The automated tests cover queueing and arbitration (`tests/`). Check the rest by
 | `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
 | Detection, cropping, arbitration thresholds, preprocessing | Run `src/evaluate.py` on images with known text and re-measure the [OCR evaluation](ocr-evaluation.md) |
 | `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through the proxy works |
-| `scripts/` | `bash -n` for syntax, then run the script |
+| `scripts/` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh`, the `tests/` suite for `update.sh`, then run the script |
 
 ## Upgrade LiteLLM
 
@@ -126,6 +141,6 @@ Use `Lane` and `WorkerPool` from `lib/aigw/queueing.py` for admission and worker
 
 ## Ship to the server
 
-Commit and push to `main`, then run `scripts/update.sh` on the server. Change documentation in the same commit as the code it describes.
+Commit and push to `main`, wait for `ci` to pass, then run `scripts/update.sh` on the server. Change documentation in the same commit as the code it describes.
 
 The index is `README.md` and `README.zh-TW.md`. Documents exist in `docs/en/` and `docs/zh-TW/`; change both. Architecture images are drawn from the `.yml` files in `docs/assets/`; edit the spec and redraw.

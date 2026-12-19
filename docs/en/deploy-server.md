@@ -97,7 +97,7 @@ security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 
 ## 6. Download the SikaDeer weights
 
-`setup.sh` already fetched PP-OCRv6 in step 4. Both SikaDeer models need you to accept their terms on the model page (approved automatically): [sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr) (required by `hybrid-ocr`) and [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr) (third reading of disputed lines, `sikadeer-ocr` and structured tasks). Create a fine-grained token with only "Read contents of gated repos you can access" and store it in the Keychain (paste, then press Enter; nothing is shown):
+`setup.sh` already fetched PP-OCRv6 in step 5. Both SikaDeer models need you to accept their terms on the model page (approved automatically): [sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr) (required by `hybrid-ocr`) and [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr) (third reading of disputed lines, `sikadeer-ocr` and structured tasks). Create a fine-grained token with only "Read contents of gated repos you can access" and store it in the Keychain (paste, then press Enter; nothing is shown):
 
 ```bash
 read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
@@ -129,7 +129,13 @@ With the account logged in to the desktop:
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-The first start loads the models. Wait a minute or two, then:
+The first start loads the models. This waits until everything answers, runs one real recognition per engine and prints `healthy`:
+
+```bash
+cd ~/macos-ai-gateway && scripts/healthcheck.sh
+```
+
+Then look at the jobs:
 
 ```bash
 cd ~/macos-ai-gateway && scripts/service.sh status

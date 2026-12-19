@@ -1,37 +1,34 @@
 #!/bin/bash
-# Deploy with git as the source of truth: pull, back up, apply, check, and roll back on failure.
-# Run by a person on the server.
+# Deploy with git as the source of truth: pull a commit whose CI passed, back up, apply, check, and
+# roll back on failure. Run by a person on the server.
 source "$(dirname "$0")/env.sh"
 
-services_up() {
-  local name
-  for name in $(services); do
-    curl -sf -m 5 "http://127.0.0.1:$(port_of "$name")/health" >/dev/null || return 1
-  done
-}
-
-# A health endpoint only proves a process answers; the smoke tests prove it can still do its job
-smoke() {
-  local name
-  for name in $(services); do
-    [ -f "$ROOT/services/$name/smoke.py" ] || continue
-    "$ROOT/services/$name/.venv/bin/python" "$ROOT/services/$name/smoke.py" "$(port_of "$name")" || return 1
-  done
-}
-
-healthy() {
-  for _ in $(seq "${HEALTH_TRIES:-90}"); do
-    if curl -sf -m 5 http://127.0.0.1:4000/health/readiness >/dev/null && services_up; then
-      smoke
-      return
-    fi
-    sleep 2
-  done
-  return 1
+# Only a commit whose `ci` job passed on GitHub Actions is deployed (.github/workflows/ci.yml).
+# The repository is public, so asking needs no token. REQUIRE_CI=false skips the question.
+verified() { # <commit>
+  [ "${REQUIRE_CI:-true}" = true ] || return 0
+  local remote url slug runs
+  remote="$(git config "branch.$(git symbolic-ref --short HEAD).remote")"
+  url="$(git config "remote.$remote.url")"
+  case "$url" in
+  https://github.com/* | git@github.com:* | ssh://git@github.com/*) ;;
+  *) die "$remote is not on GitHub, so its CI result cannot be checked; REQUIRE_CI=false in settings.env skips the check" ;;
+  esac
+  slug="${url#*github.com[:/]}"
+  slug="${slug%.git}"
+  # app 15368 is GitHub Actions: a check of the same name from another app does not count
+  runs="$(curl -sf -m 20 -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$slug/commits/$1/check-runs?check_name=ci&app_id=15368&filter=latest")" ||
+    die "cannot read the CI result of ${1:0:7} from GitHub; try again later"
+  printf '%s' "$runs" | python3 -c '
+import json, sys
+results = [run["conclusion"] for run in json.load(sys.stdin)["check_runs"]]
+sys.exit(0 if results and all(result == "success" for result in results) else 1)' ||
+    die "CI has not passed for ${1:0:7} (still running, failed or never ran): https://github.com/$slug/commits"
 }
 
 apply() {
-  "$ROOT/scripts/setup.sh" && "$ROOT/scripts/service.sh" install && healthy
+  "$ROOT/scripts/setup.sh" && "$ROOT/scripts/service.sh" install && "$ROOT/scripts/healthcheck.sh"
 }
 
 # wrapped in a function: bash reads it whole before running, so pulling a new version of this file is safe
@@ -48,6 +45,7 @@ main() {
     return
   fi
   git merge-base --is-ancestor "$old" "$new" || die "local and remote histories diverged; resolve by hand"
+  verified "$new"
 
   echo "applying:"
   git --no-pager log --oneline "$old..$new"

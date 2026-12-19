@@ -1,0 +1,122 @@
+# CI for every commit. Deployment is pull based: scripts/update.sh applies a commit on the server only
+# when the `ci` job below passed for it. No runner and no secret of this repository lives on the server.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 1 * * 1" # weekly: Homebrew, the runner image and the model host change without a commit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Shell scripts
+        run: >
+          uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
+          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh gateway/run.sh
+      - name: Python
+        run: uvx ruff@0.15.0 check --select E9,F .
+      - name: Workflows
+        run: uvx --from actionlint-py==1.7.12.25 actionlint
+
+  test:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Queues, arbiter, deploy script
+        run: uv run --locked --project services/ocr python -m unittest discover -s tests
+      - name: Documents API over HTTP
+        run: uv run --locked --project services/ocr python -m unittest discover -s services/ocr/tests
+
+  # The documented installation on a clean Mac, up to launchd services that read real text. The two
+  # SikaDeer models are gated on Hugging Face and stay out, so this runs apple-vision and pp-ocr.
+  install:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HEALTH_TRIES: "180" # a fresh database makes the gateway migrate every table on a small runner
+    defaults:
+      run:
+        shell: bash # with pipefail
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: brew install uv postgresql@18 # node, the third one the docs install, is already on the runner
+      - name: A keychain that launchd jobs can read without a prompt
+        run: |
+          security create-keychain -p ci ci.keychain
+          security set-keychain-settings ci.keychain
+          security unlock-keychain -p ci ci.keychain
+          security list-keychains -d user -s ci.keychain login.keychain
+          security default-keychain -d user -s ci.keychain
+      - name: PostgreSQL
+        run: |
+          brew services start postgresql@18
+          for _ in $(seq 60); do "$(brew --prefix postgresql@18)/bin/pg_isready" -q && exit 0; sleep 1; done
+          exit 1
+      - name: setup.sh
+        run: scripts/setup.sh
+      - name: launchd services
+        run: scripts/service.sh install
+      - name: Health and smoke tests
+        run: scripts/healthcheck.sh
+      - name: A virtual key calls chat and documents through the gateway
+        run: |
+          OCR_API_KEY="$(scripts/documents-key.sh new ci)"
+          echo "::add-mask::$OCR_API_KEY"
+          export OCR_API_KEY
+          uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png
+          uv run --project services/ocr python -c 'from PIL import Image
+          page = Image.open("samples/hello.png").convert("RGB")
+          page.save("two-pages.pdf", save_all=True, append_images=[page])'
+          /usr/bin/python3 services/ocr/examples/documents.py two-pages.pdf --model pp-ocr | tee result.txt
+          test -s result.txt
+          OCR_MODEL=apple-vision services/ocr/examples/documents.sh samples/hello.png json
+      - name: Backup
+        run: scripts/backup.sh
+      - name: Logs
+        if: failure()
+        run: |
+          scripts/service.sh status || true
+          tail -n 80 "$HOME"/Library/Logs/macos-ai-gateway/*.log || true
+      - name: Uninstall
+        run: scripts/service.sh uninstall
+
+  # the one check scripts/update.sh and branch rules look at
+  ci:
+    if: always()
+    needs: [lint, test, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success" ]

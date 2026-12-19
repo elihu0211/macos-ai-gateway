@@ -72,3 +72,5 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `error: the checkout has local changes` | A tracked file was edited on the server | Look with `git status`; move machine settings to `settings.env`, commit other changes from a development machine |
 | `error: local and remote histories diverged` | Local commits, or rewritten remote history | Resolve by hand |
 | `apply failed, rolling back` | The new version does not start or fails the smoke test | Read the logs, fix and push, then update again |
+| `error: CI has not passed for …` | The run for that commit is unfinished, failed or never started | Look at the commit list on GitHub; fix a failure from a development machine and push |
+| `error: cannot read the CI result …` | GitHub is unreachable, or the 60 anonymous API calls per hour are used up | Try again later; see `REQUIRE_CI` under [Update](operations.md#update) if it cannot wait |

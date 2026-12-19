@@ -62,9 +62,24 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 
 同時送超過 3 個 `sikadeer-ocr` 請求應看到 429。`full` 行程的 PID 寫在 `SikaDeer-OCR loaded` 那行紀錄：閒置時用 `kill -9` 結束它，它會被換掉、不影響任何請求；工作中結束，`sikadeer-ocr` 請求回 503，`hybrid-ocr` 仍回雙讀結果。`settings.env` 有同名設定時會蓋過指令列的值。
 
+## CI 做什麼
+
+每次推送與 PR 由 GitHub 代管的 runner 執行 [`ci.yml`](../../.github/workflows/ci.yml)，每週也跑一次，抓 Homebrew、runner 映像與模型主機的變動：
+
+| 工作 | 內容 |
+| :--- | :--- |
+| `lint` | shellcheck、ruff（語法與 pyflakes）、actionlint |
+| `test` | 兩組 `unittest`：排隊、仲裁、部署腳本，以及走 HTTP 的文件 API |
+| `install` | 在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
+| `ci` | 上面三項都成功才成功；`update.sh` 只認這一項 |
+
+CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在內，`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
+
+不在伺服器上安裝 self-hosted runner：公開倉庫的 PR 能讓它執行任意程式（[GitHub 安全指引](https://docs.github.com/en/actions/reference/security/secure-use)）。部署因此是伺服器自己拉取。
+
 ## 改完要驗什麼
 
-自動化測試涵蓋排隊元件與仲裁邏輯（`tests/`），其餘依改動範圍手動驗：
+自動化測試涵蓋排隊、仲裁、文件 API 與部署腳本，其餘依改動範圍手動驗：
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
@@ -73,7 +88,7 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
 | `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經代理呼叫得通 |
-| `scripts/` | `bash -n` 檢查語法，再實際跑該腳本 |
+| `scripts/` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
 
 ## 升級 LiteLLM
 
@@ -126,6 +141,6 @@ uv lock --project services/ocr
 
 ## 發佈到伺服器
 
-提交並推到 `main`，再到伺服器執行 `scripts/update.sh`。文件和它描述的程式在同一個提交裡改。
+提交並推到 `main`，等 `ci` 通過，再到伺服器執行 `scripts/update.sh`。文件和它描述的程式在同一個提交裡改。
 
 索引是 `README.md` 與 `README.zh-TW.md`。文件有 `docs/en/`、`docs/zh-TW/` 兩份，一起改。架構圖由 `docs/assets/` 的 `.yml` 畫出，改規格再重畫。

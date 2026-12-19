@@ -12,6 +12,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/elihu0211/macos-ai-gateway/actions/workflows/ci.yml"><img src="https://github.com/elihu0211/macos-ai-gateway/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon)-lightgrey" alt="macOS on Apple Silicon">
   <img src="https://img.shields.io/badge/python-3.13-3776ab" alt="Python 3.13">

@@ -19,6 +19,7 @@
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
 | `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 或 32 | Caddy 接受的最大請求 |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
+| `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查 |
 | `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
@@ -73,7 +74,8 @@
 | `scripts/service.sh status` | 工作狀態、服務健康與閘道 readiness |
 | `scripts/service.sh restart` | 重啟運行中的工作 |
 | `scripts/service.sh uninstall` | 移除 LaunchAgent |
-| `scripts/update.sh` | 拉新版、備份、套用、冒煙測試，失敗退回 |
+| `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
+| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次 |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |

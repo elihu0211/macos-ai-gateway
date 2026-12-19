@@ -19,6 +19,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
 | `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` or 32 | Largest request Caddy accepts |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Largest document upload Caddy accepts |
+| `REQUIRE_CI` | `true` | `update.sh` deploys only commits that passed CI; `false` skips the check |
 | `TRUST_LOCAL_PROXY` | unset | `true` when `cloudflared` or another proxy on this machine forwards to the gateway; `PROXY_HOSTNAME` implies it |
 | `API_DOCS` | unset | `true` serves the API reference and `/openapi.json` without login |
 | `DISABLE_ENV_LOGIN` | unset | `true` disables the shared bootstrap account |
@@ -73,7 +74,8 @@ See the [Documents API](documents-api.md).
 | `scripts/service.sh status` | Job states, service health and gateway readiness |
 | `scripts/service.sh restart` | Restarts the running jobs |
 | `scripts/service.sh uninstall` | Removes the LaunchAgents |
-| `scripts/update.sh` | Pulls, backs up, applies, runs smoke tests, rolls back on failure |
+| `scripts/update.sh` | Pulls a commit that passed CI, backs up, applies, runs smoke tests, rolls back on failure |
+| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine |
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
 | `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |

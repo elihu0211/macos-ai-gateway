@@ -97,7 +97,7 @@ security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 
 ## 6. 下載 SikaDeer 權重
 
-PP-OCRv6 在步驟 4 的 `setup.sh` 已下載。兩個 SikaDeer 模型要先在模型頁同意條款（自動核准）：[sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr)（`hybrid-ocr` 必需）與 [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr)（爭議行第三讀與 `sikadeer-ocr`、結構化任務）。建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
+PP-OCRv6 在步驟 5 的 `setup.sh` 已下載。兩個 SikaDeer 模型要先在模型頁同意條款（自動核准）：[sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr)（`hybrid-ocr` 必需）與 [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr)（爭議行第三讀與 `sikadeer-ocr`、結構化任務）。建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
 
 ```bash
 read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
@@ -129,7 +129,13 @@ cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-首次啟動要載入模型，等一兩分鐘後確認：
+首次啟動要載入模型。下面這支會等到就緒，再讓每個引擎實際辨識一次，最後印出 `healthy`：
+
+```bash
+cd ~/macos-ai-gateway && scripts/healthcheck.sh
+```
+
+再看各工作的狀態：
 
 ```bash
 cd ~/macos-ai-gateway && scripts/service.sh status

@@ -72,3 +72,5 @@
 | `error: the checkout has local changes` | 伺服器上改過版控檔案 | `git status` 查看；機器設定移到 `settings.env`，其他改動回開發端提交 |
 | `error: local and remote histories diverged` | 本機有自己的提交或遠端改寫過歷史 | 人工確認後處理 |
 | `apply failed, rolling back` | 新版起不來，或冒煙測試沒過 | 看日誌；修好推送後再更新 |
+| `error: CI has not passed for …` | 該提交的 CI 還在跑、失敗或沒跑過 | 到 GitHub 的提交列表看結果；失敗就在開發端修好再推 |
+| `error: cannot read the CI result …` | GitHub 連不上，或未驗證的 API 次數用完（每小時 60 次） | 稍後再試；急用見[更新](operations.md#更新)的 `REQUIRE_CI` |
