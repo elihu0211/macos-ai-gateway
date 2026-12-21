@@ -75,9 +75,13 @@ One object can be found twice, as an `image` and as a `barcodes`: it is painted 
 
 `background` samples a margin of 8 pixels around each box, leaving out every box being erased and every stroke of ink in the margin, such as the line of a table, so that nothing that is being erased and nothing next to it is carried in. Flat paper is filled with its own colour. Patterned or shaded paper is filled by Telea inpainting, which carries the pattern across the box. A box of more than 200,000 pixels is filled flat. It takes about a tenth of a second for a page.
 
-The pixels under a box are replaced either way, and none of them is used to make the new ones. With `background` nothing on the page shows where something was removed, so keep `findings` if someone has to check. A ruled line that passes through a box is erased inside it, so `pad` is best left small on a form whose values touch its lines.
+The pixels under a box are replaced either way, and none of them is used to make the new ones. With `background` nothing on the page shows where something was removed, so keep `findings` if someone has to check.
 
-A box that ends a little short of a stroke is widened at its ends, up to 10 pixels, to take the stroke in; it stops at a ruled line.
+The lines of a table are left alone. They are found on the page as long, thin, straight strokes (red ink is left out, so a seal's frame is not one), down to 30 levels of brightness off the paper; a fainter line is taken for paper. The margin that `pad` adds to a box of text stops at such a line, so it is never painted over the line or over the cell on its other side, and `pad` does not have to be kept small for a value that sits close to a line. Where a box of text crosses a line that goes on beyond it at both ends, the line is kept. A line that begins and ends inside the box, such as one struck through a value, is erased with it. A seal, a picture, a face or a barcode is erased whole, lines inside it included. A stroke of a character that touches a line leaves, at most, a piece of it about as thick as the line.
+
+With `background` the faint ripple that JPEG compression leaves up to 4 pixels beyond a box is made paper too, so that no shadow of the characters stays. It is taken out only where it can be told from the paper's own grain (more than 3 standard deviations off) and where it is reached from the box without crossing ink: a neighbour's edge and a table line are not touched.
+
+A box that ends a little short of a stroke is widened at its ends, up to 10 pixels, to take the stroke in; it does not follow a table line along the box, and it stops at a ruled line.
 
 ## Response
 
