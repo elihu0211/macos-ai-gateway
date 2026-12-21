@@ -91,7 +91,26 @@ macOS runner 要等很久，每分鐘的費用又是 Linux 的好幾倍，所以
 scripts/test.sh
 ```
 
-它用鎖定的相依跑那三組測試，接著對去識別化服務做型別檢查（`scripts/typecheck.sh`，也可以單獨跑），和 `test` 工作跑的是同一支腳本。檢查器是 pyright，服務用 strict、測試用 standard，設定在 `services/redact/pyproject.toml`；沒附型別的套件（pypdfium2）所需的型別宣告檔放在 `services/redact/typings/`，PyObjC 沒辦法標型別，只在一個函式裡當 `Any` 用。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。想每次推送前自動跑，可以接成 hook：`ln -s ../../scripts/test.sh .git/hooks/pre-push`。
+它用鎖定的相依跑那三組測試，接著對整個 repo 的 Python 做型別檢查（`scripts/typecheck.sh`，也可以單獨跑），和 `test` 工作跑的是同一支腳本。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。
+
+### 編輯器的警告，與提交前的檢查
+
+檢查器是 pyright。它的設定只有一份：repo 根目錄的 [`pyrightconfig.json`](../../pyrightconfig.json)，VS Code（Pylance）與 `scripts/typecheck.sh` 讀的是同一份：去識別化服務、共用的函式庫與客戶端用 strict，OCR 服務與所有測試用 standard。每個服務各是一個環境，指向自己虛擬環境的 `site-packages`，所以開著整個 repo 的編輯器，不管選了哪個直譯器，看到的都是服務看到的套件。import 被畫底線，就是那個虛擬環境還沒裝：
+
+```bash
+uv sync --project services/ocr --group client
+uv sync --project services/redact
+```
+
+沒附型別的套件（pypdfium2）所需的型別宣告檔放在 `services/redact/typings/`。PyObjC 沒辦法標型別，所以它的模組是 `Any`，載入它們的 `importlib.import_module` 就是唯一說明這件事的地方。ONNX Runtime 的輸出型別是陣列、串列、字典或稀疏張量的聯集，所以都經 `pipeline/detector.py` 的 `infer()`。
+
+要在每次提交前跑 `lint` 工作的檢查與型別檢查、每次推送前跑測試，裝一次 hook：
+
+```bash
+uv tool install pre-commit && pre-commit install
+```
+
+[`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) 列出它們。工具與版本就是 `lint` 工作的，有測試保證兩邊一樣。沒通過 hook 的提交不會成立；`git commit --no-verify` 可以略過，而 pull request 的 `lint` 工作會把前三項再跑一次。
 
 `install` 工作需要一台乾淨的機器，所以改到安裝腳本、launchd、`gateway/config.yaml` 或那個工作會動到的檔案時，合併前用手動觸發檢查：
 

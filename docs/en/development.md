@@ -91,7 +91,26 @@ A macOS runner takes a long time to get and costs many times a Linux minute, so 
 scripts/test.sh
 ```
 
-It runs the three suites with the locked dependencies, then type-checks the de-identification service (`scripts/typecheck.sh`, which can also run alone), the same script the `test` job runs. The checker is pyright, strict for the service and standard for its tests, set in `services/redact/pyproject.toml`; the stubs it needs for packages that ship no types (pypdfium2) are in `services/redact/typings/`, and PyObjC, which cannot be typed, stays `Any` inside one function. With the services up (`scripts/service.sh install`), `scripts/test.sh --live` also runs every service's smoke test through `scripts/healthcheck.sh`. To run it before every push without remembering, link it as a hook: `ln -s ../../scripts/test.sh .git/hooks/pre-push`.
+It runs the three suites with the locked dependencies, then type-checks the Python of the whole repository (`scripts/typecheck.sh`, which can also run alone), the same script the `test` job runs. With the services up (`scripts/service.sh install`), `scripts/test.sh --live` also runs every service's smoke test through `scripts/healthcheck.sh`.
+
+### Warnings in the editor, and checks before a commit
+
+The checker is pyright. Its one set of settings is [`pyrightconfig.json`](../../pyrightconfig.json) at the root of the repository, which VS Code (Pylance) and `scripts/typecheck.sh` both read: strict for the de-identification service, the shared library and the client, standard for the OCR service and for every test. Each service is an environment of its own that points at its own virtualenv's `site-packages`, so an editor with the repository open sees the packages the service sees, whichever interpreter it has selected. An underlined import means that virtualenv is not installed yet:
+
+```bash
+uv sync --project services/ocr --group client
+uv sync --project services/redact
+```
+
+The stubs for packages that ship no types (pypdfium2) are in `services/redact/typings/`. PyObjC cannot be typed, so its modules are `Any`, and the `importlib.import_module` that loads them is the one place that says so. The outputs of ONNX Runtime are typed as arrays, lists, dicts or sparse tensors, so they go through `infer()` in `pipeline/detector.py`.
+
+To run the checks of the `lint` job and the type check before every commit, and the tests before every push, install the hooks once:
+
+```bash
+uv tool install pre-commit && pre-commit install
+```
+
+[`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) lists them. The tools and versions are the `lint` job's, and a test keeps the two the same. A commit that fails a hook is not made; `git commit --no-verify` skips them, and the `lint` job of the pull request is where the first three run again.
 
 The `install` job needs a clean machine, so a change to the setup scripts, launchd, `gateway/config.yaml` or the files the job exercises is checked on demand, before the merge:
 
