@@ -74,14 +74,32 @@ More than 3 simultaneous `sikadeer-ocr` requests should produce 429s. The `full`
 
 ## What CI does
 
-Every push and pull request runs [`ci.yml`](../../.github/workflows/ci.yml) on GitHub-hosted runners, and so does a weekly schedule, which catches changes in Homebrew, the runner image and the model host:
+[`ci.yml`](../../.github/workflows/ci.yml) runs on GitHub-hosted runners. A **pull request runs only `lint`**, on Linux. A push to `main`, a weekly schedule (which catches changes in Homebrew, the runner image and the model host) and a manual run run all of it:
 
 | Job | What it runs |
 | :--- | :--- |
-| `lint` | shellcheck, ruff (syntax and pyflakes), actionlint |
-| `test` | The three `unittest` suites: queues, arbiter and the deploy script; the Documents API over HTTP; de-identification |
-| `install` | The deployment steps on a clean Mac, launchd services, smoke tests, chat and Documents calls with a virtual key, a backup, uninstall |
-| `ci` | Succeeds only when the three above do; this is the one `update.sh` reads |
+| `lint` | Every event: shellcheck, ruff (syntax and pyflakes), actionlint |
+| `test` | Not on a pull request, on macOS: `scripts/test.sh`, the three `unittest` suites: queues, arbiter and the deploy script; the Documents API over HTTP; de-identification |
+| `install` | Not on a pull request, on macOS: the deployment steps on a clean Mac, launchd services, smoke tests, chat and Documents calls with a virtual key, a backup, uninstall |
+| `ci` | Succeeds only when the jobs that should have run did: all three, or `lint` alone on a pull request. This is the one `update.sh` reads, and it reads it on a `main` commit, where all three ran |
+
+### Test on your own Mac
+
+A macOS runner takes a long time to get and costs many times a Linux minute, so a pull request does not use one. A green pull request therefore means `lint` passed, not that the tests did. Before you push:
+
+```bash
+scripts/test.sh
+```
+
+It runs the three suites with the locked dependencies, the same script the `test` job runs. With the services up (`scripts/service.sh install`), `scripts/test.sh --live` also runs every service's smoke test through `scripts/healthcheck.sh`. To run it before every push without remembering, link it as a hook: `ln -s ../../scripts/test.sh .git/hooks/pre-push`.
+
+The `install` job needs a clean machine, so a change to the setup scripts, launchd, `gateway/config.yaml` or the files the job exercises is checked on demand, before the merge:
+
+```bash
+gh workflow run ci.yml --ref <your-branch>
+```
+
+The merge to `main` runs everything again, and the server deploys only a commit whose `ci` passed.
 
 CI holds no secret, so the two gated SikaDeer models are left out: verify `hybrid-ocr` and `sikadeer-ocr` on your own machine. CodeQL also scans the code and the workflows, and Dependabot opens weekly pull requests for dependencies and Actions (a release has to be a week old).
 
@@ -93,6 +111,7 @@ The automated tests cover queueing, arbitration, the Documents API, de-identific
 
 | Changed | Check |
 | :--- | :--- |
+| Anything | `scripts/test.sh`, and with the services up `scripts/test.sh --live` |
 | `lib/aigw/`, `pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
 | `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`, then `services/redact/smoke.py 8002` with the OCR service running |
 | `documents/` | Both `unittest` sets above, then `services/ocr/examples/documents.py` through the gateway |

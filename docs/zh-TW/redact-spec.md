@@ -14,7 +14,7 @@
 | R4 | 失敗時關閉 | 偵測器跑不起來就回錯誤、不回影像 | OCR 服務停掉時回 503，沒有輸出檔 |
 | R5 | 資料不離開這台機器 | 全部在本機跑；唯一會呼叫的位址是 OCR 服務，預設在 loopback，除非 `REDACT_OCR_URL` 另設 | 程式碼沒有呼叫其他位址 |
 | R6 | 有上限 | 限制請求大小、頁數、像素、佇列與工作時間 | 拒絕的情況在這裡測；佇列與卡住的 worker 換掉，由共用的 queueing 模組的測試涵蓋 |
-| R7 | 和閘道其他部分長得一樣 | OpenAI 相容的 chat completions，由 LiteLLM 轉送 | CI 的 install 工作會經閘道送一次請求 |
+| R7 | 和閘道其他部分長得一樣 | OpenAI 相容的 chat completions，由 LiteLLM 轉送 | CI 的 install 工作會經閘道送一次請求，它在 `main`、每週與手動觸發時跑，PR 不跑 |
 
 它是一組偵測器，不是保證：R1 只對偵測器找得到的內容成立，找不到的見 [API 參考](redact-api.md#它不做什麼)。
 
@@ -189,7 +189,7 @@ uv run --locked --project services/redact python -m unittest discover -s service
 python3 services/redact/smoke.py
 ```
 
-單元測試不需要模型：辨識結果是假的，所以能在 CI 跑。涵蓋每個偵測器的正反例、塗的動作（含橫躺的文字與 EXIF 方向）、帶著刻意放進去的文字層與中繼資料的 PDF 往返、各種上限、錯誤對應，以及回應與 traceback 裡不出現機密值。煙霧測試需要服務在跑，送一張影像與一份 PDF。CI 的 install 工作會經閘道送一張影像與一份 PDF。
+單元測試不需要模型：辨識結果是假的，所以能在 CI 與 Mac 上的 `scripts/test.sh` 跑。涵蓋每個偵測器的正反例、塗的動作（含橫躺的文字與 EXIF 方向）、帶著刻意放進去的文字層與中繼資料的 PDF 往返、各種上限、錯誤對應，以及回應與 traceback 裡不出現機密值。煙霧測試需要服務在跑，送一張影像與一份 PDF。CI 的 install 工作會經閘道送一張影像與一份 PDF。
 
 2026-12-21 在開發用的 Mac 上以真實模型檢查：
 
@@ -205,7 +205,7 @@ python3 services/redact/smoke.py
 
 擦除一整頁 A4（200 dpi）上十二個框花 0.14 秒，另加讀取的時間，讀取是一頁約兩秒裡的大部分。
 
-還沒檢查的：手寫內容（手寫的姓名與簽名到底讀不讀得出來、找不找得到）；經閘道送 PDF（CI 會是第一次）、`hybrid-ocr`（模型需授權下載，那台機器上沒有）、真實照片裡的人臉，以及整整 20 頁的 PDF。
+還沒檢查的：手寫內容（手寫的姓名與簽名到底讀不讀得出來、找不找得到）；經閘道送 PDF（第一次會是 install 工作：`gh workflow run ci.yml --ref <分支>`）、`hybrid-ocr`（模型需授權下載，那台機器上沒有）、真實照片裡的人臉，以及整整 20 頁的 PDF。
 
 ## 待決定的事
 

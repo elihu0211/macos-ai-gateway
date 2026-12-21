@@ -14,7 +14,7 @@ For people who maintain or evaluate the `redact` model: what it is required to d
 | R4 | It fails closed | A detector that cannot run gives an error and no image | OCR service down gives 503 and no output file |
 | R5 | Nothing leaves the machine | Every part runs here; the one address it calls is the OCR service, on loopback unless `REDACT_OCR_URL` says otherwise | The code calls nothing else |
 | R6 | It is bounded | Limits on body, pages, megapixels, queue and job time | The refusals are tested here; the queue and the replacement of a hung worker are tested with the shared queueing module |
-| R7 | It looks like the rest of the gateway | OpenAI-compatible chat completions, routed by LiteLLM | A request through the gateway, in CI's install job |
+| R7 | It looks like the rest of the gateway | OpenAI-compatible chat completions, routed by LiteLLM | A request through the gateway, in CI's install job, which runs on `main`, weekly and on demand, not on a pull request |
 
 It is a set of detectors, not a guarantee: R1 holds for what the detectors find, and the [API reference](redact-api.md#what-it-does-not-do) lists what they cannot find.
 
@@ -189,7 +189,7 @@ uv run --locked --project services/redact python -m unittest discover -s service
 python3 services/redact/smoke.py
 ```
 
-The unit tests need no model: the reading is faked, so they run in CI. They cover each detector with positive and negative cases, painting (including sideways text and EXIF orientation), the PDF round trip with a planted text layer and metadata, limits, the error mapping and that no secret appears in an answer or a traceback. The smoke test needs the running service and does one image and one PDF. CI's install job sends one image and one PDF through the gateway.
+The unit tests need no model: the reading is faked, so they run in CI and with `scripts/test.sh` on a Mac. They cover each detector with positive and negative cases, painting (including sideways text and EXIF orientation), the PDF round trip with a planted text layer and metadata, limits, the error mapping and that no secret appears in an answer or a traceback. The smoke test needs the running service and does one image and one PDF. CI's install job sends one image and one PDF through the gateway.
 
 Checked on a development Mac with the real models on 2026-12-21:
 
@@ -205,7 +205,7 @@ Checked on a development Mac with the real models on 2026-12-21:
 
 Erasing took 0.14 s for twelve boxes on a full A4 page at 200 dpi, plus the reading, which is the larger part of the two seconds a page takes.
 
-Not yet checked: handwriting, whether a handwritten name or a signature is read and found at all; a request through the gateway for a PDF (CI will be the first), `hybrid-ocr` (its models are gated and were not on that machine), faces in a real photograph, and a PDF of the full 20 pages.
+Not yet checked: handwriting, whether a handwritten name or a signature is read and found at all; a request through the gateway for a PDF (the install job will be the first: `gh workflow run ci.yml --ref <branch>`), `hybrid-ocr` (its models are gated and were not on that machine), faces in a real photograph, and a PDF of the full 20 pages.
 
 ## Open decisions
 

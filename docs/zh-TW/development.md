@@ -74,14 +74,32 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 
 ## CI 做什麼
 
-每次推送與 PR 由 GitHub 代管的 runner 執行 [`ci.yml`](../../.github/workflows/ci.yml)，每週也跑一次，抓 Homebrew、runner 映像與模型主機的變動：
+[`ci.yml`](../../.github/workflows/ci.yml) 由 GitHub 代管的 runner 執行。**PR 只跑 `lint`**，在 Linux 上。推送到 `main`、每週排程（抓 Homebrew、runner 映像與模型主機的變動）與手動觸發，才會全部跑：
 
 | 工作 | 內容 |
 | :--- | :--- |
-| `lint` | shellcheck、ruff（語法與 pyflakes）、actionlint |
-| `test` | 三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
-| `install` | 在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
-| `ci` | 上面三項都成功才成功；`update.sh` 只認這一項 |
+| `lint` | 每種觸發都跑：shellcheck、ruff（語法與 pyflakes）、actionlint |
+| `test` | PR 不跑，在 macOS 上：`scripts/test.sh`，三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
+| `install` | PR 不跑，在 macOS 上：在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
+| `ci` | 該跑的工作都成功才成功：三項都要，PR 上則是只有 `lint`。`update.sh` 只認這一項，而且是看 `main` 上的提交，那裡三項都跑過 |
+
+### 在自己的 Mac 上測
+
+macOS runner 要等很久，每分鐘的費用又是 Linux 的好幾倍，所以 PR 不用它。因此 PR 綠燈只代表 `lint` 過了，不代表測試過了。推送前先跑：
+
+```bash
+scripts/test.sh
+```
+
+它用鎖定的相依跑那三組測試，和 `test` 工作跑的是同一支腳本。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。想每次推送前自動跑，可以接成 hook：`ln -s ../../scripts/test.sh .git/hooks/pre-push`。
+
+`install` 工作需要一台乾淨的機器，所以改到安裝腳本、launchd、`gateway/config.yaml` 或那個工作會動到的檔案時，合併前用手動觸發檢查：
+
+```bash
+gh workflow run ci.yml --ref <你的分支>
+```
+
+合併到 `main` 時會再全部跑一次，伺服器只部署 `ci` 通過的提交。
 
 CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在內，`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
 
@@ -93,6 +111,7 @@ CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在�
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
+| 任何改動 | `scripts/test.sh`，服務已啟動時再跑 `scripts/test.sh --live` |
 | `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
 | `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`，再在 OCR 服務執行中跑 `services/redact/smoke.py 8002` |
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
