@@ -56,7 +56,7 @@ mkdir -p "$LOG_DIR"
 cat <<MSG
 
 Done.
-  Run in the foreground, one terminal each: services/ocr/run.sh and gateway/run.sh
+  Run in the foreground, one terminal each: services/ocr/run.sh, services/redact/run.sh and gateway/run.sh
   Run as background services:               scripts/service.sh install
   Admin UI:       http://127.0.0.1:4000/ui  (user admin)
   Read password:  security find-generic-password -a "\$USER" -s $(kc_name LITELLM_UI_PASSWORD) -w

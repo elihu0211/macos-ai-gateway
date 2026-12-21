@@ -24,6 +24,13 @@ model_list:
       api_base: http://127.0.0.1:8001/v1
       api_key: unused
       timeout: 600
+  # de-identification: services/redact reads the page through the OCR service and paints the personal data out
+  - model_name: redact
+    litellm_params:
+      model: openai/redact
+      api_base: http://127.0.0.1:8002/v1
+      api_key: unused
+      timeout: 900
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
