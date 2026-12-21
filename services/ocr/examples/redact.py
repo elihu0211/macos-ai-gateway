@@ -7,18 +7,26 @@
 A prototype. Nothing leaves your machine except the image sent to your own gateway, and the report names only
 the kinds and counts of what was found, never the values.
 
-What it finds: Taiwan national ID numbers (checked by their check digit), phone numbers, e-mail addresses,
-card numbers (Luhn), and the values written after a label such as 統編, 帳號 or 姓名. What it does not find:
-a name or an address with no label, a seal or a signature, or anything the reading missed. A page that
-matters still needs a person's eyes on the result.
+What it finds in the text: Taiwan national ID numbers (checked by their check digit), phone numbers, e-mail
+addresses, card numbers (Luhn), and the values written after a label such as 統編, 帳號 or 姓名. What it does
+not find: a name or an address with no label, a handwritten signature, or anything the reading missed. A page
+that matters still needs a person's eyes on the result.
 
 The prototype paints over character boxes (`pp-ocr`, `hybrid-ocr`). `apple-vision` has no character boxes, so
 it paints the whole line. Only images: a PDF would be split into page images first.
+
+--visual adds a second track for what is not text, found without reading it:
+    seal      the layout model's seal regions        (`pp-ocr`, `hybrid-ocr`; the gateway answers task=json)
+    image     its picture regions: a logo and a photo alike
+    faces     Apple Vision face rectangles, run here, on this machine
+    barcodes  Apple Vision barcode and QR code boxes; the payload is never read
+Both tracks paint into the same image. If a detector cannot run, nothing is written.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -133,6 +141,82 @@ def boxes_of(reading: Reading, pad: int = 4, mask_review: bool = False) -> tuple
     return out, found
 
 
+# --- what is not text: seals, pictures, faces, barcodes ---------------------------------------------------
+
+# --visual kind -> the layout regions it paints. `image` is every picture the layout model finds, a logo and a
+# photo alike. The layout model has no class for a signature.
+REGION_KINDS = {"seal": {"seal"}, "image": {"image", "header_image", "footer_image"}}
+VISION_KINDS = ("faces", "barcodes")  # found by Apple Vision, in this process
+VISUAL = (*REGION_KINDS, *VISION_KINDS)
+
+
+class NoVision(RuntimeError):
+    """Faces or barcodes were asked for and Apple Vision could not look."""
+
+
+def regions_of(reading: Reading, kinds) -> list[tuple[str, Box]]:
+    """(kind, box) of the layout regions in the reading that belong to the asked kinds."""
+    kind_of = {region_type: kind for kind in kinds if kind in REGION_KINDS for region_type in REGION_KINDS[kind]}
+    return [(kind_of[r.type], r.bbox) for r in reading.regions if r.type in kind_of]
+
+
+def from_vision(x: float, y: float, w: float, h: float, width: int, height: int) -> Box:
+    """A Vision box (0 to 1, origin at the bottom left) -> pixels from the top left, rounded outwards."""
+    return (max(0, math.floor(x * width)), max(0, math.floor((1 - y - h) * height)),
+            min(width, math.ceil((x + w) * width)), min(height, math.ceil((1 - y) * height)))
+
+
+def vision_boxes(image: Image.Image, kinds) -> list[tuple[str, Box]]:
+    """(kind, box) of the faces and barcodes Apple Vision finds in the pixels, which stay on this machine.
+
+    It fails rather than return less: a page meant to lose its faces must not come out looking as if it had
+    none. A barcode's payload is not read."""
+    try:
+        import objc
+        import Quartz
+        import Vision
+        from Foundation import NSData
+    except ImportError as error:
+        raise NoVision(f"faces and barcodes need Apple Vision (macOS with pyobjc): {error}") from error
+    width, height = image.size
+    makers = {"faces": Vision.VNDetectFaceRectanglesRequest, "barcodes": Vision.VNDetectBarcodesRequest}
+    requests = {kind: makers[kind].alloc().init() for kind in kinds}
+    with objc.autorelease_pool():
+        pixels = image.convert("RGB").tobytes()
+        data = NSData.dataWithBytes_length_(pixels, len(pixels))
+        picture = Quartz.CGImageCreate(
+            width, height, 8, 24, width * 3, Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB),
+            Quartz.kCGImageAlphaNone, Quartz.CGDataProviderCreateWithCFData(data), None, False,
+            Quartz.kCGRenderingIntentDefault)
+        handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(picture, None)
+        ok, error = handler.performRequests_error_(list(requests.values()), None)
+        if not ok:
+            raise NoVision(f"Apple Vision failed: {error}")
+        found = []
+        for kind, request in requests.items():
+            for observation in request.results() or []:
+                box = observation.boundingBox()
+                found.append((kind, from_vision(box.origin.x, box.origin.y, box.size.width, box.size.height,
+                                                width, height)))
+    return found
+
+
+def margin(kind: str, box: Box, pad: int) -> int:
+    """A face rectangle stops at the brow and the chin, so a face is painted a fifth wider than Vision drew it."""
+    x0, y0, x1, y1 = box
+    return max(pad, round(0.2 * max(x1 - x0, y1 - y0))) if kind == "faces" else pad
+
+
+def visual_boxes(image: Image.Image, reading: Reading, kinds, pad: int, detect=vision_boxes) -> tuple[list[Box], Counter]:
+    """The boxes of the second track, and how many of each kind. `detect` looks for faces and barcodes."""
+    seen = regions_of(reading, kinds)
+    asked = [kind for kind in VISION_KINDS if kind in kinds]
+    if asked:
+        seen += detect(image, asked)
+    return ([grow(box, margin(kind, box, pad), reading.width, reading.height) for kind, box in seen],
+            Counter(kind for kind, _ in seen))
+
+
 # --- the image --------------------------------------------------------------------------------------------
 
 def upright(image: Image.Image) -> Image.Image:
@@ -151,8 +235,11 @@ def paint(image: Image.Image, boxes: list[Box]) -> Image.Image:
     return clean
 
 
-def redact(image: Image.Image, reading: Reading, pad: int = 4, mask_review: bool = False) -> tuple[Image.Image, Counter]:
+def redact(image: Image.Image, reading: Reading, pad: int = 4, mask_review: bool = False, visual=(),
+           detect=vision_boxes) -> tuple[Image.Image, Counter]:
     """(image, reading of the same image) -> (the image with the data painted over, what was found).
+
+    `visual` names what to paint besides text (see VISUAL); `detect` finds faces and barcodes.
 
     Refuses when the reading is of a picture of another size: boxes that do not belong to this picture would
     paint the wrong place and leave the data showing."""
@@ -161,10 +248,19 @@ def redact(image: Image.Image, reading: Reading, pad: int = 4, mask_review: bool
         raise InvalidResponse(f"the reading is of a {reading.width}x{reading.height} image, this one is "
                               f"{image.width}x{image.height}")
     boxes, found = boxes_of(reading, pad, mask_review)
-    return paint(image, boxes), found
+    more, seen = visual_boxes(image, reading, visual, pad, detect)
+    return paint(image, boxes + more), found + seen
 
 
 # --- command line -----------------------------------------------------------------------------------------
+
+def visual_kinds(value: str) -> tuple[str, ...]:
+    kinds = VISUAL if value == "all" else tuple(kind for kind in value.split(",") if kind)
+    unknown = [kind for kind in kinds if kind not in VISUAL]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown {', '.join(unknown)}; choose from {', '.join(VISUAL)} or all")
+    return kinds
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
@@ -175,7 +271,13 @@ def main() -> int:
     ap.add_argument("--reading", type=Path, help="a saved reading (the JSON in message.content) instead of a call")
     ap.add_argument("--pad", type=int, default=4, help="pixels added around every box")
     ap.add_argument("--mask-review", action="store_true", help="paint every line hybrid-ocr left marked for review")
+    ap.add_argument("--visual", type=visual_kinds, default=(), metavar="KINDS",
+                    help=f"also paint what is not text: {','.join(VISUAL)} (comma separated) or all")
     args = ap.parse_args()
+    regions = any(kind in REGION_KINDS for kind in args.visual)
+    if regions and args.model == "apple-vision" and not args.reading:
+        print("seal and image regions come from the layout model: use pp-ocr or hybrid-ocr", file=sys.stderr)
+        return 2
 
     raw = args.image.read_bytes()
     try:
@@ -191,9 +293,9 @@ def main() -> int:
                     print("set OCR_API_KEY", file=sys.stderr)
                     return 2
                 reading = OcrClient(args.url, key, model=args.model).read(
-                    raw, media_type, char_boxes=args.model != "apple-vision")
-            result, found = redact(source, reading, args.pad, args.mask_review)
-    except GatewayError as error:
+                    raw, media_type, char_boxes=args.model != "apple-vision", task="json" if regions else "text")
+            result, found = redact(source, reading, args.pad, args.mask_review, args.visual)
+    except (GatewayError, NoVision) as error:
         print(f"not redacted: {error}", file=sys.stderr)
         return 1
 
