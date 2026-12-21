@@ -13,6 +13,10 @@ services/ocr/run.sh
 ```
 
 ```bash
+services/redact/run.sh
+```
+
+```bash
 gateway/run.sh
 ```
 
@@ -20,6 +24,12 @@ Restart the service after changing Python code. To test recognition alone, skip 
 
 ```bash
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png
+```
+
+The same for de-identification, which needs only the OCR and redact services:
+
+```bash
+OCR_API_KEY=unused OCR_URL=http://127.0.0.1:8002 python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
 ```
 
 ## Test concurrency without the real weights
@@ -69,7 +79,7 @@ Every push and pull request runs [`ci.yml`](../../.github/workflows/ci.yml) on G
 | Job | What it runs |
 | :--- | :--- |
 | `lint` | shellcheck, ruff (syntax and pyflakes), actionlint |
-| `test` | Both `unittest` suites: queues, arbiter and the deploy script, then the Documents API over HTTP |
+| `test` | The three `unittest` suites: queues, arbiter and the deploy script; the Documents API over HTTP; de-identification |
 | `install` | The deployment steps on a clean Mac, launchd services, smoke tests, chat and Documents calls with a virtual key, a backup, uninstall |
 | `ci` | Succeeds only when the three above do; this is the one `update.sh` reads |
 
@@ -79,11 +89,12 @@ The server runs no self-hosted runner: on a public repository a pull request cou
 
 ## What to check after a change
 
-The automated tests cover queueing, arbitration, the Documents API and the deploy script. Check the rest by hand according to what changed:
+The automated tests cover queueing, arbitration, the Documents API, de-identification and the deploy script. Check the rest by hand according to what changed:
 
 | Changed | Check |
 | :--- | :--- |
 | `lib/aigw/`, `pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
+| `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`, then `services/redact/smoke.py 8002` with the OCR service running |
 | `documents/` | Both `unittest` sets above, then `services/ocr/examples/documents.py` through the gateway |
 | `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
 | Detection, cropping, arbitration thresholds, preprocessing | Run `src/evaluate.py` on images with known text and re-measure the [OCR evaluation](ocr-evaluation.md) |
@@ -127,7 +138,7 @@ A service is a folder under `services/`; the scripts find it by its `service.env
 
 | File | Content |
 | :--- | :--- |
-| `service.env` | `PORT=8002` (a free loopback port) |
+| `service.env` | `PORT=8003` (a free loopback port) |
 | `pyproject.toml`, `uv.lock` | Its own dependencies, so services cannot break each other |
 | `run.sh` | Starts it on `127.0.0.1:$PORT`; copy `services/ocr/run.sh` |
 | `worker.py` | `GET /health` (503 when it cannot work) and the OpenAI-compatible endpoints it serves |

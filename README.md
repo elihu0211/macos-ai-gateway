@@ -48,6 +48,7 @@
 | Service | Models | What it does | More |
 | :--- | :--- | :--- | :--- |
 | OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting; returns ruled tables as Markdown and turns sideways pages upright | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
+| Redact | `redact` | Paints personal data out of an image: Taiwan ID, phone, e-mail, card and labelled values in the text; seals, pictures, faces and barcodes besides. Returns the new image and where it painted, never what it said | [De-identification API](docs/en/redact-api.md) |
 
 Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).
 
@@ -117,6 +118,7 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |
 | [API](docs/en/api.md) | Reference | Endpoints, fields, errors and examples |
 | [Documents API](docs/en/documents-api.md) | How-to | Send whole PDFs, follow and fetch; [OpenAPI](docs/openapi/documents.yaml) |
+| [De-identification API](docs/en/redact-api.md) | Reference | Paint personal data out of images: fields, kinds, results and limits |
 | [Configuration](docs/en/configuration.md) | Reference | Settings, scripts, secrets and file locations |
 | [Choosing an OCR model](docs/en/ocr-models.md) | Explanation | Decide which OCR engine to use and know its limits |
 | [OCR evaluation](docs/en/ocr-evaluation.md) | Reference | Error rates by layout |

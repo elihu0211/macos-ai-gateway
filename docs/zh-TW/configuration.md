@@ -42,6 +42,20 @@
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
 
+### 去識別化服務
+
+見[去識別化 API](redact-api.md)。它透過 OCR 服務讀頁面，所以 OCR 服務也要在跑。
+
+| 名稱 | 預設 | 作用 |
+| :--- | :--- | :--- |
+| `REDACT_WORKERS` | 效能核心數的一半，1 到 4 | 工作程序數；OCR 服務讀頁面時，每個程序都握著那一頁 |
+| `REDACT_QUEUE` | 32 | 可等待的工作數 |
+| `REDACT_JOB_TIMEOUT` | 900 | 卡住的程序幾秒後換掉 |
+| `REDACT_OCR_URL` | `http://127.0.0.1:8001` | 讀頁面的 OCR 服務 |
+| `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
+| `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
+| `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限 |
+
 ### 文件 API
 
 見[文件 API](documents-api.md)。
@@ -94,6 +108,7 @@
 | 443 | Caddy（啟用時） | 所有介面 |
 | 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
+| 8002 | 去識別化服務 | 固定 `127.0.0.1` |
 | 5432 | PostgreSQL | 依 PostgreSQL 設定 |
 
 ## Keychain 項目

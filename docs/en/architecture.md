@@ -94,6 +94,7 @@ Only the gateway faces callers. Services are protected by listening on loopback;
 | `fast` processes | Decode images, Apple Vision, PP-OCRv6, layout and table assembly | HTTP | `services/ocr/jobs.py`, `vision.py` |
 | `dual` processes | Preprocess, detect, both CTC readers, arbitration | HTTP, language model | `services/ocr/src/pipeline/` |
 | `full` process | Third reading of disputed lines, `kv` and `sikadeer-ocr` | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
+| Redact service | Finds personal data in a reading and paints it out; finds faces and barcodes with Apple Vision | Reading pages: it asks the OCR service on loopback | `services/redact/` |
 | Document jobs | Splitting whole PDFs, scheduling, retries, resuming and expiry; state in the service's own SQLite | Writing content to the gateway database | `services/ocr/documents/` |
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
