@@ -7,11 +7,14 @@ import fcntl
 import json
 import os
 
+from typing import NamedTuple
+
 import numpy as np
 
 import vision
 from config import load_config
 from documents.render import PageRef, count_pages as pages_in, render
+from recognizers.base import ReadOptions
 
 config = load_config()
 loaded = {}
@@ -81,6 +84,17 @@ def load(source):
     return vision.decode_image(source)
 
 
+class Read(NamedTuple):
+    """A page and what the caller asked of its reading. A bare source reads with the defaults."""
+
+    source: object
+    options: ReadOptions
+
+
+def unpack(job):
+    return (job.source, job.options) if isinstance(job, Read) else (job, ReadOptions())
+
+
 def page(source):
     image = load(source)
     return image.size, np.asarray(image)
@@ -98,15 +112,17 @@ def apple_vision(source):
     return image.size, {"text": "\n".join(line["text"] for line in lines), "lines": lines}
 
 
-def pp_ocr(source):
+def pp_ocr(job):
+    source, options = unpack(job)
     size, pixels = page(source)
-    return size, engine().read_single(pixels)
+    return size, engine().read_single(pixels, options)
 
 
-def first_pass(source):
+def first_pass(job):
     """hybrid-ocr, first half: (size, result, crops of the disputed lines)."""
+    source, options = unpack(job)
     size, pixels = page(source)
-    result, crops = engine().first_pass(pixels)
+    result, crops = engine().first_pass(pixels, options)
     return size, result, crops
 
 

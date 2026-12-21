@@ -101,6 +101,7 @@ Only the gateway faces callers. Services are protected by listening on loopback;
 gateway/          LiteLLM configuration and launcher
 services/<name>/  one model service each: code, dependencies, port, smoke test
 lib/aigw/         queueing shared by services
+clients/python/   client of the OCR interface for applications: typed results, retries (standard library only)
 scripts/          setup, services, update, backup, TLS proxy
 deploy/           Caddy and Cloudflare Tunnel configuration
 ```

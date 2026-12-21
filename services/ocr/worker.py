@@ -26,7 +26,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 import jobs
 from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
@@ -37,6 +37,8 @@ from documents.results import to_check
 from documents.scheduler import Scheduler
 from documents.store import Store
 from pipeline.arbiter import apply_third_readings, finalise
+from pipeline.chars import attach
+from recognizers.base import ReadOptions
 
 
 def setting(name, default):
@@ -68,6 +70,9 @@ MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
 MAX_DOCUMENT = setting("DOCUMENTS_MAX_MB", 50) * 1024 * 1024
 DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
                      or Path.home() / "Library/Application Support/macos-ai-gateway/documents")
+
+# a list of the characters one locale does not write is a few thousand
+MAX_BANNED = 20000
 
 state = {}
 
@@ -110,20 +115,20 @@ def decoder_unused(crops):
     return None
 
 
-def settled(result, readings, decoder):
+def settled(result, readings, decoder, banned=""):
     """decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
     if readings:
-        result = apply_third_readings(result, readings)
-    result = finalise(result)
+        result = apply_third_readings(result, readings, banned)
+    result = attach(finalise(result))
     result.update(escalated=len(readings or []), decoder=decoder)
     return result
 
 
-async def run_hybrid(url, request):
+async def run_hybrid(url, options, request):
     """Both CTC readers on every line; the disputed lines then go to the decoder of the full model."""
     require("ppocr", "flash")
     with state["lanes"]["dual"].admit():
-        size, result, crops = await submit("dual", jobs.first_pass, url, request)
+        size, result, crops = await submit("dual", jobs.first_pass, jobs.Read(url, options), request)
     readings, decoder = None, decoder_unused(crops)
     if decoder is None:
         try:
@@ -135,7 +140,7 @@ async def run_hybrid(url, request):
             decoder = "busy"
         except WorkerFailed:
             decoder = "failed"
-    return size, settled(result, readings, decoder)
+    return size, settled(result, readings, decoder, options.banned)
 
 
 def structured(model, task):
@@ -223,6 +228,9 @@ class ChatRequest(BaseModel):
     response_format: ResponseFormat | None = None
     # markdown and json: layout and tables over the recognised lines; kv needs field extraction by the full model
     task: Literal["text", "markdown", "json", "kv"] = "text"
+    # pp-ocr and hybrid-ocr only; in extra_body with the OpenAI SDK
+    banned_chars: str = Field("", max_length=MAX_BANNED)  # characters no reader may write; the caller owns the list
+    char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
 async def read_request(request: Request) -> ChatRequest:
@@ -350,17 +358,21 @@ async def chat_completions(request: Request):
     layout = structured(name, body.task)
     if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr") and not layout:
         raise HTTPException(400, f"{name} cannot do task {body.task}; use hybrid-ocr or sikadeer-ocr")
+    options = ReadOptions(body.banned_chars, body.char_boxes)
+    if options != ReadOptions() and (name not in ("pp-ocr", "hybrid-ocr") or needs_full(name, body.task)):
+        raise HTTPException(400, "banned_chars and char_boxes work with pp-ocr and hybrid-ocr on the text, "
+                                 "markdown and json tasks")
     if layout:
         require("structure")
     if name == "apple-vision":
         (width, height), result = await run_fast(jobs.apple_vision, urls[0], request)
     elif name == "pp-ocr":
         require("ppocr")
-        (width, height), result = await run_fast(jobs.pp_ocr, urls[0], request)
+        (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(urls[0], options), request)
     elif needs_full(name, body.task):
         (width, height), result = await run_full(urls[0], body.task, request)
     else:
-        (width, height), result = await run_hybrid(urls[0], request)
+        (width, height), result = await run_hybrid(urls[0], options, request)
     if layout:  # the request already holds its place in a lane
         result = await submit("fast", jobs.describe, (urls[0], result, body.task), request)
     result.update(engine=name, width=width, height=height, seconds=round(time.perf_counter() - started, 3))

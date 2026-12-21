@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from pipeline.detector import cpu_session, split_wide
-from recognizers.base import LineRead, frames_to_text
+from recognizers.base import LineRead, banned_indices, frames_to_text
 
 BACKENDS = ("onnx", "torch")
 MAX_SIDE, MIN_SIDE = 1280, 48  # the resize rule the model was trained with
@@ -65,6 +65,7 @@ class SikaDeerFlashReader:
             raise ValueError(f"b_backend must be one of {', '.join(BACKENDS)}")
         self.table = [""] + list(read_json(folder, "charset.json"))
         self.backend, self.height, self.max_ratio, self.batch = backend, height, max_ratio, batch
+        self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
         if backend == "onnx":
             # one thread per call and several calls at once scales better than splitting one small line
             self.session = cpu_session(folder / "onnx" / "flash.int8.onnx", 1)
@@ -93,30 +94,42 @@ class SikaDeerFlashReader:
             out.extend((owner, self.prepare(np.ascontiguousarray(cut), upright), upright) for cut in cuts)
         return out
 
-    def read(self, lines: Sequence[np.ndarray], vertical: Sequence[bool]) -> list[LineRead]:
-        """RGB line images (columns stay upright, flagged in `vertical`) -> one reading each."""
+    def classes(self, banned: str) -> list[int]:
+        if banned not in self.requested:
+            if len(self.requested) >= 16:
+                self.requested.clear()
+            self.requested[banned] = banned_indices(self.table, banned)
+        return self.requested[banned]
+
+    def read(self, lines: Sequence[np.ndarray], vertical: Sequence[bool], banned: str = "") -> list[LineRead]:
+        """RGB line images (columns stay upright, flagged in `vertical`) -> one reading each.
+        banned: characters this call may not write."""
         pieces = self.pieces(lines, vertical)
+        never = self.classes(banned) if banned else []
         if self.backend == "onnx":
-            read = list(self.lanes.map(self._run_onnx, ((p, v) for _, p, v in pieces)))
+            read = list(self.lanes.map(self._run_onnx, ((p, v, never) for _, p, v in pieces)))
         else:
-            read = self._run_torch(pieces)
+            read = self._run_torch(pieces, never)
         out = [LineRead() for _ in lines]
         for (owner, _, _), piece in zip(pieces, read):
             out[owner] = out[owner] + piece
         return out
 
-    def _decode(self, log_probs: np.ndarray) -> LineRead:
+    def _decode(self, log_probs: np.ndarray, never: list[int]) -> LineRead:
+        if never:  # these classes never win; the probability of the winner stays what the model gave it
+            log_probs = log_probs.copy()
+            log_probs[:, never] = -np.inf
         best = log_probs.argmax(1)
         return frames_to_text(best.tolist(), np.exp(log_probs[np.arange(len(best)), best]).tolist(), self.table)
 
-    def _run_onnx(self, job: tuple[np.ndarray, bool]) -> LineRead:
-        piece, upright = job
+    def _run_onnx(self, job: tuple[np.ndarray, bool, list[int]]) -> LineRead:
+        piece, upright, never = job
         tensor, sizes = to_tensor([piece])
         horizontal, column = self.session.run(None, {"image": tensor, "size": sizes[0]})
         frames = 2 * math.ceil(piece.shape[0 if upright else 1] / 16)  # two frames per 16 px of the long axis
-        return self._decode((column if upright else horizontal)[0, :frames])
+        return self._decode((column if upright else horizontal)[0, :frames], never)
 
-    def _run_torch(self, pieces: list[tuple[int, np.ndarray, bool]]) -> list[LineRead]:
+    def _run_torch(self, pieces: list[tuple[int, np.ndarray, bool]], never: list[int]) -> list[LineRead]:
         import torch
 
         # similar sizes together, so that one tall or long piece does not pad all the others
@@ -137,7 +150,7 @@ class SikaDeerFlashReader:
                 log_probs, lengths = self.model(torch.from_numpy(tensor), torch.from_numpy(sizes),
                                                 torch.tensor([pieces[k][2] for k in part]))
             for row, k in enumerate(part):
-                read[k] = self._decode(log_probs[:int(lengths[row]), row].numpy())
+                read[k] = self._decode(log_probs[:int(lengths[row]), row].numpy(), never)
         return read
 
 
