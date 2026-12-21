@@ -143,13 +143,10 @@ def apply_third_readings(result: dict, readings: list[str], banned: str = "") ->
     for line, reading in zip(disputed, readings):
         first, second = (line["readings"][name]["text"] for name in ("pp_ocrv6", "sikadeer_flash"))
         rejected = any(character in banned for character in reading)
-        before = line["text"]
         verdict = third_opinion(line.pop("verdict"), first, second, "" if rejected else reading)
         line.update(text=verdict.text, marked=verdict.marked, status=verdict.status,
                     differences=[asdict(d) for d in verdict.differences])
         line["readings"]["sikadeer_decoder"] = {"text": "", "rejected": "banned_chars"} if rejected else {"text": reading}
-        if verdict.text != before:
-            line.pop("chars", None)  # the boxes belong to the reading PP-OCRv6 made
     return finalise(result)
 
 

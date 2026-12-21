@@ -37,6 +37,7 @@ from documents.results import to_check
 from documents.scheduler import Scheduler
 from documents.store import Store
 from pipeline.arbiter import apply_third_readings, finalise
+from pipeline.chars import attach
 from recognizers.base import ReadOptions
 
 
@@ -118,7 +119,7 @@ def settled(result, readings, decoder, banned=""):
     """decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
     if readings:
         result = apply_third_readings(result, readings, banned)
-    result = finalise(result)
+    result = attach(finalise(result))
     result.update(escalated=len(readings or []), decoder=decoder)
     return result
 

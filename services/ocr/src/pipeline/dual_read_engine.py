@@ -14,7 +14,7 @@ import numpy as np
 
 from config import Config
 from pipeline.arbiter import Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
-from pipeline.chars import char_quads, characters, consistent
+from pipeline.chars import attach
 from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
 from pipeline.layout import reading_order
 from pipeline.orientation import Orientation
@@ -89,10 +89,10 @@ class DualReadEngine:
         return line
 
     @staticmethod
-    def _boxes(line: dict, text: str, reading: LineRead) -> None:
-        """Remember what the character boxes of this line are made from, when `text` is what PP-OCRv6 read."""
-        if reading.spans and consistent(text, reading.text):
-            line["_chars"] = (text, reading.confidences, reading.spans)
+    def _boxes(line: dict, reading: LineRead) -> None:
+        """Remember what the character boxes of this line are made from: what PP-OCRv6 read and where."""
+        if reading.spans:
+            line["_chars"] = (reading.text, reading.confidences, reading.spans)
 
     @staticmethod
     def _finish(segmented: Segmented, lines: list[dict], shape: tuple[int, ...]) -> list[dict]:
@@ -100,11 +100,10 @@ class DualReadEngine:
         lines = reading_order(lines)
         limit = np.array([shape[1], shape[0]])
         for line in lines:
-            if "_chars" in line:
-                text, confidences, spans = line.pop("_chars")
-                quads = char_quads(line["polygon"], line["vertical"], spans)
-                line["chars"] = characters(text, confidences, quads, segmented.page.original_points,
-                                           (shape[1], shape[0]))
+            if "_chars" in line:  # the line's own polygon is cut in the original coordinates when the text is final
+                reading, confidences, spans = line.pop("_chars")
+                frame = segmented.page.original_points(line["polygon"])
+                line["_place"] = (reading, confidences, spans, frame, line["vertical"], (shape[1], shape[0]))
             points = np.clip(segmented.page.original_points(line.pop("polygon")), 0, limit)
             line["polygon"] = [[round(float(x)), round(float(y))] for x, y in points]
             line["bbox"] = [*(int(v) for v in points.min(0)), *(int(round(v)) for v in points.max(0))]
@@ -118,15 +117,16 @@ class DualReadEngine:
             if read.text.strip():
                 line = self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
                 if options.char_boxes:
-                    self._boxes(line, read.text, read)
+                    self._boxes(line, read)
                 lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
-        return {"text": "\n".join(line["text"] for line in lines), "lines": lines,
-                "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn}
+        return attach({"text": "\n".join(line["text"] for line in lines), "lines": lines,
+                       "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn})
 
     def first_pass(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> tuple[dict, list[np.ndarray]]:
         """Both CTC readers and arbitration. Also returns the crops of the lines that are still disputed;
-        pass their third readings to apply_third_readings(), or call finalise() if there is no third reader."""
+        pass their third readings to apply_third_readings(), or call finalise() if there is no third reader;
+        then chars.attach() gives the lines their character boxes."""
         reader_b = self.reader_b
         clock = [time.perf_counter()]
         segmented = self.segment(image)
@@ -150,7 +150,7 @@ class DualReadEngine:
                 "differences": [asdict(d) for d in verdict.differences], "readings": readings,
                 "verdict": verdict, "crop": segmented.crops[i]})
             if options.char_boxes:
-                self._boxes(line, verdict.text, a)
+                self._boxes(line, a)
             lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
         crops = [line["crop"] for line in lines if for_decoder(line)]
@@ -164,8 +164,8 @@ class DualReadEngine:
         """The whole cascade in one process."""
         result, crops = self.first_pass(image, options)
         if self.third_reader is None or not crops:
-            return finalise(result)
+            return attach(finalise(result))
         started = time.perf_counter()
-        result = apply_third_readings(result, self.third_reader(crops), options.banned)
+        result = attach(apply_third_readings(result, self.third_reader(crops), options.banned))
         result["timings"]["third"] = round(time.perf_counter() - started, 3)
         return result
