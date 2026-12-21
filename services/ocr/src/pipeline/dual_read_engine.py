@@ -14,11 +14,12 @@ import numpy as np
 
 from config import Config
 from pipeline.arbiter import Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
+from pipeline.chars import char_quads, characters, consistent
 from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
 from pipeline.layout import reading_order
 from pipeline.orientation import Orientation
 from pipeline.preprocessor import PreparedPage, prepare
-from recognizers.base import LineRead
+from recognizers.base import LineRead, ReadOptions
 from recognizers.ppocr_v6_reader import PPOCRv6Reader
 
 # crops -> the decoder's text for each, "" where it has none
@@ -74,9 +75,9 @@ class DualReadEngine:
                 crops.append(crop)
         return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops], turn)
 
-    def _read_a(self, segmented: Segmented) -> list[LineRead]:
+    def _read_a(self, segmented: Segmented, banned: str = "") -> list[LineRead]:
         # PP-OCRv6 reads left to right only, so a column is turned on its side
-        return self.reader_a.read([np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)])
+        return self.reader_a.read([np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)], banned)
 
     @staticmethod
     def _place(segmented: Segmented, index: int, line: dict) -> dict:
@@ -88,34 +89,50 @@ class DualReadEngine:
         return line
 
     @staticmethod
+    def _boxes(line: dict, text: str, reading: LineRead) -> None:
+        """Remember what the character boxes of this line are made from, when `text` is what PP-OCRv6 read."""
+        if reading.spans and consistent(text, reading.text):
+            line["_chars"] = (text, reading.confidences, reading.spans)
+
+    @staticmethod
     def _finish(segmented: Segmented, lines: list[dict], shape: tuple[int, ...]) -> list[dict]:
         """Reading order on the straightened page, coordinates on the original image."""
         lines = reading_order(lines)
         limit = np.array([shape[1], shape[0]])
         for line in lines:
+            if "_chars" in line:
+                text, confidences, spans = line.pop("_chars")
+                quads = char_quads(line["polygon"], line["vertical"], spans)
+                line["chars"] = characters(text, confidences, quads, segmented.page.original_points,
+                                           (shape[1], shape[0]))
             points = np.clip(segmented.page.original_points(line.pop("polygon")), 0, limit)
             line["polygon"] = [[round(float(x)), round(float(y))] for x, y in points]
             line["bbox"] = [*(int(v) for v in points.min(0)), *(int(round(v)) for v in points.max(0))]
         return lines
 
-    def read_single(self, image: np.ndarray) -> dict:
+    def read_single(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> dict:
         """PP-OCRv6 alone: fast, no second opinion."""
         segmented = self.segment(image)
-        lines = [self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
-                 for i, read in enumerate(self._read_a(segmented)) if read.text.strip()]
+        lines = []
+        for i, read in enumerate(self._read_a(segmented, options.banned)):
+            if read.text.strip():
+                line = self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
+                if options.char_boxes:
+                    self._boxes(line, read.text, read)
+                lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
         return {"text": "\n".join(line["text"] for line in lines), "lines": lines,
                 "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn}
 
-    def first_pass(self, image: np.ndarray) -> tuple[dict, list[np.ndarray]]:
+    def first_pass(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> tuple[dict, list[np.ndarray]]:
         """Both CTC readers and arbitration. Also returns the crops of the lines that are still disputed;
         pass their third readings to apply_third_readings(), or call finalise() if there is no third reader."""
         reader_b = self.reader_b
         clock = [time.perf_counter()]
         segmented = self.segment(image)
         clock.append(time.perf_counter())
-        future = self.parallel.submit(self._read_a, segmented)
-        second = reader_b.read(segmented.crops, segmented.vertical)
+        future = self.parallel.submit(self._read_a, segmented, options.banned)
+        second = reader_b.read(segmented.crops, segmented.vertical, options.banned)
         first = future.result()
         clock.append(time.perf_counter())
 
@@ -127,11 +144,14 @@ class DualReadEngine:
             readings = {reader.name: {"text": read.text, "confidence": round(read.confidence, 3),
                                       "uncertain": read.uncertain(self.config.arbiter.uncertain_below)}
                         for reader, read in ((self.reader_a, a), (reader_b, b))}
-            lines.append(self._place(segmented, i, {
+            line = self._place(segmented, i, {
                 "text": verdict.text, "marked": verdict.marked, "status": verdict.status,
                 "confidence": round(verdict.confidence, 3), "agreement": round(verdict.agreement, 3),
                 "differences": [asdict(d) for d in verdict.differences], "readings": readings,
-                "verdict": verdict, "crop": segmented.crops[i]}))
+                "verdict": verdict, "crop": segmented.crops[i]})
+            if options.char_boxes:
+                self._boxes(line, verdict.text, a)
+            lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
         crops = [line["crop"] for line in lines if for_decoder(line)]
         for line in lines:
@@ -140,12 +160,12 @@ class DualReadEngine:
                   "timings": {"segment": round(clock[1] - clock[0], 3), "read": round(clock[2] - clock[1], 3)}}
         return result, crops
 
-    def read(self, image: np.ndarray) -> dict:
+    def read(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> dict:
         """The whole cascade in one process."""
-        result, crops = self.first_pass(image)
+        result, crops = self.first_pass(image, options)
         if self.third_reader is None or not crops:
             return finalise(result)
         started = time.perf_counter()
-        result = apply_third_readings(result, self.third_reader(crops))
+        result = apply_third_readings(result, self.third_reader(crops), options.banned)
         result["timings"]["third"] = round(time.perf_counter() - started, 3)
         return result

@@ -101,6 +101,7 @@ flowchart TB
 gateway/          LiteLLM 設定與啟動腳本
 services/<name>/  一個模型服務一個資料夾：程式、相依、埠號、冒煙測試
 lib/aigw/         各服務共用的排隊元件
+clients/python/   給應用程式的 OCR 介面客戶端：型別化結果、重試（只用標準函式庫）
 scripts/          建置、常駐服務、更新、備份、TLS 代理
 deploy/           Caddy 與 Cloudflare Tunnel 設定
 ```

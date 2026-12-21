@@ -10,7 +10,7 @@ import numpy as np
 import yaml
 
 from pipeline.detector import cpu_session, split_wide
-from recognizers.base import LineRead, frames_to_text, is_simplified
+from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
 
 
 class PPOCRv6Reader:
@@ -24,9 +24,21 @@ class PPOCRv6Reader:
         self.session = cpu_session(folder / "inference.onnx", threads)
         # the model is multilingual and writes Simplified forms on poor Traditional pages
         self.banned = [i for i, c in enumerate(self.table) if traditional_only and len(c) == 1 and is_simplified(c)]
+        self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
 
-    def read(self, lines: Sequence[np.ndarray]) -> list[LineRead]:
-        """Horizontal RGB line images -> one reading each. Lines of similar width share a batch."""
+    def classes(self, banned: str) -> list[int]:
+        """Classes that never win: Simplified forms (when configured) and the characters of this request."""
+        if not banned:
+            return self.banned
+        if banned not in self.requested:
+            if len(self.requested) >= 16:  # callers send one list; a stream of different ones is not worth keeping
+                self.requested.clear()
+            self.requested[banned] = sorted({*self.banned, *banned_indices(self.table, banned)})
+        return self.requested[banned]
+
+    def read(self, lines: Sequence[np.ndarray], banned: str = "") -> list[LineRead]:
+        """Horizontal RGB line images -> one reading each. Lines of similar width share a batch.
+        banned: characters this call may not write, on top of the configured ones."""
         pieces = [(owner, piece) for owner, line in enumerate(lines) for piece in split_wide(line, self.max_ratio)]
         widths = [max(16, math.ceil(self.height * p.shape[1] / p.shape[0])) for _, p in pieces]
         order = sorted(range(len(pieces)), key=widths.__getitem__)
@@ -39,12 +51,22 @@ class PPOCRv6Reader:
                 resized = cv2.resize(pieces[k][1][:, :, ::-1], (widths[k], self.height))  # the model expects BGR
                 tensor[row, :, :, :widths[k]] = (resized.astype(np.float32) / 255 - 0.5).transpose(2, 0, 1) / 0.5
             probabilities = self.session.run(None, {self.session.get_inputs()[0].name: tensor})[0]
-            probabilities[:, :, self.banned] = 0  # these classes never win
+            probabilities[:, :, self.classes(banned)] = 0  # these classes never win
             for row, k in enumerate(part):
                 frames = probabilities[row][:math.ceil(probabilities.shape[1] * widths[k] / canvas)]
                 best = frames.argmax(1)
                 read[k] = frames_to_text(best.tolist(), frames[np.arange(len(best)), best].tolist(), self.table)
         out = [LineRead() for _ in lines]
-        for (owner, _), piece in zip(pieces, read):
+        spans: list[list[tuple[float, float]]] = [[] for _ in lines]
+        offsets = [0] * len(lines)  # pixels of the line already laid out
+        for (owner, line), piece in zip(pieces, read):
+            width = line.shape[1]
+            spans[owner].extend((offsets[owner] + low * width, offsets[owner] + high * width)
+                                for low, high in piece.spans)
+            offsets[owner] += width
             out[owner] = out[owner] + piece
-        return out
+        whole = []
+        for reading, found, total in zip(out, spans, offsets):
+            shares = tuple((low / total, high / total) for low, high in found) if total else ()
+            whole.append(LineRead(reading.text, reading.confidences, shares if len(shares) == len(reading.text) else ()))
+        return whole

@@ -134,15 +134,22 @@ def third_opinion(verdict: Verdict, a: str, b: str, third: str) -> Verdict:
     return Verdict(third, marked, REVIEW, verdict.confidence, verdict.agreement, differences)
 
 
-def apply_third_readings(result: dict, readings: list[str]) -> dict:
-    """Fold the third reader's texts into the lines of for_decoder(), in the order first_pass() gave their crops."""
+def apply_third_readings(result: dict, readings: list[str], banned: str = "") -> dict:
+    """Fold the third reader's texts into the lines of for_decoder(), in the order first_pass() gave their crops.
+
+    banned: characters the caller does not want. The decoder generates text and cannot be held to a list, so a
+    reading that holds one counts for nothing and the line stays as the two CTC readers left it."""
     disputed = [line for line in result["lines"] if for_decoder(line)]
     for line, reading in zip(disputed, readings):
         first, second = (line["readings"][name]["text"] for name in ("pp_ocrv6", "sikadeer_flash"))
-        verdict = third_opinion(line.pop("verdict"), first, second, reading)
+        rejected = any(character in banned for character in reading)
+        before = line["text"]
+        verdict = third_opinion(line.pop("verdict"), first, second, "" if rejected else reading)
         line.update(text=verdict.text, marked=verdict.marked, status=verdict.status,
                     differences=[asdict(d) for d in verdict.differences])
-        line["readings"]["sikadeer_decoder"] = {"text": reading}
+        line["readings"]["sikadeer_decoder"] = {"text": "", "rejected": "banned_chars"} if rejected else {"text": reading}
+        if verdict.text != before:
+            line.pop("chars", None)  # the boxes belong to the reading PP-OCRv6 made
     return finalise(result)
 
 
