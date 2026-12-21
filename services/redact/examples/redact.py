@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Paint the personal data out of an image with the gateway's `redact` model. Standard library only.
+"""Paint the personal data out of an image or a PDF with the gateway's `redact` model. Standard library only.
 
     export OCR_API_KEY=sk-...
     python3 services/redact/examples/redact.py scan.png scan.redacted.png
     python3 services/redact/examples/redact.py scan.png scan.redacted.png --visual seal,faces,barcodes
+    python3 services/redact/examples/redact.py contract.pdf contract.redacted.pdf
     python3 services/redact/examples/redact.py scan.png --dry-run     # only report what would be painted
 
-The page goes to your own gateway and nowhere else. The report names the kinds and the number of boxes,
+A PDF comes back as a new PDF of pictures: its text layer and metadata are gone. The page goes to your own
+gateway and nowhere else. The report names the kinds and the number of boxes,
 never the values. Rules cannot find what has no label or format, such as a bare name or a street address, and
 the reading can miss a line: a page that matters still needs a person's eyes on the result.
 """
@@ -40,14 +42,16 @@ def ask(url: str, key: str, body: dict) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("image", type=Path)
-    parser.add_argument("output", type=Path, nargs="?", help="where the redacted PNG is written (not with --dry-run)")
+    parser.add_argument("image", type=Path, help="an image or a PDF")
+    parser.add_argument("output", type=Path, nargs="?",
+                        help="where the redacted PNG (or PDF, for a PDF) is written; not with --dry-run")
     parser.add_argument("--url", default=os.environ.get("OCR_URL", "http://127.0.0.1:4000"), help="the gateway")
     parser.add_argument("--entities", help="kinds of text to find, comma separated (default: all); none: only --visual")
     parser.add_argument("--visual", help="also paint what is not text: seal, image, faces, barcodes (comma separated)")
     parser.add_argument("--ocr-model", default="pp-ocr", help="pp-ocr, hybrid-ocr or apple-vision (paints whole lines)")
     parser.add_argument("--mask-review", action="store_true", help="hybrid-ocr: paint lines it left marked for review")
     parser.add_argument("--pad", type=int, default=4, help="pixels added around every box")
+    parser.add_argument("--dpi", type=int, help="PDF only: the resolution its pages are read at (72 to 300)")
     parser.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     args = parser.parse_args()
     if not args.dry_run and not args.output:
@@ -66,6 +70,8 @@ def main() -> int:
         body["entities"] = [kind for kind in args.entities.split(",") if kind and kind != "none"]
     if args.visual:
         body["visual"] = args.visual.split(",")
+    if args.dpi:
+        body["dpi"] = args.dpi
     result = ask(args.url, key, body)
 
     if result["truncated"]:
@@ -73,8 +79,10 @@ def main() -> int:
     if result["review"] and not args.mask_review:
         print(f"note: {result['review']} line(s) still marked for review; --mask-review paints them", file=sys.stderr)
     report = {"found": result["counts"], "ocr_model": result["ocr_model"], "seconds": result["seconds"]}
-    if result["image"]:
-        args.output.write_bytes(base64.b64decode(result["image"].partition(",")[2]))
+    if result["pages"]:
+        report["pages"] = len(result["pages"])
+    if result["image"] or result["pdf"]:
+        args.output.write_bytes(base64.b64decode((result["image"] or result["pdf"]).partition(",")[2]))
         report["output"] = str(args.output)
     print(json.dumps(report, ensure_ascii=False))
     return 0

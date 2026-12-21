@@ -54,7 +54,9 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_OCR_URL` | `http://127.0.0.1:8001` | The OCR service that reads the pages |
 | `REDACT_OCR_TIMEOUT` | 300 | Seconds to wait for one reading |
 | `REDACT_MAX_BODY_MB` | 32 | Largest request |
-| `REDACT_MAX_MEGAPIXELS` | 50 | Largest image |
+| `REDACT_MAX_MEGAPIXELS` | 50 | Largest image, and largest PDF page at the resolution used |
+| `REDACT_MAX_PAGES` | 20 | Most pages in one PDF |
+| `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |
 
 ### Documents API
 

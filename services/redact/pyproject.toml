@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.168.3",
     "pillow>=13",
     "pydantic>=2",
+    "pypdfium2>=5",
     "pyobjc-framework-quartz>=13.1",
     "pyobjc-framework-vision>=13.1",
     "uvicorn>=0.58",

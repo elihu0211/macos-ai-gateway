@@ -203,6 +203,16 @@ wheels = [
 ]
 
 [[package]]
+name = "pypdfium2"
+version = "5.15.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fb/47/8555ff96dd676dd7b2029b8c98a8afd255f5f9eef4a2f4a0445566a323bb/pypdfium2-5.15.2.tar.gz", hash = "sha256:0185193bbdf0cc39f0bf31954c25f12edb81048bcb628ea4fc3dccf8d2ce2aef", size = 696348, upload-time = "2026-11-09T15:33:28.299Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/bb/bf88a781a53c905022b25b2d1fb742c908f86b8076403471f626cc41a508/pypdfium2-5.15.2-py3-none-macosx_13_0_arm64.whl", hash = "sha256:e71fe832e94421ac3c28d6a6ed4a9e61f22417089652d339f391c4ffc2a44c35", size = 3710813, upload-time = "2026-11-09T15:32:39.633Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/4b/f3425e1f3759d2a6473cddbba5bdcc25ac0c49939921d568331fee16ca03/pypdfium2-5.15.2-py3-none-pyemscripten_2026_0_wasm32.whl", hash = "sha256:51e380faf433899d3b07a40b3f6aa97b9ab61399e732280f4007dc7aa0d0694f", size = 2695471, upload-time = "2026-11-09T15:33:21.089Z" },
+]
+
+[[package]]
 name = "redact-service"
 version = "0.1.0"
 source = { virtual = "." }
@@ -212,6 +222,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyobjc-framework-quartz" },
     { name = "pyobjc-framework-vision" },
+    { name = "pypdfium2" },
     { name = "uvicorn" },
 ]
 
@@ -222,6 +233,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "pyobjc-framework-quartz", specifier = ">=13.1" },
     { name = "pyobjc-framework-vision", specifier = ">=13.1" },
+    { name = "pypdfium2", specifier = ">=5" },
     { name = "uvicorn", specifier = ">=0.58" },
 ]
 

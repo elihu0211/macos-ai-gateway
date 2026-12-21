@@ -54,7 +54,9 @@
 | `REDACT_OCR_URL` | `http://127.0.0.1:8001` | 讀頁面的 OCR 服務 |
 | `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
 | `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
-| `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限 |
+| `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限，也是 PDF 單頁在所用解析度下的上限 |
+| `REDACT_MAX_PAGES` | 20 | 一份 PDF 的頁數上限 |
+| `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
 
 ### 文件 API
 

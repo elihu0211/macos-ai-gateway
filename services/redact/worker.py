@@ -1,7 +1,8 @@
 """De-identification service with an OpenAI-compatible interface: the model `redact`.
 
-An image goes in; the same image comes out with personal data painted over, and a list of what was painted
-and where (never what it said). The page is read by the OCR service on this machine, the data is found in
+An image or a PDF goes in; the same page comes out with personal data painted over, and a list of what was
+painted and where (never what it said). A PDF is read page by page and rebuilt from the painted pictures, so
+its text layer does not come along. The page is read by the OCR service on this machine, the data is found in
 the text by rules and checksums, and what is not text (seals, pictures, faces, barcodes) by the layout model
 and Apple Vision. Worker processes do the work, so a hung job is killed without disturbing the others.
 
@@ -72,6 +73,7 @@ class ChatRequest(BaseModel):
     ocr_model: Literal["pp-ocr", "hybrid-ocr", "apple-vision"] = "pp-ocr"
     mask_review: bool = False  # hybrid-ocr: paint every line it left marked for review
     pad: int = 4  # pixels added around every box, 0 to 64
+    dpi: int | None = None  # PDF only: the resolution its pages are rendered at, 72 to 300
     dry_run: bool = False  # only find: no image in the answer
 
 
@@ -102,7 +104,7 @@ def plan_of(body: ChatRequest) -> jobs.Job:
         for part in message.content if part.type == "image_url" and part.image_url
     ]
     if len(urls) != 1:
-        raise HTTPException(400, f"exactly one image per request, got {len(urls)}")
+        raise HTTPException(400, f"exactly one image or PDF per request, got {len(urls)}")
     entities = redaction.ENTITIES if body.entities is None else tuple(dict.fromkeys(body.entities))
     for name, given, known in (("entities", entities, redaction.ENTITIES), ("visual", body.visual, redaction.VISUAL)):
         unknown = [kind for kind in given if kind not in known]
@@ -116,9 +118,11 @@ def plan_of(body: ChatRequest) -> jobs.Job:
         raise HTTPException(400, "mask_review marks the lines hybrid-ocr could not settle: use ocr_model hybrid-ocr")
     if not 0 <= body.pad <= 64:
         raise HTTPException(400, "pad is 0 to 64 pixels")
+    if body.dpi is not None and not 72 <= body.dpi <= 300:
+        raise HTTPException(400, "dpi is 72 to 300")
     options = redaction.Options(entities=entities, visual=tuple(dict.fromkeys(body.visual)),
                                 mask_review=body.mask_review, pad=body.pad)
-    return jobs.Job(urls[0], body.ocr_model, options, body.dry_run)
+    return jobs.Job(urls[0], body.ocr_model, options, body.dry_run, body.dpi or 0)
 
 
 @asynccontextmanager

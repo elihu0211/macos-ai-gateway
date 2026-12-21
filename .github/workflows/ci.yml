@@ -102,6 +102,9 @@ jobs:
           # the redact model with its own parameters (extra_body) through LiteLLM, on a page without data to paint
           /usr/bin/python3 services/redact/examples/redact.py samples/hello.png redacted.png --visual barcodes
           test -s redacted.png
+          # and a PDF, which has to reach the service as it is and come back as a PDF
+          /usr/bin/python3 services/redact/examples/redact.py two-pages.pdf redacted.pdf
+          head -c 5 redacted.pdf | grep -q '%PDF-'
       - name: Backup
         run: scripts/backup.sh
       - name: Logs
