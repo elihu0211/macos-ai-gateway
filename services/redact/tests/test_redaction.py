@@ -9,12 +9,14 @@ import sys
 import unittest
 from collections import Counter
 
+import numpy as np
+
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "clients" / "python" / "src"), str(ROOT / "services" / "redact" / "src")]
 
 import redaction  # noqa: E402
 from aigw_client.ocr import parse  # noqa: E402
-from PIL import Image  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
 from redaction import Options, SizeMismatch  # noqa: E402
 from redaction.plan import regions_of, text_findings  # noqa: E402
 
@@ -99,9 +101,49 @@ class Detect(unittest.TestCase):
         self.assertEqual(spans("4111 1111 1111 1112"), [])
 
     def test_labelled_values_hide_the_value_and_keep_the_label(self):
-        self.assertEqual(spans("統編：12345678"), [("account", "12345678")])
         self.assertEqual(spans("銀行帳號 012-345-678901"), [("account", "012-345-678901")])
         self.assertEqual(spans("姓名：王小明"), [("name", "王小明")])
+
+    def test_the_number_of_a_company_is_not_personal_data_and_stays(self):
+        for text in ("統一編號：12345678", "統編 12345678", "公司統編：04595257 台北市"):
+            self.assertEqual(spans(text, ("account",)), [], text)
+
+    def test_a_resident_certificate_new_or_old(self):
+        self.assertEqual(spans("居留證號：A800000014"), [("arc", "A800000014")])
+        self.assertEqual(spans("B900000124"), [("arc", "B900000124")])  # the check digit alone is enough
+        self.assertEqual(spans("B900000125"), [])
+        self.assertEqual(spans("外僑居留證號碼 AB12345678"), [("arc", "AB12345678")])  # the old kind needs its label
+        self.assertEqual(spans("AB12345678"), [])
+        self.assertEqual(spans("A800000014", ("tw_id",)), [])  # a national ID has 1 or 2 there
+
+    def test_a_passport_and_a_health_card_by_their_labels(self):
+        self.assertEqual(spans("護照號碼：315123456"), [("passport", "315123456")])
+        self.assertEqual(spans("護照 AB1234567"), [("passport", "AB1234567")])
+        self.assertEqual(spans("護照號碼：申請中"), [])
+        self.assertEqual(spans("健保卡號：0000 1234 5678"), [("health_card", "0000 1234 5678")])
+        self.assertEqual(spans("健保IC卡號 000012345678"), [("health_card", "000012345678")])
+        self.assertEqual(spans("健保卡號：12345"), [])
+
+    def test_taiwan_addresses_from_the_county_down_to_the_floor(self):
+        for address in ("台北市大安區忠孝東路四段123號5樓", "新北市板橋區文化路一段188巷20弄5號3樓之2",
+                        "臺中市西屯區台灣大道三段99號", "南投縣埔里鎮中山路一段1號", "花蓮縣秀林鄉富世村中正路20號",
+                        "新竹市東區光復路二段101號12樓", "高雄市左營區博愛二路777號"):
+            self.assertEqual(spans(address), [("address", address)], address)
+
+    def test_an_address_may_start_at_the_road_and_use_either_kind_of_numeral(self):
+        self.assertEqual(spans("地址：中山路二段45號"), [("address", "中山路二段45號")])
+        self.assertEqual(spans("忠孝東路4段12之3號"), [("address", "忠孝東路4段12之3號")])
+        self.assertEqual(spans("中山路２段４５號"), [("address", "中山路２段４５號")])  # full-width digits
+
+    def test_a_label_before_the_address_stays_unless_it_runs_into_the_road(self):
+        self.assertEqual(spans("通訊地址：台北市中正區重慶南路一段122號"), [("address", "台北市中正區重慶南路一段122號")])
+        # with no punctuation the road name may take a word or two of the label with it: more is painted, never less
+        (_, found), = spans("收件地址中山路二段45號")
+        self.assertTrue(found.endswith("中山路二段45號"))
+
+    def test_what_is_not_a_home_address_is_left_alone(self):
+        for text in ("高速公路2號出口", "鐵路3號", "道路4號", "第三號", "他走路過3號", "中山路", "台北市大安區"):
+            self.assertEqual(spans(text, ("address",)), [], text)
 
     def test_ordinary_text_is_left_alone(self):
         self.assertEqual(spans("Delivery note No.2026-1219"), [])
@@ -115,7 +157,7 @@ class Detect(unittest.TestCase):
         self.assertEqual(spans(text, ()), [])
 
     def test_every_kind_a_caller_may_ask_for_has_a_pattern(self):
-        self.assertEqual(set(redaction.ENTITIES), {"tw_id", "phone", "email", "card", "account", "name"})
+        self.assertEqual(set(redaction.ENTITIES), {"tw_id", "arc", "passport", "health_card", "phone", "email", "card", "account", "name", "address"})
 
 
 class Place(unittest.TestCase):
@@ -168,6 +210,72 @@ class Place(unittest.TestCase):
         self.assertEqual(counts(only_phones), {"phone": 1})
 
 
+class Cells(unittest.TestCase):
+    """A form keeps the label in one cell and the value in the next, so they are two lines of the reading."""
+
+    def found(self, *lines, **options):
+        return text_findings(reading(*lines, width=600, height=200), Options(pad=0, slack=0, **options))
+
+    def test_the_value_to_the_right_of_a_label_cell_is_found_and_the_label_is_not(self):
+        out = self.found(line("姓名：", x0=10, y0=20), line("王小明", x0=200, y0=20))
+        self.assertEqual([(f.kind, f.box) for f in out], [("name", (200, 20, 230, 32))])
+        out = self.found(line("護照號碼", x0=10, y0=20), line("315123456", x0=200, y0=22))  # a little lower
+        self.assertEqual([(f.kind, f.box) for f in out], [("passport", (200, 22, 290, 34))])
+        out = self.found(line("健保卡號：", x0=10), line("0000 1234 5678", x0=200))
+        self.assertEqual(counts(out), {"health_card": 1})
+
+    def test_a_value_that_the_line_finds_by_itself_is_painted_once(self):
+        out = self.found(line("居留證號：", x0=10), line("A800000014", x0=200))
+        self.assertEqual([(f.kind, f.box) for f in out], [("arc", (200, 20, 300, 32))])
+
+    def test_a_label_with_an_empty_cell_does_not_take_the_next_field(self):
+        out = self.found(line("姓名：", x0=10, y0=20), line("備註", x0=10, y0=60), line("王小明", x0=200, y0=60))
+        self.assertEqual(out, [])  # 王小明 is in the row of 備註, not of 姓名
+
+    def test_a_row_of_headings_takes_the_values_under_them_and_never_a_heading(self):
+        out = self.found(line("姓名", x0=10, y0=20), line("電話", x0=200, y0=20), line("王小明", x0=10, y0=50))
+        self.assertEqual([(f.kind, f.box) for f in out], [("name", (10, 50, 40, 62))])
+        self.assertEqual(self.found(line("姓名", x0=10), line("電話", x0=200)), [])  # nothing under them
+
+    def test_what_is_not_the_shape_of_the_value_is_left_alone(self):
+        self.assertEqual(self.found(line("姓名：", x0=10), line("尚未填寫的欄位", x0=200)), [])  # too long for a name
+        self.assertEqual(self.found(line("護照號碼：", x0=10), line("無", x0=200)), [])
+        self.assertEqual(self.found(line("姓名：", x0=10), line("王小明", x0=200), entities=("phone",)), [])
+
+    def test_a_label_does_not_reach_across_the_page_or_up(self):
+        self.assertEqual(self.found(line("王小明", x0=10, y0=20), line("姓名：", x0=200, y0=20)), [])  # value is left
+        self.assertEqual(self.found(line("姓名：", x0=10, y0=20), line("王小明", x0=10, y0=100)), [])  # not beside, no heading row
+
+
+class Snap(unittest.TestCase):
+    """A box that ends a few pixels short of its characters is widened to take in what sticks out."""
+
+    def page(self, *inks):
+        page = Image.new("RGB", (400, 100), "white")
+        draw = ImageDraw.Draw(page)
+        for box in inks:
+            draw.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill="black")  # the end of a box is not in it
+        return page
+
+    def found(self, page):
+        (finding,) = redaction.analyze(page, reading(line("A123456789")), Options(pad=0, slack=0))
+        return finding.box
+
+    def test_ink_that_sticks_out_at_the_ends_is_taken_in(self):
+        self.assertEqual(self.found(self.page((7, 20, 113, 32))), (7, 20, 113, 32))  # three pixels each side
+
+    def test_a_box_that_is_right_stays_and_so_does_a_clean_margin(self):
+        self.assertEqual(self.found(self.page((10, 20, 110, 32))), (10, 20, 110, 32))
+        self.assertEqual(self.found(self.page((10, 20, 110, 32), (125, 20, 130, 32))), (10, 20, 110, 32))  # a gap
+
+    def test_a_ruled_line_beside_the_value_is_not_part_of_it(self):
+        self.assertEqual(self.found(self.page((10, 20, 110, 32), (110, 0, 112, 100))), (10, 20, 110, 32))  # touching it
+        self.assertEqual(self.found(self.page((10, 20, 112, 32), (113, 0, 115, 100))), (10, 20, 112, 32))  # after ink
+
+    def test_it_never_goes_further_than_the_limit(self):
+        self.assertEqual(self.found(self.page((10, 20, 140, 32))), (10, 20, 120, 32))
+
+
 class Paint(unittest.TestCase):
     def png(self, size=(400, 100), mode="RGB", color="white"):
         buffer = io.BytesIO()
@@ -212,6 +320,102 @@ class Paint(unittest.TestCase):
         found = redaction.analyze(page, reading(line("A123456789 ok")), Options(pad=0, slack=0))
         self.assertEqual(boxes(found), [(10, 20, 110, 32)])
         self.assertEqual(page.getpixel((50, 25)), (255, 255, 255))
+
+
+def paper(size=(400, 100), colour=(243, 238, 224), noise=0, seed=7):
+    """A page of paper, with grain when `noise` is above 0."""
+    import numpy as np
+
+    page = np.full((size[1], size[0], 3), colour, np.int16)
+    if noise:
+        page += np.random.default_rng(seed).integers(-noise, noise + 1, page.shape, dtype=np.int16)
+    return Image.fromarray(np.clip(page, 0, 255).astype(np.uint8))
+
+
+class Erase(unittest.TestCase):
+    """The other way to erase: what is left looks like the paper around it."""
+
+    def drawn(self, page, box=(40, 30, 160, 60), ink=(20, 20, 30)):
+        ImageDraw.Draw(page).rectangle((box[0] + 4, box[1] + 4, box[2] - 4, box[3] - 4), fill=ink)  # the "text"
+        return box
+
+    def mean(self, image, box):
+        import numpy as np
+
+        x0, y0, x1, y1 = box
+        return np.asarray(image)[y0:y1, x0:x1].reshape(-1, 3).mean(axis=0)
+
+    def test_flat_paper_is_filled_with_its_own_colour_and_the_rest_is_untouched(self):
+        page = paper()
+        box = self.drawn(page)
+        out = redaction.erase(page, [box])
+        self.assertEqual({out.getpixel(p) for p in ((50, 40), (100, 45), (155, 55))}, {(243, 238, 224)})
+        self.assertEqual(out.getpixel((10, 10)), (243, 238, 224))
+        before, after = page.copy(), out
+        ImageDraw.Draw(before).rectangle(box, fill=(243, 238, 224))
+        self.assertEqual(before.tobytes(), after.tobytes())  # nothing outside the box changed
+
+    def test_grainy_paper_comes_out_the_same_shade_and_no_darker_than_its_grain(self):
+        page = paper(noise=8)
+        box = self.drawn(page)
+        out = redaction.erase(page, [box])
+        import numpy as np
+
+        inside = np.asarray(out)[box[1]:box[3], box[0]:box[2]]
+        self.assertLess(abs(float(self.mean(out, box)[0]) - 243), 3)
+        self.assertGreater(int(inside.min()), 243 - 40)  # no trace of the ink, which was 20
+
+    def test_a_shaded_background_is_carried_across_the_hole(self):
+        import numpy as np
+
+        ramp = np.tile(np.linspace(120, 250, 400, dtype=np.uint8), (100, 1))
+        page = Image.fromarray(np.stack([ramp, ramp, ramp], axis=-1))
+        box = self.drawn(page, box=(150, 30, 250, 60), ink=(0, 0, 0))
+        out = np.asarray(redaction.erase(page, [box])).astype(int)
+        expected = np.asarray(Image.fromarray(np.stack([ramp] * 3, axis=-1))).astype(int)
+        hole = (slice(30, 60), slice(150, 250))
+        self.assertLess(abs(out[hole] - expected[hole]).mean(), 12)  # still the slope, not a flat patch or a smear
+
+    def test_what_is_next_to_the_box_does_not_leak_in_and_another_hole_is_not_sampled(self):
+        page = paper()
+        left = self.drawn(page, box=(20, 30, 120, 60))
+        right = self.drawn(page, box=(122, 30, 220, 60))  # two fields side by side, both to be erased
+        out = redaction.erase(page, [left, right])
+        self.assertEqual({out.getpixel(p) for p in ((30, 40), (110, 50), (130, 40), (210, 50))}, {(243, 238, 224)})
+
+    def test_a_line_of_the_form_outside_the_box_stays(self):
+        page = paper()
+        ImageDraw.Draw(page).line((0, 75, 399, 75), fill=(40, 40, 40), width=2)
+        box = self.drawn(page)
+        out = redaction.erase(page, [box])
+        self.assertEqual(out.getpixel((100, 75)), (40, 40, 40))
+
+    def test_a_box_beyond_the_page_or_with_no_paper_around_it_still_goes(self):
+        page = Image.new("RGB", (60, 40), (0, 0, 0))
+        out = redaction.erase(page, [(-10, -10, 100, 100)])  # the whole page, so nothing to sample
+        self.assertEqual(set(out.get_flattened_data()), {(255, 255, 255)})
+        self.assertEqual(redaction.erase(paper((60, 40)), [(30, 30, 30, 35)]).size, (60, 40))  # empty box
+
+    def test_it_is_built_from_pixels_alone(self):
+        page = paper().convert("RGBA")
+        page.info["Comment"] = "A123456789"
+        out = redaction.erase(page, [(40, 30, 160, 60)])
+        self.assertEqual((out.mode, out.info), ("RGB", {}))
+
+    def test_redact_with_the_background_fill_leaves_no_black_and_no_trace(self):
+        page = paper(noise=5)
+        out, found = redaction.redact(page, reading(line("A123456789 ok")), Options(pad=2, slack=0, fill="background"))
+        self.assertEqual(counts(found), {"tw_id": 1})
+        x0, y0, x1, y1 = found[0].box
+        import numpy as np
+
+        self.assertGreater(int(np.asarray(out)[y0:y1, x0:x1].min()), 200)  # paper, with its grain
+        black, _ = redaction.redact(page, reading(line("A123456789 ok")), Options(pad=2, slack=0))
+        self.assertEqual(black.getpixel((x0 + 5, y0 + 5)), (0, 0, 0))  # the default is still black
+
+    def test_an_unknown_fill_is_refused(self):
+        with self.assertRaises(ValueError):
+            redaction.paint(paper(), [(0, 0, 10, 10)], "white")
 
 
 def must_not_look(*_):
@@ -284,7 +488,81 @@ class Visual(unittest.TestCase):
         self.assertEqual(redaction.from_vision(-0.01, -0.01, 1.1, 1.1, 100, 100), (0, 0, 100, 100))
 
     def test_what_a_caller_may_ask_for_is_what_is_implemented(self):
-        self.assertEqual(redaction.VISUAL, ("seal", "image", "faces", "barcodes"))
+        self.assertEqual(redaction.VISUAL, ("seal", "image", "red_seal", "faces", "barcodes"))
+
+
+def seal_page(size=(1000, 700), centre=(700, 200), radius=90, colour=(205, 25, 30), shape="round"):
+    """A white page with a red seal: a ring (or a square frame), and strokes inside it that do not touch it."""
+    import cv2
+    import numpy as np
+
+    page = np.full((size[1], size[0], 3), 255, np.uint8)
+    cx, cy = centre
+    draw = tuple(int(c) for c in colour)
+    if shape == "round":
+        cv2.circle(page, (cx, cy), radius, draw, 6)
+    else:
+        cv2.rectangle(page, (cx - radius, cy - radius), (cx + radius, cy + radius), draw, 6)
+    for dx in (-radius // 2, radius // 4):  # the characters of the name
+        cv2.rectangle(page, (cx + dx, cy - radius // 2), (cx + dx + radius // 4, cy + radius // 2), draw, -1)
+    return Image.fromarray(page), (cx - radius - 3, cy - radius - 3, cx + radius + 3, cy + radius + 3)
+
+
+class Colour(unittest.TestCase):
+    def inside(self, found, expected, slack=6):
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(all(abs(a - b) <= slack for a, b in zip(found[0], expected)), (found, expected))
+
+    def test_a_round_and_a_square_seal_are_found_where_they_are(self):
+        for shape in ("round", "square"):
+            page, expected = seal_page(shape=shape)
+            self.inside(redaction.red_boxes(page), expected)
+
+    def test_a_pale_seal_is_still_red_but_orange_and_blue_ink_are_not(self):
+        self.inside(redaction.red_boxes(seal_page(colour=(215, 110, 115))[0]), seal_page()[1])  # a faded stamp
+        self.assertEqual(redaction.red_boxes(seal_page(colour=(255, 140, 0))[0]), [])  # orange
+        self.assertEqual(redaction.red_boxes(seal_page(colour=(20, 40, 200))[0]), [])  # blue
+        self.assertEqual(redaction.red_boxes(seal_page(colour=(20, 20, 20))[0]), [])  # black
+
+    def test_skin_and_wood_are_not_red_ink(self):
+        for colour in ((224, 172, 138), (150, 90, 60), (120, 70, 40)):  # skin, a light and a dark brown
+            self.assertEqual(redaction.red_boxes(seal_page(colour=colour)[0]), [], colour)
+
+    def test_a_page_with_no_red_has_nothing(self):
+        self.assertEqual(redaction.red_boxes(Image.new("RGB", (800, 600), "white")), [])
+
+    def test_a_line_of_red_text_or_a_speck_is_too_small_or_too_long_to_be_a_stamp(self):
+        import cv2
+        import numpy as np
+
+        page = np.full((700, 1000, 3), 255, np.uint8)
+        cv2.rectangle(page, (50, 50), (600, 78), (205, 25, 30), -1)  # a line of red text
+        cv2.rectangle(page, (50, 300), (66, 316), (205, 25, 30), -1)  # a speck
+        self.assertEqual(redaction.red_boxes(Image.fromarray(page)), [])
+
+    def test_two_seals_are_two_boxes_and_a_star_inside_a_ring_is_not_a_third(self):
+        page, _ = seal_page(centre=(250, 200))
+        second, _ = seal_page(centre=(700, 450), shape="square")
+        both = Image.fromarray(np.minimum(np.asarray(page), np.asarray(second)))
+        self.assertEqual(len(redaction.red_boxes(both)), 2)
+
+    def test_the_boxes_are_in_pixels_of_the_page_however_large_it_is(self):
+        page, expected = seal_page(size=(4000, 2800), centre=(2800, 800), radius=360)
+        self.inside(redaction.red_boxes(page), expected, slack=16)
+
+    def test_a_red_seal_is_painted_and_nothing_else_is_asked_of_the_detectors(self):
+        page, (x0, y0, x1, y1) = seal_page()
+        out, found = redaction.redact(page, reading(line("ok"), width=1000, height=700),
+                                      Options(pad=4, visual=("red_seal",)), must_not_look)
+        self.assertEqual((counts(found), [f.source for f in found]), ({"red_seal": 1}, ["color"]))
+        self.assertEqual(out.getpixel(((x0 + x1) // 2, (y0 + y1) // 2)), (0, 0, 0))
+        self.assertEqual(out.getpixel((100, 600)), (255, 255, 255))
+
+    def test_without_the_kind_nothing_red_is_touched(self):
+        page, (x0, y0, x1, y1) = seal_page()
+        out, found = redaction.redact(page, reading(line("ok"), width=1000, height=700), Options(), must_not_look)
+        self.assertEqual(found, [])
+        self.assertEqual(out.getpixel((x0 + 3, y0 + 80)), (205, 25, 30))
 
 
 def qr_page(message=b"https://example.invalid/fake-token", at=(300, 100), module=8):

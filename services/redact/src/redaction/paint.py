@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from PIL import Image, ImageDraw, ImageOps
 
-from redaction.plan import Box, Finding, Options, plan, vision_boxes
+from redaction.inpaint import erase
+from redaction.plan import FILLS, Box, Finding, Options, plan, vision_boxes
 
 
 class SizeMismatch(ValueError):
@@ -15,9 +16,14 @@ def upright(image: Image.Image) -> Image.Image:
     return ImageOps.exif_transpose(image)
 
 
-def paint(image: Image.Image, boxes: list[Box]) -> Image.Image:
-    """A new image with the boxes in solid black. Built from pixels alone: no EXIF, no text chunks, no alpha
-    channel that could hide what is underneath."""
+def paint(image: Image.Image, boxes: list[Box], fill: str = "black") -> Image.Image:
+    """A new image with the boxes in solid black, or made to look like the paper around them when `fill` is
+    "background". Built from pixels alone: no EXIF, no text chunks, no alpha channel that could hide what is
+    underneath."""
+    if fill not in FILLS:
+        raise ValueError(f"fill is one of {', '.join(FILLS)}")
+    if fill == "background":
+        return erase(image, boxes)
     clean = Image.new("RGB", image.size, "white")
     clean.paste(image.convert("RGB"))
     draw = ImageDraw.Draw(clean)
@@ -45,4 +51,4 @@ def redact(image: Image.Image, reading, options: Options = Options(), detect=vis
     """(image, reading of the same image) -> (the image with the data painted over, what was found)."""
     image = _checked(image, reading)
     findings = plan(image, reading, options, detect)
-    return paint(image, [finding.box for finding in findings]), findings
+    return paint(image, [finding.box for finding in findings], options.fill), findings

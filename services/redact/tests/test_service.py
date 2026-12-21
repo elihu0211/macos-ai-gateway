@@ -123,9 +123,9 @@ class WhatMayBeAsked(unittest.TestCase):
         self.assertEqual(worker.plan_of(request_of(entities=[], visual=["barcodes"])).options.entities, ())
 
     def test_unknown_kinds_are_named_with_what_is_available(self):
-        status, message = self.refused(entities=["passport"])
+        status, message = self.refused(entities=["blood_type"])
         self.assertEqual(status, 400)
-        self.assertIn("passport", message)
+        self.assertIn("blood_type", message)
         self.assertIn("tw_id", message)
         status, message = self.refused(visual=["signature"])
         self.assertEqual(status, 400)
@@ -139,10 +139,19 @@ class WhatMayBeAsked(unittest.TestCase):
         self.assertEqual(self.refused(visual=["seal"], ocr_model="apple-vision")[0], 400)
         self.assertEqual(self.refused(visual=["image"], ocr_model="apple-vision")[0], 400)
         worker.plan_of(request_of(visual=["faces", "barcodes"], ocr_model="apple-vision"))  # Vision runs here
+        worker.plan_of(request_of(visual=["red_seal"], ocr_model="apple-vision"))  # colour needs no layout model
 
     def test_only_hybrid_ocr_has_lines_to_review(self):
         self.assertEqual(self.refused(mask_review=True)[0], 400)
         self.assertTrue(worker.plan_of(request_of(mask_review=True, ocr_model="hybrid-ocr")).options.mask_review)
+
+    def test_the_fill_is_black_or_the_background_and_nothing_else(self):
+        self.assertEqual(worker.plan_of(request_of()).options.fill, "black")
+        self.assertEqual(worker.plan_of(request_of(fill="background")).options.fill, "background")
+        with self.assertRaises(HTTPException) as caught:
+            worker.plan_of(request_of(fill="blur"))
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("black, background", caught.exception.detail)
 
     def test_padding_has_limits(self):
         self.assertEqual(self.refused(pad=-1)[0], 400)

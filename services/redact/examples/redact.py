@@ -47,10 +47,11 @@ def main() -> int:
                         help="where the redacted PNG (or PDF, for a PDF) is written; not with --dry-run")
     parser.add_argument("--url", default=os.environ.get("OCR_URL", "http://127.0.0.1:4000"), help="the gateway")
     parser.add_argument("--entities", help="kinds of text to find, comma separated (default: all); none: only --visual")
-    parser.add_argument("--visual", help="also paint what is not text: seal, image, faces, barcodes (comma separated)")
+    parser.add_argument("--visual", help="also paint what is not text: seal, image, red_seal, faces, barcodes (comma separated)")
     parser.add_argument("--ocr-model", default="pp-ocr", help="pp-ocr, hybrid-ocr or apple-vision (paints whole lines)")
     parser.add_argument("--mask-review", action="store_true", help="hybrid-ocr: paint lines it left marked for review")
     parser.add_argument("--pad", type=int, default=4, help="pixels added around every box")
+    parser.add_argument("--fill", default="black", help="black, or background: make the boxes look like the paper")
     parser.add_argument("--dpi", type=int, help="PDF only: the resolution its pages are read at (72 to 300)")
     parser.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     args = parser.parse_args()
@@ -64,7 +65,7 @@ def main() -> int:
     mime = mimetypes.guess_type(args.image.name)[0] or "image/png"
     page = f"data:{mime};base64," + base64.b64encode(args.image.read_bytes()).decode()
     body: dict = {"model": "redact", "ocr_model": args.ocr_model, "pad": args.pad, "dry_run": args.dry_run,
-                  "mask_review": args.mask_review,
+                  "mask_review": args.mask_review, "fill": args.fill,
                   "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": page}}]}]}
     if args.entities is not None:
         body["entities"] = [kind for kind in args.entities.split(",") if kind and kind != "none"]

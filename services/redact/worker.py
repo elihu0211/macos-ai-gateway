@@ -73,6 +73,7 @@ class ChatRequest(BaseModel):
     ocr_model: Literal["pp-ocr", "hybrid-ocr", "apple-vision"] = "pp-ocr"
     mask_review: bool = False  # hybrid-ocr: paint every line it left marked for review
     pad: int = 4  # pixels added around every box, 0 to 64
+    fill: str = "black"  # how a box is erased: redaction.FILLS
     dpi: int | None = None  # PDF only: the resolution its pages are rendered at, 72 to 300
     dry_run: bool = False  # only find: no image in the answer
 
@@ -118,10 +119,12 @@ def plan_of(body: ChatRequest) -> jobs.Job:
         raise HTTPException(400, "mask_review marks the lines hybrid-ocr could not settle: use ocr_model hybrid-ocr")
     if not 0 <= body.pad <= 64:
         raise HTTPException(400, "pad is 0 to 64 pixels")
+    if body.fill not in redaction.FILLS:
+        raise HTTPException(400, f"unknown fill {body.fill!r}; available: {', '.join(redaction.FILLS)}")
     if body.dpi is not None and not 72 <= body.dpi <= 300:
         raise HTTPException(400, "dpi is 72 to 300")
     options = redaction.Options(entities=entities, visual=tuple(dict.fromkeys(body.visual)),
-                                mask_review=body.mask_review, pad=body.pad)
+                                mask_review=body.mask_review, pad=body.pad, fill=body.fill)
     return jobs.Job(urls[0], body.ocr_model, options, body.dry_run, body.dpi or 0)
 
 

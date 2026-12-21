@@ -104,7 +104,8 @@ def run(job: Job) -> dict:
         raise Rejected(502, f"the OCR service read another picture: {error}") from None
     except redaction.PdfRefused as error:
         raise Rejected(error.status, str(error)) from None
-    return {**result, "dry_run": job.dry_run, "seconds": round(time.perf_counter() - started, 3)}
+    return {**result, "fill": job.options.fill, "dry_run": job.dry_run,
+            "seconds": round(time.perf_counter() - started, 3)}
 
 
 def read(client: aigw_client.OcrClient, job: Job, raw: bytes, media_type: str):
