@@ -76,11 +76,16 @@ class Detect(unittest.TestCase):
         self.assertEqual(spans("身分證字號：A123456788"), [])
 
     def test_every_letter_value_agrees_with_the_official_table(self):
+        # the table is data (rules.toml); this is the official one, and the check digit it gives for each letter
         official = {"A": 10, "B": 11, "C": 12, "D": 13, "E": 14, "F": 15, "G": 16, "H": 17, "I": 34, "J": 18,
                     "K": 19, "L": 20, "M": 21, "N": 22, "O": 35, "P": 23, "Q": 24, "R": 25, "S": 26, "T": 27,
                     "U": 28, "V": 29, "W": 32, "X": 30, "Y": 31, "Z": 33}
-        from redaction.detect import ID_LETTERS
-        self.assertEqual(ID_LETTERS, official)
+        for letter, value in official.items():
+            tens, units = divmod(value, 10)
+            partial = tens + units * 9 + 1 * 8 + sum(int(d) * w for d, w in zip("2345678", (7, 6, 5, 4, 3, 2, 1)))
+            check = (-partial) % 10  # the first digit is 1, the next seven 2345678, the last is the check digit
+            self.assertTrue(redaction.valid_tw_id(f"{letter}12345678{check}"), letter)
+            self.assertFalse(redaction.valid_tw_id(f"{letter}12345678{(check + 1) % 10}"), letter)
 
     def test_full_width_and_expanding_characters_keep_their_place(self):
         self.assertEqual(spans("Ａ１２３４５６７８９"), [("tw_id", "Ａ１２３４５６７８９")])
@@ -92,6 +97,18 @@ class Detect(unittest.TestCase):
         self.assertEqual(spans("0912345678"), [("phone", "0912345678")])
         self.assertEqual(spans("+886 912 345 678"), [("phone", "+886 912 345 678")])
         self.assertEqual(spans("tel 02-2345-6789"), [("phone", "02-2345-6789")])
+
+    def test_phones_in_the_other_ways_they_are_written(self):
+        self.assertEqual(spans("電話 (02) 2345 6789"), [("phone", "(02) 2345 6789")])
+        self.assertEqual(spans("0800-123-456"), [("phone", "0800-123-456")])
+        self.assertEqual(spans("04-2222-3333"), [("phone", "04-2222-3333")])
+        self.assertEqual(spans("TEL:02 23456789 FAX:02 23456780"),
+                         [("phone", "02 23456789"), ("phone", "02 23456780")])
+
+    def test_numbers_that_are_not_phones_stay(self):
+        for text in ("統一編號 04595257", "統編：12345678", "金額 NT$ 1,234,567 元", "2026/12/21", "民國115年12月21日",
+                     "訂單編號 20261219001", "數量 12 單價 3,456 小計 41,472", "共 1234567890 元", "單價 91234567"):
+            self.assertEqual(spans(text, ("phone",)), [], text)
 
     def test_email(self):
         self.assertEqual(spans("a.b+c@ex-ample.com.tw"), [("email", "a.b+c@ex-ample.com.tw")])
@@ -158,6 +175,141 @@ class Detect(unittest.TestCase):
 
     def test_every_kind_a_caller_may_ask_for_has_a_pattern(self):
         self.assertEqual(set(redaction.ENTITIES), {"tw_id", "arc", "passport", "health_card", "phone", "email", "card", "account", "name", "address"})
+
+
+SRC = ROOT / "services" / "redact" / "src"
+
+
+def rules_file(directory, text):
+    path = pathlib.Path(directory) / "extra.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+PLATE = """
+[fields]
+names = ["車牌", "車號"]
+
+[[rule]]
+kind = "plate"
+detector = "pattern"
+pattern = '(?<![A-Z0-9])([A-Z]{3}-\\d{4})(?!\\d)'
+
+[[rule]]
+kind = "plate"
+detector = "labelled"
+labels = ["車牌(?:號碼)?"]
+value = '[A-Z0-9]{2,4}-[A-Z0-9]{2,4}'
+"""
+
+
+class Rules(unittest.TestCase):
+    """What is looked for is data: rules.toml, and the file REDACT_RULES_FILE names, which adds to it."""
+
+    def setUp(self):
+        import tempfile
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+
+    def load(self, text):
+        return redaction.load_rules(rules_file(self.directory.name, text))
+
+    def error(self, text):
+        with self.assertRaises(redaction.RuleError) as raised:
+            self.load(text)
+        return str(raised.exception)
+
+    def test_a_file_adds_a_kind_and_keeps_every_other(self):
+        rules = self.load(PLATE)
+        self.assertEqual(rules.entities[:len(redaction.ENTITIES)], redaction.ENTITIES)
+        self.assertEqual(rules.entities[-1], "plate")
+        text = "車牌 ABC-1234 姓名：王小明"
+        found = [(h.kind, text[h.start:h.end]) for h in rules.find(text)]
+        self.assertIn(("plate", "ABC-1234"), found)
+        self.assertIn(("name", "王小明"), found)
+        self.assertEqual(rules.find("ABC-1234", ("name",)), [])
+
+    def test_a_file_adds_names_of_fields_and_a_labelled_value_pairs_by_cell(self):
+        rules = self.load(PLATE)
+        self.assertTrue(rules.is_label("車牌："))
+        self.assertTrue(rules.is_label("車號"))
+        self.assertFalse(redaction.detect.is_label("車號"))  # the rules of the service are not changed by a loaded set
+        self.assertEqual(rules.label_kinds("車牌號碼："), ["plate"])
+        self.assertEqual(rules.value_span("plate", "AB-1234"), (0, 7))
+        self.assertIsNone(rules.value_span("plate", "申請中"))
+
+    def test_a_file_can_add_a_check_of_its_own(self):
+        rules = self.load("""
+[checksum.sample]
+letters = "AB"
+first_value = 0
+letter_weights = [1, 1]
+weights = [1, 1]
+modulus = 5
+
+[[rule]]
+kind = "sample"
+detector = "pattern"
+pattern = '([AB]\\d{2})'
+check = "sample"
+second = "0123456789"
+""")
+        # A is 0, and 1 + 4 is 5: a multiple of 5; B is 1, and 1 + 2 + 3 is 6: not
+        self.assertEqual([(h.kind, h.start) for h in rules.find("A14 B23")], [("sample", 0)])
+
+    def test_a_bad_rule_says_which_file_and_which_rule(self):
+        message = self.error('[[rule]]\nkind = "a"\ndetector = "pattern"\npattern = "x"\n\n'
+                             '[[rule]]\nkind = "b"\ndetector = "pattern"\npattern = "("\n')
+        self.assertIn("extra.toml rule 2 (b)", message)
+        self.assertIn("regular expression", message)
+
+    def test_every_way_a_rule_can_be_wrong_is_refused_at_load(self):
+        cases = {
+            "detector = \"guess\"": "unknown detector",
+            "detector = \"pattern\"": "`pattern` is missing",
+            "detector = \"pattern\"\npattern = \"(a)(b)\"": "2 groups",
+            "detector = \"pattern\"\npattern = \"a\"\ncheck = \"nope\"": "unknown check",
+            "detector = \"pattern\"\npattern = \"a\"\ntypo = 1": "unknown key",
+            "detector = \"phonenumbers\"\nregion = \"ZZ\"\nleniency = \"VALID\"": "unknown region",
+            "detector = \"phonenumbers\"\nregion = \"TW\"\nleniency = \"LOOSE\"": "unknown leniency",
+            "detector = \"labelled\"\nlabels = []\nvalue = \"a\"": "not empty",
+            "detector = \"address\"": "is missing",
+        }
+        for body, expected in cases.items():
+            message = self.error(f'[[rule]]\nkind = "x"\n{body}\n')
+            self.assertIn(expected, message, body)
+            self.assertIn("rule 1 (x)", message, body)
+
+    def test_a_kind_is_a_plain_word(self):
+        self.assertIn("lower-case", self.error('[[rule]]\nkind = "Bad Kind"\ndetector = "pattern"\npattern = "a"\n'))
+
+    def test_a_file_cannot_replace_what_is_there(self):
+        self.assertIn("there is a check of this name already", self.error(
+            '[checksum.tw_id]\nletters = "A"\nfirst_value = 0\nletter_weights = [1, 1]\nweights = [1]\nmodulus = 2\n'))
+        self.assertIn("unknown key separators", self.error('[fields]\nseparators = "-"\nnames = ["x"]\n'))
+
+    def test_a_file_that_is_missing_or_not_toml_is_refused(self):
+        with self.assertRaises(redaction.RuleError) as raised:
+            redaction.load_rules(pathlib.Path(self.directory.name) / "absent.toml")
+        self.assertIn("absent.toml", str(raised.exception))
+        self.assertIn("not valid TOML", self.error("this is = = not toml"))
+
+    def test_the_service_reads_the_file_named_in_the_environment_when_it_starts(self):
+        import os
+        import subprocess
+        code = "import redaction; print(' '.join(redaction.ENTITIES))"
+
+        def start(path):
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), str(ROOT / "clients" / "python" / "src")]),
+                   "REDACT_RULES_FILE": str(path)}
+            return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+
+        good = start(rules_file(self.directory.name, PLATE))
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertTrue(good.stdout.split()[-1] == "plate", good.stdout)
+        bad = start(rules_file(self.directory.name, '[[rule]]\nkind = "a"\ndetector = "guess"\n'))
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("extra.toml rule 1 (a): unknown detector", bad.stderr)
 
 
 class Place(unittest.TestCase):
