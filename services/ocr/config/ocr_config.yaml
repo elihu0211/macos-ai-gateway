@@ -75,5 +75,5 @@ arbiter:
 
 full:
   escalate: true           # false: the text task uses no language model; disputed lines stay marked
-  device: cpu              # cpu | mps | auto. mps reads about 3 times faster
+  device: auto             # cpu | mps | auto. auto takes the Apple GPU (mps) when there is one, about 3 times faster
   threads: 8               # used when device is cpu

@@ -103,7 +103,7 @@ class Full:
     """The full SikaDeer-OCR: third reader for disputed lines, and the markdown / json / kv tasks."""
 
     escalate: bool = True  # False: no language model is used for the text task
-    device: str = "cpu"  # cpu | mps | auto
+    device: str = "auto"  # cpu | mps | auto
     threads: int = 8  # CPU threads when device is cpu
 
 

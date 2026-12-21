@@ -213,9 +213,9 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
-### Inference on the CPU
+### Inference: the full model on the GPU, the rest on the CPU
 
-The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
+The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, and Apple Vision is bound to the CPU compute device (naming the GPU or the Neural Engine instead changed neither its speed nor its text on 60 generated pages, checked 2026-12). The full model uses PyTorch on the GPU (`full.device: auto`): about 0.24 s a disputed line against 0.7 s on the CPU (checked 2026-12). Its memory on the GPU has not been measured; `full.device: cpu` keeps it off.
 
 The detector and PP-OCRv6 recognition (reader A) can also run on the GPU, through the `CoreMLExecutionProvider` of ONNX Runtime. It is **off by default**: with the shapes below, a process that loads both takes about 21 GB of memory (`footprint`, 2026-12) against 1.6 GB on the CPU, and every `fast` and `dual` process loads them. `OCR_COREML=1` turns it on.
 
@@ -227,7 +227,7 @@ The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml). These figures are with the GPU off. With it on, a process that loads the detector and reader A takes about 21 GB (`footprint`; 16 GB of it are GPU allocations, which the resident size does not show).
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml). These figures are with `coreml:` off and the full model on the CPU; the full model on the GPU has not been measured. With `coreml:` on, a process that loads the detector and reader A takes about 21 GB (`footprint`; 16 GB of it are GPU allocations, which the resident size does not show).
 
 ### Native, no containers
 
