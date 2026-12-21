@@ -104,14 +104,15 @@ class Switch(unittest.TestCase):
 
     def test_no_provider_means_the_cpu(self):
         with mock.patch.object(fixed_shapes.onnxruntime, "get_available_providers", return_value=["CPUExecutionProvider"]):
-            self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], Coreml()))
+            self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], Coreml(enabled=True)))
 
     def test_the_defaults_and_the_environment(self):
         options = load_config().coreml
-        self.assertTrue(options.enabled)
+        self.assertFalse(options.enabled)  # a process takes about 21 GB with it on
+        self.assertFalse(Coreml().enabled)
         self.assertEqual(options.rec_widths, [320, 480, 640, 960, 1280, 1920])
         self.assertIn([2048, 1536], options.det_shapes)
-        for value, enabled in (("0", False), ("off", False), ("1", True)):
+        for value, enabled in (("0", False), ("off", False), ("1", True), ("on", True)):
             with mock.patch.dict("os.environ", {"OCR_COREML": value}):
                 self.assertEqual(load_config().coreml.enabled, enabled, value)
 

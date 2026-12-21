@@ -1,4 +1,4 @@
-"""Reader A: PP-OCRv6 recognition (CTC) with ONNX Runtime, on the GPU for a few canvas widths and on the CPU for the rest.
+"""Reader A: PP-OCRv6 recognition (CTC) with ONNX Runtime on the CPU, or with `coreml` enabled on the GPU.
 Input height 48, dynamic width."""
 from __future__ import annotations
 

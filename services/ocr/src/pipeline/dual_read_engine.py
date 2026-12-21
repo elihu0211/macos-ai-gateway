@@ -1,8 +1,8 @@
 """Stage 3 and the main line: prepare, detect, read every line twice in parallel, arbitrate, and send
 only the disputed lines to a third reader.
 
-One engine lives in each worker process. Detection and reader A run on the GPU for the shapes in `coreml` and on the CPU
-for the rest; reader B runs on the CPU.
+One engine lives in each worker process. The two CTC readers run on the CPU. With `coreml` enabled (off by default)
+detection and reader A run on the GPU for its shapes.
 """
 from __future__ import annotations
 

@@ -19,12 +19,13 @@ cpu:
   reader_a_threads: 4    # the two readers run at the same time, each with its own threads
   reader_b_threads: 4
 
-# The text detector and PP-OCRv6 recognition run on the GPU of Apple silicon, through ONNX Runtime's CoreML provider. A
-# session is built for each shape below and an input is padded up to the smallest one that holds it; whatever fits none
-# of them, and everything when enabled is false or the provider is missing, stays on the CPU. The first start compiles
-# the shapes (minutes, once); the result is in cache_dir. OCR_COREML=0 turns it off without editing this file.
+# The text detector and PP-OCRv6 recognition can run on the GPU of Apple silicon, through ONNX Runtime's CoreML
+# provider. Off by default: a process that builds both takes about 21 GB of memory with the shapes below (1.6 GB on
+# the CPU), and every fast and dual process builds them. A session is built for each shape and an input is padded up to
+# the smallest one that holds it; whatever fits none of them stays on the CPU. The first start with it on compiles the
+# shapes (minutes, once); the result is in cache_dir. OCR_COREML=1 turns it on without editing this file.
 coreml:
-  enabled: true
+  enabled: false
   cache_dir: var/coreml          # from the repository root; deleting it only costs the rebuild
   rec_widths: [320, 480, 640, 960, 1280, 1920]   # canvas widths; batch = recognizer.a_batch, height = a_height
   det_shapes:                    # [height, width]; 3:4 in both ways, so an A4 page at 2048 pixels pads by 6 %

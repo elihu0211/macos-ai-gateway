@@ -42,10 +42,12 @@ class Cpu:
 class Coreml:
     """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
 
+    Off by default: a process that builds both takes about 21 GB of memory with these shapes.
+
     One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
     reads what fits none of them and everything when this is off or the provider is missing."""
 
-    enabled: bool = True
+    enabled: bool = False
     cache_dir: str = "var/coreml"  # compiled models, from the repository root; deleting it only costs the rebuild
     # widths of the recognition canvas; the batch is recognizer.a_batch and the height recognizer.a_height
     rec_widths: list[int] = field(default_factory=lambda: [320, 480, 640, 960, 1280, 1920])
