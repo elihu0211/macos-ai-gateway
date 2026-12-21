@@ -13,6 +13,9 @@ for line in reading.lines:
     print(line.text, line.status, [c.polygon for c in line.chars])
 ```
 
+With `task="json"` (or `"markdown"`) on `pp-ocr` or `hybrid-ocr`, `reading.regions` lists the layout regions
+(`text`, `table`, `seal`, `image`, ...) with their boxes in the coordinates of the image as sent.
+
 Install it pinned to a tag: `macos-ai-gateway-client @ git+https://github.com/<owner>/macos-ai-gateway@<tag>#subdirectory=clients/python`.
 
 What stays with the application, because it depends on the application's data and policy: the cache by image

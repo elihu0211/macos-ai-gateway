@@ -66,6 +66,14 @@ class Line:
 
 
 @dataclass(frozen=True)
+class Region:
+    type: str  # doc_title, paragraph_title, text, table, seal, image, header_image, ...
+    bbox: tuple[int, int, int, int]  # [x0, y0, x1, y1] in the coordinates of the image as sent
+    score: float
+    text: str
+
+
+@dataclass(frozen=True)
 class Reading:
     text: str
     lines: tuple[Line, ...]
@@ -76,6 +84,7 @@ class Reading:
     review: int  # lines still to review (hybrid-ocr)
     decoder: str | None  # what happened to the disputed lines (hybrid-ocr)
     truncated: bool  # the model's output ran too long: review the page
+    regions: tuple[Region, ...] = ()  # layout regions in reading order: the markdown and json tasks, else empty
 
 
 def _points(value) -> tuple[tuple[int, int], ...]:
@@ -90,6 +99,11 @@ def _line(raw: Mapping) -> Line:
                 status=raw.get("status"), marked=raw.get("marked"),
                 chars=None if chars is None else tuple(
                     Char(c["text"], float(c["confidence"]), _points(c["polygon"])) for c in chars))
+
+
+def _region(raw: Mapping) -> Region:
+    return Region(type=raw["type"], bbox=tuple(int(v) for v in raw["bbox"]),  # type: ignore[arg-type]
+                  score=float(raw.get("score", 0.0)), text=raw.get("text", ""))
 
 
 def parse(body: Mapping, char_boxes: bool = False) -> Reading:
@@ -109,7 +123,8 @@ def parse(body: Mapping, char_boxes: bool = False) -> Reading:
             text=result["text"], lines=lines, width=int(result["width"]),
             height=int(result["height"]), engine=result["engine"], seconds=float(result["seconds"]),
             review=int(result.get("review", 0)), decoder=result.get("decoder"),
-            truncated=choice.get("finish_reason") == "length")
+            truncated=choice.get("finish_reason") == "length",
+            regions=tuple(_region(raw) for raw in result.get("regions", ())))
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise InvalidResponse(f"not the documented result: {error!r}") from error
 
