@@ -91,7 +91,7 @@ A macOS runner takes a long time to get and costs many times a Linux minute, so 
 scripts/test.sh
 ```
 
-It runs the three suites with the locked dependencies, the same script the `test` job runs. With the services up (`scripts/service.sh install`), `scripts/test.sh --live` also runs every service's smoke test through `scripts/healthcheck.sh`. To run it before every push without remembering, link it as a hook: `ln -s ../../scripts/test.sh .git/hooks/pre-push`.
+It runs the three suites with the locked dependencies, then type-checks the de-identification service (`scripts/typecheck.sh`, which can also run alone), the same script the `test` job runs. The checker is pyright, strict for the service and standard for its tests, set in `services/redact/pyproject.toml`; the stubs it needs for packages that ship no types (pypdfium2) are in `services/redact/typings/`, and PyObjC, which cannot be typed, stays `Any` inside one function. With the services up (`scripts/service.sh install`), `scripts/test.sh --live` also runs every service's smoke test through `scripts/healthcheck.sh`. To run it before every push without remembering, link it as a hook: `ln -s ../../scripts/test.sh .git/hooks/pre-push`.
 
 The `install` job needs a clean machine, so a change to the setup scripts, launchd, `gateway/config.yaml` or the files the job exercises is checked on demand, before the merge:
 

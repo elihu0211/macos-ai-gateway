@@ -91,7 +91,7 @@ macOS runner 要等很久，每分鐘的費用又是 Linux 的好幾倍，所以
 scripts/test.sh
 ```
 
-它用鎖定的相依跑那三組測試，和 `test` 工作跑的是同一支腳本。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。想每次推送前自動跑，可以接成 hook：`ln -s ../../scripts/test.sh .git/hooks/pre-push`。
+它用鎖定的相依跑那三組測試，接著對去識別化服務做型別檢查（`scripts/typecheck.sh`，也可以單獨跑），和 `test` 工作跑的是同一支腳本。檢查器是 pyright，服務用 strict、測試用 standard，設定在 `services/redact/pyproject.toml`；沒附型別的套件（pypdfium2）所需的型別宣告檔放在 `services/redact/typings/`，PyObjC 沒辦法標型別，只在一個函式裡當 `Any` 用。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。想每次推送前自動跑，可以接成 hook：`ln -s ../../scripts/test.sh .git/hooks/pre-push`。
 
 `install` 工作需要一台乾淨的機器，所以改到安裝腳本、launchd、`gateway/config.yaml` 或那個工作會動到的檔案時，合併前用手動觸發檢查：
 
