@@ -17,6 +17,8 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | The gateway keeps restarting | It cannot reach the database at start | Start PostgreSQL; launchd retries |
 | `/ui` returns 404 | A LiteLLM version without the Admin UI | Run `scripts/setup.sh` again with the locked versions |
 | Services are gone after a reboot | Nobody has logged in | See [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot) |
+| The first start after an install or update takes minutes, and a request in that time may time out | Core ML compiles the detector and reader A for 18 shapes once, 6 to 12 s each on a cold macOS cache; `/health` shows `loading` for the pool meanwhile | Wait for `CoreML: rec on the GPU for 6 of 6 shapes` in `ocr.log`, then retry; `HEALTH_TRIES=180 scripts/healthcheck.sh` waits longer; later starts load the result from `var/coreml` |
+| `ocr.log` says `CoreML: … stays on the CPU` or `no CoreML provider` | A shape did not compile, or ONNX Runtime has no Core ML provider | The CPU does that work and the results are valid, only slower; delete `var/coreml` and restart to build again, or set `OCR_COREML=0` to stop trying |
 
 ## Calls from other machines
 

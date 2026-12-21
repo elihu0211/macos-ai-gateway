@@ -17,6 +17,8 @@
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
+| 安裝或更新後的第一次啟動要好幾分鐘，這段時間送出的請求可能逾時 | Core ML 要把偵測與讀取器 A 的 18 個形狀編譯一次，macOS 快取是冷的時每個 6 到 12 秒；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試；`HEALTH_TRIES=180 scripts/healthcheck.sh` 會等更久；之後的啟動直接讀 `var/coreml` |
+| `ocr.log` 出現 `CoreML: … stays on the CPU` 或 `no CoreML provider` | 某個形狀編譯失敗，或這版 ONNX Runtime 沒有 Core ML provider | 那部分改由 CPU 做，結果有效只是慢；刪掉 `var/coreml` 重啟可重建，設 `OCR_COREML=0` 則不再嘗試 |
 
 ## 從其他機器呼叫
 

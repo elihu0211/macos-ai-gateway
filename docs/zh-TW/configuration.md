@@ -38,6 +38,7 @@
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
+| `OCR_COREML` | 開 | `0`、`off`、`false`、`no` 讓偵測與讀取器 A 留在 CPU；形狀與編譯結果的資料夾在管線設定檔的 `coreml:` |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
@@ -130,7 +131,7 @@
 | :--- | :--- |
 | `~/macos-ai-gateway/` | 程式與設定（git） |
 | `~/macos-ai-gateway/models/` | 權重，不進版控 |
-| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控 |
+| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控；`coreml/` 放編譯好的 GPU 模型（約 2.5 GB，第一次啟動時建立，可以刪除） |
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |

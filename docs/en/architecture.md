@@ -213,13 +213,19 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
-### Inference on the CPU
+### Inference: the GPU for the detector and reader A, the CPU for the rest
 
-The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
+The detector and PP-OCRv6 recognition (reader A) run on the GPU through the `CoreMLExecutionProvider` of ONNX Runtime. The Flash reader, the layout, table and orientation models use the `CPUExecutionProvider`, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
+
+Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So each of the two models is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=0` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
+
+Checked on an M4 Pro with another benchmark running (2026-12): detection of a page took 24 to 300 ms instead of 106 to 1216 ms, and 64 lines took 0.55 s instead of 6.4 s. The GPU computes what the CPU computes: the same padded input gave the same text and the same confidences on both. Padding does change what the model sees. On 20 generated pages the detector found the same number of boxes every time (mean overlap 0.97 to 1.00, lowest 0.88), and reading them gave the same text for all 198 lines of the clean pages and a different one for 9 of the 199 lines of the degraded (blurred, noisy) pages; which of the two was right was not checked. The padding repeats the last row and column of the page, which moved the boxes less than a flat border did.
+
+The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core ML does not run FP32 there; an FP16 copy of reader A ran in 14 ms a batch instead of 22 ms on the GPU, and detection gained nothing from it. The layout model does not build with a fixed shape, the table model keeps 90 of its 190 nodes on the CPU anyway, and ONNX Runtime 1.32 has no Core ML implementation of quantized operators, which an int8 model such as the Flash reader uses (read from its source, not tried), so those stay on the CPU.
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
+The GPU sessions add about 0.2 GB to a process (measured, 2026-12). Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 

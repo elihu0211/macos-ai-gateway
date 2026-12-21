@@ -214,13 +214,19 @@ Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用�
 
 把照片編碼成 PNG 再交給 Vision，花的時間比辨識還多。改把解碼後的像素包成 `CGImage`：1200 萬像素照片從 0.89 秒降到 0.33 秒，結果完全相同（查證於 2026-12）。
 
-### 推論在 CPU
+### 推論：偵測與讀取器 A 用 GPU，其餘用 CPU
 
-偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，完整版用 PyTorch CPU，Apple Vision 也指定 CPU 運算裝置。純 CPU 下解碼器每行約 0.7 秒，只有爭議行需要它。要換速度時把 `full.device` 改成 `mps`，約快 3 倍（查證於 2026-12）。
+偵測與 PP-OCRv6 辨識（讀取器 A）透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行。Flash 讀取器、版面、表格與方向模型用 `CPUExecutionProvider`，完整版用 PyTorch CPU，Apple Vision 也指定 CPU 運算裝置。純 CPU 下解碼器每行約 0.7 秒，只有爭議行需要它。要換速度時把 `full.device` 改成 `mps`，約快 3 倍（查證於 2026-12）。
+
+Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度時，ONNX Runtime 會把 Resize 等節點留在 CPU，而且每個新形狀 Core ML 都要重新最佳化。所以這兩個模型各固定在一份短清單的形狀上，每個形狀一個 session（見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml) 的 `coreml`）。整頁或一批文字行補到容得下它的最小形狀，補的部分在輸出時切掉。頁面比所有形狀都大（或超過容得下它的最小形狀的 4 倍）、某個 session 建不起來、執行失敗、`OCR_COREML=0`、ONNX Runtime 沒有這個 provider，都交給 CPU session，偵測器與每個讀取器都留著它。服務因此不依賴 GPU。
+
+在 M4 Pro 上、另有一個壓力測試同時在跑時查證（2026-12）：整頁偵測 24 到 300 毫秒，CPU 是 106 到 1216 毫秒；64 行 0.55 秒，CPU 是 6.4 秒。GPU 算出的和 CPU 一樣：同一份補過的輸入，兩邊的文字與信心值相同。補邊確實改變模型看到的東西：在 20 張產生的頁面上，偵測的框數每次相同（平均重疊 0.97 到 1.00，最低 0.88），讀出的文字在乾淨頁面的 198 行全部相同，在劣化（模糊、有雜訊）頁面的 199 行中有 9 行不同，哪一邊對沒有查。補邊重複頁面最後一列與最後一行，框移動得比補一圈平色邊少。
+
+沒有用到神經網路引擎（Neural Engine）。ONNX Runtime 保留模型的 FP32，Core ML 不在上面跑 FP32；讀取器 A 的 FP16 版每批 14 毫秒，GPU 是 22 毫秒，偵測則沒有好處。版面模型固定形狀時建不起來，表格模型 190 個節點中仍有 90 個在 CPU，ONNX Runtime 1.32 沒有量化運算子的 Core ML 實作，而 Flash 讀取器這類 int8 模型用得到（讀原始碼得知，沒有實際試過），所以這些留在 CPU。
 
 ### 記憶體：按峰值配
 
-併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
+GPU 的 session 讓每個行程多約 0.2 GB（量測，2026-12）。併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
 
 ### 原生、不用容器
 
