@@ -1,0 +1,65 @@
+{
+  "include": [
+    "lib",
+    "clients",
+    "services",
+    "tests",
+    "scripts"
+  ],
+  "exclude": [
+    "**/.venv",
+    "**/node_modules",
+    "**/__pycache__",
+    "services/redact/typings"
+  ],
+  "pythonVersion": "3.13",
+  "pythonPlatform": "Darwin",
+  "typeCheckingMode": "standard",
+  "stubPath": "services/redact/typings",
+  "strict": [
+    "lib",
+    "clients/python/src",
+    "services/redact/src",
+    "services/redact/jobs.py",
+    "services/redact/worker.py",
+    "services/redact/smoke.py",
+    "services/redact/examples"
+  ],
+  "executionEnvironments": [
+    {
+      "root": "services/redact",
+      "extraPaths": [
+        "services/redact/src",
+        "lib",
+        "clients/python/src",
+        "services/redact/.venv/lib/python3.13/site-packages"
+      ]
+    },
+    {
+      "root": "services/ocr",
+      "extraPaths": [
+        "services/ocr/src",
+        "lib",
+        "clients/python/src",
+        "services/ocr/.venv/lib/python3.13/site-packages"
+      ]
+    },
+    {
+      "root": "tests",
+      "extraPaths": [
+        "services/ocr/src",
+        "services/ocr",
+        "lib",
+        "clients/python/src",
+        "services/ocr/.venv/lib/python3.13/site-packages"
+      ]
+    },
+    {
+      "root": ".",
+      "extraPaths": [
+        "lib",
+        "clients/python/src"
+      ]
+    }
+  ]
+}

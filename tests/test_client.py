@@ -4,6 +4,7 @@ import pathlib
 import sys
 import threading
 import unittest
+from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "clients" / "python" / "src"))
 
@@ -44,7 +45,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def log_message(self, *_):
+    def log_message(self, format: str, *args: Any) -> None:
         pass
 
 
@@ -74,6 +75,7 @@ class Client(unittest.TestCase):
         reading = self.client.read(b"png", char_boxes=True, banned_chars="\u51c8")
         self.assertEqual((reading.text, reading.width, reading.engine, reading.truncated), ("\u91cd\u91cf230", 900, "pp-ocr", False))
         first, second = reading.lines
+        assert first.chars is not None and second.chars is not None  # asked for char_boxes
         self.assertEqual(first.bbox, (1, 2, 3, 4))
         self.assertEqual([c.text for c in first.chars], ["\u91cd", "\u91cf"])
         self.assertEqual(first.chars[0].polygon, ((1, 2), (2, 2), (2, 4), (1, 4)))

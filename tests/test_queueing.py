@@ -55,6 +55,7 @@ class OrphanTest(unittest.TestCase):
         service = subprocess.Popen([sys.executable, "-B", "-c", SERVICE], stdout=subprocess.PIPE, text=True,
                                    env={**os.environ,
                                         "PYTHONPATH": os.pathsep.join([str(pathlib.Path(__file__).parent), *sys.path])})
+        assert service.stdout is not None
         try:
             worker = int(service.stdout.readline())
         finally:

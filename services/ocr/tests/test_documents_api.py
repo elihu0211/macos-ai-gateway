@@ -9,6 +9,8 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from email.message import Message
+from typing import Any
 import urllib.error
 import urllib.request
 import uuid
@@ -121,7 +123,8 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(stop)
         return f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
 
-    async def call(self, method, path, key="sk-alice", body=None, headers=None, base=None):
+    async def call(self, method: str, path: str, key: str | None = "sk-alice", body: bytes | None = None,
+                   headers: dict[str, str] | None = None, base: str | None = None) -> tuple[int, "Message[str, str]", Any]:
         headers = {**({"authorization": f"Bearer {key}"} if key else {}), **(headers or {})}
         request = urllib.request.Request((base or self.base) + path, data=body, method=method, headers=headers)
 
@@ -136,7 +139,8 @@ class Api(unittest.IsolatedAsyncioTestCase):
         text = raw.decode()
         return status, reply_headers, json.loads(text) if "json" in reply_headers.get("content-type", "") else text
 
-    async def upload(self, file=PNG, key="sk-alice", headers=None, base=None, **fields):
+    async def upload(self, file: bytes | None = PNG, key: str | None = "sk-alice", headers: dict[str, str] | None = None,
+                     base: str | None = None, **fields: Any) -> tuple[int, "Message[str, str]", Any]:
         body, content_type = multipart(file, fields)
         return await self.call("POST", "/v1/documents", key, body, {"content-type": content_type, **(headers or {})},
                                base=base)
@@ -247,7 +251,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(self.store.incoming.iterdir()), [])
 
     async def test_refused_uploads_leave_nothing_behind(self):
-        for expected, arguments in (
+        cases: list[tuple[int, dict[str, Any]]] = [
             (415, {"file": b"just text"}),
             (400, {"file": b""}),
             (413, {"file": PNG + b"0" * 20_000}),
@@ -255,7 +259,8 @@ class Api(unittest.IsolatedAsyncioTestCase):
             (422, {"model": "tesseract"}),
             (422, {"dpi": 1200}),
             (422, {"file": None}),
-        ):
+        ]
+        for expected, arguments in cases:
             status, _, body = await self.upload(**arguments)
             self.assertEqual(status, expected, arguments)
             self.assertIn("message", body["error"])

@@ -51,7 +51,7 @@ def public_spec(app) -> dict:
 
 
 def dump(app) -> str:
-    return yaml.safe_dump(public_spec(app), sort_keys=False, allow_unicode=True, width=110)
+    return str(yaml.safe_dump(public_spec(app), sort_keys=False, allow_unicode=True, width=110))
 
 
 if __name__ == "__main__":

@@ -73,6 +73,13 @@ class Store:
         rows = self._all(sql, *values)
         return rows[0] if rows else None
 
+    def _total(self, sql: str, *values) -> dict:
+        """The one row of a query that always gives one, such as an aggregate."""
+        row = self._one(sql, *values)
+        if row is None:
+            raise RuntimeError("an aggregate query gave no row")
+        return row
+
     # what callers see
 
     def get(self, job_id: str, owner: str) -> dict | None:
@@ -89,8 +96,8 @@ class Store:
         """Jobs not finished yet, of one owner or of everybody."""
         sql = "select count(*) as n from jobs where status in ('queued', 'processing') and expires > ?"
         if owner is None:
-            return self._one(sql, self.clock())["n"]
-        return self._one(sql + " and owner = ?", self.clock(), owner)["n"]
+            return self._total(sql, self.clock())["n"]
+        return self._total(sql + " and owner = ?", self.clock(), owner)["n"]
 
     def replay(self, owner: str, key: str, fingerprint: str) -> dict | None:
         """The job an earlier request with this Idempotency-Key created."""
@@ -125,7 +132,10 @@ class Store:
                     " values (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job_id, owner, lane, model, task, dpi, filename, media_type, size, fingerprint,
                      idempotency_key, now, now, now + self.ttl))
-            return self.get(job_id, owner), True
+            created = self.get(job_id, owner)
+            if created is None:
+                raise RuntimeError("the job that was just inserted is gone")
+            return created, True
 
     def delete(self, job_id: str, owner: str) -> bool:
         with self.lock:
@@ -225,7 +235,7 @@ class Store:
                                 " where job_id = ? and number = ? and status = 'processing'", (job_id, number))
 
     def _settle(self, job_id: str) -> None:
-        counts = self._one(
+        counts = self._total(
             "select sum(status in ('pending', 'processing')) as open, sum(status = 'failed') as failed"
             " from pages where job_id = ?", job_id)
         if counts["open"] == 0:

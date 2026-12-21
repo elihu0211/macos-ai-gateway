@@ -15,18 +15,19 @@ import math
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
 
-from pipeline.detector import cpu_session, split_wide
+from pipeline.detector import cpu_session, infer, split_wide
 from recognizers.base import LineRead, banned_indices, frames_to_text
 
 BACKENDS = ("onnx", "torch")
 MAX_SIDE, MIN_SIDE = 1280, 48  # the resize rule the model was trained with
 
 
-def read_json(folder: Path, name: str) -> dict | list:
+def read_json(folder: Path, name: str) -> Any:
     if not (folder / name).is_file():
         raise FileNotFoundError(f"{name} not found in {folder}")
     return json.loads((folder / name).read_text(encoding="utf-8"))
@@ -125,7 +126,7 @@ class SikaDeerFlashReader:
     def _run_onnx(self, job: tuple[np.ndarray, bool, list[int]]) -> LineRead:
         piece, upright, never = job
         tensor, sizes = to_tensor([piece])
-        horizontal, column = self.session.run(None, {"image": tensor, "size": sizes[0]})
+        horizontal, column = infer(self.session, {"image": tensor, "size": sizes[0]})[:2]
         frames = 2 * math.ceil(piece.shape[0 if upright else 1] / 16)  # two frames per 16 px of the long axis
         return self._decode((column if upright else horizontal)[0, :frames], never)
 

@@ -7,9 +7,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import yaml
 
-from pipeline.detector import cpu_session, split_wide
+from pipeline.detector import cpu_session, infer, read_yaml, split_wide
 from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
 
 
@@ -18,7 +17,7 @@ class PPOCRv6Reader:
 
     def __init__(self, folder: Path, threads: int, height: int = 48, max_ratio: float = 40.0, batch: int = 8,
                  traditional_only: bool = False):
-        characters = yaml.safe_load((folder / "inference.yml").read_text(encoding="utf-8"))["PostProcess"]["character_dict"]
+        characters = read_yaml(folder / "inference.yml")["PostProcess"]["character_dict"]
         self.table = [""] + [str(c) for c in characters] + [" "]
         self.height, self.max_ratio, self.batch = height, max_ratio, batch
         self.session = cpu_session(folder / "inference.onnx", threads)
@@ -50,7 +49,7 @@ class PPOCRv6Reader:
             for row, k in enumerate(part):
                 resized = cv2.resize(pieces[k][1][:, :, ::-1], (widths[k], self.height))  # the model expects BGR
                 tensor[row, :, :, :widths[k]] = (resized.astype(np.float32) / 255 - 0.5).transpose(2, 0, 1) / 0.5
-            probabilities = self.session.run(None, {self.session.get_inputs()[0].name: tensor})[0]
+            probabilities = infer(self.session, {self.session.get_inputs()[0].name: tensor})[0]
             probabilities[:, :, self.classes(banned)] = 0  # these classes never win
             for row, k in enumerate(part):
                 frames = probabilities[row][:math.ceil(probabilities.shape[1] * widths[k] / canvas)]

@@ -6,6 +6,7 @@ spacing together where projection-profile segmentation would break it apart.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -30,11 +31,25 @@ def cpu_session(model: Path, threads: int) -> onnxruntime.InferenceSession:
     return onnxruntime.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
 
+def read_yaml(path: Path) -> dict[str, Any]:
+    """A model's inference.yml. It is a mapping; anything else is not a model's file."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a mapping")
+    return cast("dict[str, Any]", data)
+
+
+def infer(session: onnxruntime.InferenceSession, feed: dict[str, Any]) -> list[np.ndarray]:
+    """The outputs of one run as arrays. ONNX Runtime types an output as an array, a list, a dict or a sparse
+    tensor, and the models here give arrays; this is the one place that says so."""
+    return [np.asarray(output) for output in session.run(None, feed)]
+
+
 class TextDetector:
     """DB detector: probability map -> rotated boxes."""
 
     def __init__(self, folder: Path, options: DetectorOptions, threads: int):
-        shipped = yaml.safe_load((folder / "inference.yml").read_text(encoding="utf-8"))["PostProcess"]
+        shipped = read_yaml(folder / "inference.yml")["PostProcess"]
         self.threshold = options.threshold if options.threshold is not None else shipped["thresh"]
         self.box_threshold = options.box_threshold if options.box_threshold is not None else shipped["box_thresh"]
         self.unclip = options.unclip_ratio if options.unclip_ratio is not None else shipped["unclip_ratio"]
@@ -49,7 +64,7 @@ class TextDetector:
         size = (max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32))
         pixels = (cv2.resize(image[:, :, ::-1], size).astype(np.float32) / 255 - MEAN) / STD
         feed = {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]}
-        probability = self.session.run(None, feed)[0][0, 0]
+        probability = infer(self.session, feed)[0][0, 0]
         mask = (probability > self.threshold).astype(np.uint8)
         contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         polygons = []
@@ -71,15 +86,15 @@ class TextDetector:
 def order_corners(points: np.ndarray) -> np.ndarray:
     """Top left, top right, bottom right, bottom left."""
     total, difference = points.sum(1), np.diff(points, axis=1)[:, 0]
-    return np.float32([points[total.argmin()], points[difference.argmin()],
-                       points[total.argmax()], points[difference.argmax()]])
+    return np.array([points[total.argmin()], points[difference.argmin()],
+                     points[total.argmax()], points[difference.argmax()]], np.float32)
 
 
 def crop_line(image: np.ndarray, polygon: np.ndarray) -> np.ndarray:
     """Perspective transform: the polygon straightened into an upright rectangle."""
     top, right, bottom, left = (np.linalg.norm(polygon[i] - polygon[(i + 1) % 4]) for i in range(4))
     width, height = max(1, int(max(top, bottom))), max(1, int(max(left, right)))
-    target = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
+    target = np.array([[0, 0], [width, 0], [width, height], [0, height]], np.float32)
     return cv2.warpPerspective(image, cv2.getPerspectiveTransform(polygon, target), (width, height),
                                borderMode=cv2.BORDER_REPLICATE, flags=cv2.INTER_CUBIC)
 

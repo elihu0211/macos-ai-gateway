@@ -103,7 +103,7 @@ class Geometry(unittest.TestCase):
     top_left, top_right, bottom_right, bottom_left = (10, 20), (110, 20), (110, 40), (10, 40)
 
     def polygon(self):
-        return np.float32([self.top_left, self.top_right, self.bottom_right, self.bottom_left])
+        return np.array([self.top_left, self.top_right, self.bottom_right, self.bottom_left], np.float32)
 
     def test_a_horizontal_line_is_cut_across(self):
         quads = char_quads(self.polygon(), False, [(0.0, 0.5), (0.5, 1.0)])
@@ -111,24 +111,24 @@ class Geometry(unittest.TestCase):
         self.assertEqual(quads[1].tolist(), [[60, 20], [110, 20], [110, 40], [60, 40]])
 
     def test_a_column_is_cut_from_top_to_bottom(self):
-        column = np.float32([(10, 20), (30, 20), (30, 120), (10, 120)])
+        column = np.array([(10, 20), (30, 20), (30, 120), (10, 120)], np.float32)
         quads = char_quads(column, True, [(0.0, 0.5), (0.5, 1.0)])
         self.assertEqual(quads[0].tolist(), [[10, 20], [30, 20], [30, 70], [10, 70]])
         self.assertEqual(quads[1].tolist(), [[10, 70], [30, 70], [30, 120], [10, 120]])
 
     def test_a_tilted_line_stays_a_parallelogram(self):
-        tilted = np.float32([(0, 0), (100, 10), (100, 30), (0, 20)])
+        tilted = np.array([(0, 0), (100, 10), (100, 30), (0, 20)], np.float32)
         quads = char_quads(tilted, False, [(0.0, 1.0)])
         self.assertEqual(quads[0].tolist(), tilted.tolist())
 
     def test_characters_follow_the_text_and_the_page_mapping(self):
-        quads = np.float32([[[0, 0], [1, 0], [1, 1], [0, 1]]])
+        quads = np.array([[[0, 0], [1, 0], [1, 1], [0, 1]]], np.float32)
         placed = characters("a", (0.9,), quads, lambda points: points * 2 + 1, (100, 100))
         self.assertEqual(placed, [{"text": "a", "confidence": 0.9,
                                    "polygon": [[1, 1], [3, 1], [3, 3], [1, 3]]}])
 
     def test_points_stay_on_the_page(self):
-        quads = np.float32([[[-5, -5], [500, -5], [500, 500], [-5, 500]]])
+        quads = np.array([[[-5, -5], [500, -5], [500, 500], [-5, 500]]], np.float32)
         placed = characters("a", (1.0,), quads, lambda points: points, (100, 50))
         self.assertEqual(placed[0]["polygon"], [[0, 0], [100, 0], [100, 50], [0, 50]])
 
@@ -172,7 +172,7 @@ class FitSpans(unittest.TestCase):
 
 
 class Attach(unittest.TestCase):
-    FRAME = np.float32([(0, 0), (100, 0), (100, 10), (0, 10)])
+    FRAME = np.array([(0, 0), (100, 0), (100, 10), (0, 10)], np.float32)
 
     def line(self, text, reading="\u91cd\u91cf", spans=((0.0, 0.5), (0.5, 1.0))):
         return {"text": text, "confidence": 0.5, "_place": (reading, [0.9, 0.8], list(spans), self.FRAME, False, (200, 50))}
@@ -217,7 +217,7 @@ class ThirdReading(unittest.TestCase):
         line = self.run_it("\u6de8\u91cc")  # a reading neither reader saw: the line text changes
         self.assertEqual(line["text"], "\u6de8\u91cc")
         line["_place"] = ("\u51c0\u91cd", [0.9, 0.8], [(0.0, 0.5), (0.5, 1.0)],
-                          np.float32([(0, 0), (100, 0), (100, 10), (0, 10)]), False, (200, 50))
+                          np.array([(0, 0), (100, 0), (100, 10), (0, 10)], np.float32), False, (200, 50))
         line = attach({"lines": [line]})["lines"][0]
         self.assertEqual("".join(c["text"] for c in line["chars"]), "\u6de8\u91cc")
 

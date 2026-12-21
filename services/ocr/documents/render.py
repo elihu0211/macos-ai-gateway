@@ -4,7 +4,7 @@ only take down the process that was reading it.
 from __future__ import annotations
 
 import math
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -84,7 +84,8 @@ def _render_pdf(page: PageRef, max_pixels: int) -> Image.Image:
         width, height = source.get_size()  # in points, 72 to the inch
         # a very large sheet is rendered smaller rather than refused
         scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
-        return source.render(scale=scale).to_pil().convert("RGB")
+        # the stub of pypdfium2 (services/redact/typings) is checked against the Pillow of another environment
+        return cast("Image.Image", source.render(scale=scale).to_pil().convert("RGB"))
     except pypdfium2.PdfiumError as error:
         raise Rejected(400, f"cannot render page {page.number} of the PDF") from error
     finally:

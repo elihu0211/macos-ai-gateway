@@ -87,7 +87,7 @@ class Page(unittest.TestCase):
             seen.append(image.shape[:2])
             return [Region("paragraph_title", 0.9, (10, 10, 90, 30), 1), Region("text", 0.9, (10, 40, 90, 60), 2)]
 
-        structure.layout = layout
+        setattr(structure, "layout", layout)  # a plain function stands in for the model
         # sent sideways: 100 wide, 200 tall; upright it is 200 wide, 100 tall
         back = np.linalg.inv(quarter_turn(90, 100, 200))
         result = {"rotation": 90, "lines": [

@@ -159,7 +159,8 @@ def read_page(job):
     """The full model on a whole page, turned upright first: it reads nothing on a sideways one."""
     source, task = job
     size, pixels = page(source)
-    turn = orientation().page_turn(pixels) if orientation() else 0
+    upright = orientation()
+    turn = upright.page_turn(pixels) if upright else 0
     if turn:
         pixels = np.ascontiguousarray(np.rot90(pixels, turn // 90))
     return size, {**full().read(pixels, task), "rotation": turn}
