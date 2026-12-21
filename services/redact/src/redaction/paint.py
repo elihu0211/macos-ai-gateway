@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from redaction.inpaint import erase
 from redaction.plan import FILLS, Finding, Options, plan, vision_boxes
-from redaction.shapes import Box, Detector
+from redaction.rulings import protected, rulings
+from redaction.shapes import Box, Detector, Mask
 
 if TYPE_CHECKING:
     from aigw_client import Reading
@@ -22,19 +24,25 @@ def upright(image: Image.Image) -> Image.Image:
     return ImageOps.exif_transpose(image)
 
 
-def paint(image: Image.Image, boxes: list[Box], fill: str = "black") -> Image.Image:
+def paint(image: Image.Image, boxes: list[Box], fill: str = "black", keep: Mask | None = None,
+          lines: Mask | None = None) -> Image.Image:
     """A new image with the boxes in solid black, or made to look like the paper around them when `fill` is
     "background". Built from pixels alone: no EXIF, no text chunks, no alpha channel that could hide what is
-    underneath."""
+    underneath. The pixels `keep` marks, which are the table lines that cross a box, are left as they were; `lines`
+    are all the table lines of the page, which the background fill leaves alone around the boxes too."""
     if fill not in FILLS:
         raise ValueError(f"fill is one of {', '.join(FILLS)}")
     if fill == "background":
-        return erase(image, boxes)
+        return erase(image, boxes, keep, lines)
     clean = Image.new("RGB", image.size, "white")
     clean.paste(image.convert("RGB"))
     draw = ImageDraw.Draw(clean)
     for box in boxes:
         draw.rectangle(box, fill="black")
+    if keep is not None:
+        out = np.asarray(clean).copy()
+        out[keep] = np.asarray(image.convert("RGB"))[keep]
+        return Image.fromarray(out)
     return clean
 
 
@@ -58,5 +66,9 @@ def redact(image: Image.Image, reading: Reading, options: Options = Options(),
            detect: Detector = vision_boxes) -> tuple[Image.Image, list[Finding]]:
     """(image, reading of the same image) -> (the image with the data painted over, what was found)."""
     image = _checked(image, reading)
-    findings = plan(image, reading, options, detect)
-    return paint(image, [finding.box for finding in findings], options.fill), findings
+    lines = rulings(image)
+    findings = plan(image, reading, options, detect, lines)
+    # a table line that crosses a box of text is the table's, and stays; it is never kept inside a seal, a picture,
+    # a face or a barcode, whose strokes it could be made of
+    keep = protected(lines, [finding.box for finding in findings if finding.source in ("text", "review")])
+    return paint(image, [finding.box for finding in findings], options.fill, keep, lines.both), findings

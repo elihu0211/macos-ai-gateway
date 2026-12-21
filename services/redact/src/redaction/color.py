@@ -10,6 +10,7 @@ import math
 
 import cv2
 import numpy as np
+from numpy.typing import NDArray
 from PIL import Image
 
 from redaction.shapes import Box, Ink
@@ -27,6 +28,13 @@ MIN_INK = 0.04  # share of the patch that is red ink: the strokes of a seal are 
 MAX_AREA = 0.5  # share of the page: a page that is red all over has no stamp on it
 
 
+def red_ink(hsv: NDArray[np.uint8]) -> Ink:
+    """255 where the pixel (in HSV, as OpenCV has it) is red enough to be a stamp's ink, 0 elsewhere."""
+    low = cv2.inRange(hsv, (0, MIN_SATURATION, MIN_VALUE), (HUE_LOW, 255, 255))
+    high = cv2.inRange(hsv, (HUE_HIGH, MIN_SATURATION, MIN_VALUE), (179, 255, 255))
+    return np.asarray(cv2.bitwise_or(low, high), dtype=np.uint8)
+
+
 def red_boxes(image: Image.Image) -> list[Box]:
     """Boxes, in pixels of `image`, of the compact patches of red ink on it that are large enough to be a stamp."""
     width, height = image.size
@@ -34,10 +42,7 @@ def red_boxes(image: Image.Image) -> list[Box]:
     small = image.convert("RGB")
     if shrink < 1:
         small = small.resize((max(1, round(width * shrink)), max(1, round(height * shrink))), Image.Resampling.BOX)
-    hsv = cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2HSV)
-    low = cv2.inRange(hsv, (0, MIN_SATURATION, MIN_VALUE), (HUE_LOW, 255, 255))
-    high = cv2.inRange(hsv, (HUE_HIGH, MIN_SATURATION, MIN_VALUE), (179, 255, 255))
-    red: Ink = np.asarray(cv2.bitwise_or(low, high), dtype=np.uint8)
+    red = red_ink(np.asarray(cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2HSV), dtype=np.uint8))
 
     h, w = red.shape
     # the ring, the characters and the star of one seal are apart: join them across a gap of about 1.5% of the page

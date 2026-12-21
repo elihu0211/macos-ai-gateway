@@ -587,6 +587,183 @@ class Erase(unittest.TestCase):
             redaction.paint(paper(), [(0, 0, 10, 10)], "white")
 
 
+PAPER, RULE, DARK = (243, 238, 224), (30, 30, 30), (20, 20, 20)
+
+
+def form():
+    """A cell of a table on paper: two lines across the page (rows 60-61 and 120-121), three down it (columns 20-21,
+    200-201 and 380-381), and nothing in it yet."""
+    page = paper((400, 160))
+    draw = ImageDraw.Draw(page)
+    for y in (60, 120):
+        draw.rectangle((20, y, 380, y + 1), fill=RULE)
+    for x in (20, 200, 380):
+        draw.rectangle((x, 60, x + 1, 121), fill=RULE)
+    return page
+
+
+def write(page, top, bottom, left=210, right=310):
+    """Something that looks like writing, which is thin strokes, from `top` to `bottom`."""
+    draw = ImageDraw.Draw(page)
+    for x in range(left, right, 6):
+        draw.rectangle((x, top, x + 2, bottom), fill=DARK)
+
+
+def cell_reading():
+    """The OCR's reading of the value that is written in `form`: ten characters, 10 px each, from x=210."""
+    return reading(line("A123456789", x0=210, y0=64, step=10, height=12), width=400, height=160)
+
+
+class TableLines(unittest.TestCase):
+    """The lines of a table belong to the form, not to the value that is written in it."""
+
+    def written(self):
+        page = form()
+        write(page, 64, 76)
+        return page
+
+    def test_the_lines_of_a_table_are_found_and_text_is_not_one(self):
+        from redaction.rulings import rulings
+
+        page = paper((400, 160))
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((20, 30, 200, 31), fill=RULE)                      # a line across
+        draw.rectangle((300, 40, 301, 140), fill=RULE)                    # a line down
+        draw.rectangle((20, 60, 120, 72), fill=DARK)                      # a block of ink, as heavy type is
+        draw.rectangle((330, 30, 340, 31), fill=RULE)                     # a stroke too short to be a line
+        draw.rectangle((20, 100, 200, 101), fill=(200, 30, 30))           # a red line is a stamp's frame
+        lines = rulings(page)
+        self.assertTrue(lines.horizontal[30, 100] and not lines.vertical[30, 100])
+        self.assertTrue(lines.vertical[90, 300] and not lines.horizontal[90, 300])
+        self.assertFalse(lines.both[66, 60])
+        self.assertFalse(lines.both[30, 335])
+        self.assertFalse(lines.both[100, 100])
+        self.assertFalse(lines.both[10, 10])
+
+    def test_a_light_grey_line_counts_too(self):
+        from redaction.rulings import rulings
+
+        page = paper((400, 160), colour=(255, 255, 255))
+        ImageDraw.Draw(page).rectangle((20, 50, 380, 51), fill=(221, 221, 221))
+        self.assertTrue(rulings(page).horizontal[50, 200])
+
+    def test_the_margin_of_a_box_stops_at_a_line_and_does_not_go_over_it_into_the_next_cell(self):
+        found = redaction.analyze(self.written(), cell_reading(), Options(pad=6, slack=0))
+        (finding,) = found
+        x0, y0, x1, y1 = finding.box
+        self.assertEqual((x0, x1, y1), (204, 316, 82))  # the other sides have room: the margin is as asked
+        self.assertEqual(y0, 63)  # asked for 58, but the line is at 60 and 61: stops just under it
+
+    def test_with_black_the_line_and_the_cell_above_it_are_untouched(self):
+        page = self.written()
+        out, _ = redaction.redact(page, cell_reading(), Options(pad=6, slack=0))
+        before, after = np.asarray(page), np.asarray(out)
+        self.assertTrue((after[64:77, 210:311][:, ::6] == 0).all())  # the value is gone
+        self.assertTrue((after[:63] == before[:63]).all())  # the line and everything above it
+
+    def test_with_background_the_line_and_the_cell_above_it_are_untouched(self):
+        page = self.written()
+        out, _ = redaction.redact(page, cell_reading(), Options(pad=6, slack=0, fill="background"))
+        before, after = np.asarray(page), np.asarray(out)
+        self.assertTrue((after[64:77, 210:311] == PAPER).all())
+        self.assertTrue((after[:63] == before[:63]).all())
+
+    def test_a_line_that_goes_through_the_value_is_kept_and_the_value_is_not(self):
+        for fill in ("black", "background"):
+            page = form()
+            write(page, 52, 70)  # the writing runs over the line at rows 60-61
+            reading_over = reading(line("A123456789", x0=210, y0=52, step=10, height=18), width=400, height=160)
+            out, _ = redaction.redact(page, reading_over, Options(pad=4, slack=0, fill=fill))
+            after = np.asarray(out)
+            self.assertTrue((after[60:62, 206:314] == np.asarray(page)[60:62, 206:314]).all(), fill)
+            self.assertTrue((after[60:62, 206:314] < 60).all(), fill)  # the line goes on across the box, dark as it was
+            self.assertEqual(after[50, 250].tolist(), [0, 0, 0] if fill == "black" else list(PAPER))
+            self.assertTrue((after[56:59, 206:314][:, ::6] == (0 if fill == "black" else PAPER)).all(), fill)  # it is gone
+
+    def test_a_line_that_begins_and_ends_inside_the_box_is_part_of_what_is_erased(self):
+        page = self.written()
+        ImageDraw.Draw(page).rectangle((214, 69, 300, 70), fill=DARK)  # struck through
+        out, _ = redaction.redact(page, cell_reading(), Options(pad=2, slack=0))
+        self.assertTrue((np.asarray(out)[69:71, 214:301] == 0).all())
+
+    def test_a_seal_is_painted_over_the_lines_under_it(self):
+        page = form()
+        found = reading(line("ok"), regions=[region("seal", (190, 70, 215, 100))], width=400, height=160)
+        out, _ = redaction.redact(page, found, Options(pad=0, visual=("seal",)), must_not_look)
+        self.assertEqual(out.getpixel((200, 85)), (0, 0, 0))  # a seal is not a value in a cell: all of it goes
+
+    def test_what_is_kept_is_only_ever_inside_a_box_of_text(self):
+        from redaction.rulings import protected, rulings
+
+        page = form()
+        lines = rulings(page)
+        keep = protected(lines, [(190, 70, 215, 100)])
+        self.assertTrue(keep[85, 200] and keep[85, 201])  # the line down is the table's, wherever the box is
+        self.assertFalse(keep[85, 210])
+        self.assertFalse(protected(lines, [(100, 70, 150, 100)]).any())  # no line there at all
+
+
+class Ripple(unittest.TestCase):
+    """What a JPEG leaves around a stroke, a few pixels beyond the box, is a shadow of the writing."""
+
+    box = (60, 40, 140, 60)
+
+    def page(self):
+        page = paper((200, 100))
+        ImageDraw.Draw(page).rectangle((60, 40, 139, 59), fill=DARK)  # the ink is the box, and ends where it ends
+        return page
+
+    def test_faint_ripple_around_the_box_is_made_paper_too(self):
+        page = self.page()
+        pixels = page.load()
+        assert pixels is not None
+        for x in range(58, 144):  # faint ink along two sides of the box, the ripple of the strokes
+            for y in (38, 39):
+                pixels[x, y] = (229, 224, 210)
+        for y in range(40, 60):
+            for x in (58, 59):
+                pixels[x, y] = (229, 224, 210)
+        out = redaction.erase(page, [self.box])
+        for x, y in ((100, 38), (100, 39), (58, 50), (59, 50)):
+            self.assertEqual(out.getpixel((x, y)), PAPER)
+
+    def test_it_stops_beyond_the_reach_and_at_ink_so_a_neighbour_is_not_touched(self):
+        page = self.page()
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((145, 20, 146, 80), fill=RULE)  # a line 5 px from the box
+        pixels = page.load()
+        assert pixels is not None
+        faint = (229, 224, 210)
+        for x, y in ((100, 31), (100, 69), (143, 50)):  # beyond the reach; and next to a line, which is its soft edge
+            pixels[x, y] = faint
+        out = redaction.erase(page, [self.box])
+        for x, y in ((100, 31), (100, 69), (143, 50)):
+            self.assertEqual(out.getpixel((x, y)), faint, (x, y))
+        self.assertEqual(out.getpixel((145, 50)), RULE)
+
+    def test_a_light_line_beside_the_box_is_left_when_the_caller_knows_it_is_one(self):
+        from redaction.rulings import rulings
+
+        page = paper((200, 100), colour=(255, 255, 255))
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((60, 40, 139, 59), fill=DARK)
+        draw.rectangle((30, 62, 170, 62), fill=(222, 222, 222))  # a light line, 3 px under the box
+        lines = rulings(page).both
+        self.assertTrue(lines[62, 100])
+        self.assertEqual(redaction.erase(page, [self.box], None, lines).getpixel((100, 62)), (222, 222, 222))
+        self.assertEqual(redaction.erase(page, [self.box]).getpixel((100, 62)), (255, 255, 255))  # not known: it is ripple
+
+    def test_the_grain_of_the_paper_is_not_taken_for_ripple(self):
+        page = paper((200, 100), noise=8)
+        ImageDraw.Draw(page).rectangle((60, 40, 139, 59), fill=DARK)
+        out = redaction.erase(page, [self.box])
+        x0, y0, x1, y1 = self.box
+        ring = np.zeros((100, 200), bool)
+        ring[y0 - 4:y1 + 4, x0 - 4:x1 + 4] = True
+        ring[y0:y1, x0:x1] = False
+        self.assertTrue((np.asarray(out)[ring] == np.asarray(page)[ring]).all())
+
+
 def must_not_look(*_):
     raise AssertionError("the detector was asked for something no one wanted")
 

@@ -16,6 +16,7 @@ from PIL import Image
 
 from redaction.color import red_boxes
 from redaction.detect import ENTITIES, Hit, find, is_label, label_kinds, value_span
+from redaction.rulings import Rulings, fence, rulings
 from redaction.shapes import Box, Detector, Gray, Mask, Polygon
 
 if TYPE_CHECKING:  # the reading is the OCR client's; this package only needs its shape
@@ -81,7 +82,7 @@ def runs_up_or_down(line: Line) -> bool:
     return abs(y1 - y0) > abs(x1 - x0)
 
 
-def text_findings(reading: Reading, options: Options) -> list[Finding]:
+def text_findings(reading: Reading, options: Options, lines: Rulings | None = None) -> list[Finding]:
     """The boxes of the personal data the text of the reading holds.
 
     A line with no character boxes is painted whole, because a hit somewhere in it cannot be placed closer; a
@@ -91,26 +92,32 @@ def text_findings(reading: Reading, options: Options) -> list[Finding]:
     Character boxes come from the peaks of the recogniser's output, so their ends are a few pixels off: along the
     text a hit is widened by `pad` or by `slack` times the height of its characters, whichever is more; across it
     by `pad`, so that a neighbouring line is not cut. Which way the text runs is read from the character boxes
-    themselves, because a page photographed on its side has horizontal lines that run up the image."""
+    themselves, because a page photographed on its side has horizontal lines that run up the image.
+
+    The margin that is added stops at a ruling of a table (`lines`, see redaction.rulings): it is there so that a
+    stroke is not cut short, and it would otherwise be painted over the line and over the cell on its other side."""
     width, height, pad = reading.width, reading.height, options.pad
+
+    def held(core: Box, grown: Box) -> Box:
+        return grown if lines is None else fence(core, grown, lines)
 
     def place(line: Line, hit: Hit) -> Finding:
         if line.chars is None:  # a hit somewhere in the line cannot be placed closer
-            return Finding(hit.kind, grow(line.bbox, pad, width, height), "text")
+            return Finding(hit.kind, held(line.bbox, grow(line.bbox, pad, width, height)), "text")
         run = line.chars[hit.start:hit.end]
         xs = [p[0] for c in run for p in c.polygon]
         ys = [p[1] for c in run for p in c.polygon]
         reach = max(pad, round(options.slack * statistics.median(size_of(c.polygon) for c in run)))
         box = (min(xs), min(ys), max(xs), max(ys))
-        return Finding(hit.kind, grow(box, pad, width, height, reach) if runs_up_or_down(line)
-                       else grow(box, reach, width, height, pad), "text")
+        grown = grow(box, pad, width, height, reach) if runs_up_or_down(line) else grow(box, reach, width, height, pad)
+        return Finding(hit.kind, held(box, grown), "text")
 
     out: list[Finding] = []
     seen: set[tuple[int, str, int, int]] = set()
     for line in reading.lines:
         hits = find(line.text, options.entities) if options.entities else []
         if options.mask_review and line.status == "review":
-            box = grow(line.bbox, pad, width, height)
+            box = held(line.bbox, grow(line.bbox, pad, width, height))
             out += [Finding(hit.kind, box, "text") for hit in hits] or [Finding("review", box, "review")]
             continue
         for hit in hits:
@@ -232,16 +239,19 @@ SNAP_INK = 40  # a pixel this much darker or lighter than the paper around the b
 SNAP_RULING = 0.9  # a column or row that is ink over this share of the box is a ruled line, not part of a character
 
 
-def snap(gray: Gray, finding: Finding) -> Finding:
+def snap(gray: Gray, finding: Finding, lines: Mask | None = None) -> Finding:
     """The box widened at its ends to take in the ink that sticks out of it. The character boxes of a reading end a
     few pixels off, and a sliver of a stroke left outside the box would stay readable on the page. It follows ink
     that touches the box (a gap of one pixel is bridged) up to SNAP pixels, and stops at a ruled line: the line of
-    a table next to a value is not part of it."""
+    a table next to a value is not part of it. Table lines that are known (`lines`) are not ink to follow: a box whose
+    rows have a line across them would otherwise be widened along it."""
     height, width = gray.shape
     x0, y0, x1, y1 = finding.box
     rx0, ry0, rx1, ry1 = max(0, x0 - SNAP), max(0, y0 - SNAP), min(width, x1 + SNAP), min(height, y1 + SNAP)
     paper = float(np.median(gray[ry0:ry1, rx0:rx1]))
     inked = np.abs(gray[ry0:ry1, rx0:rx1] - paper) > SNAP_INK
+    if lines is not None:
+        inked &= ~lines[ry0:ry1, rx0:rx1]
 
     def reach(across: Mask, beside: Mask) -> int:
         """How many lines outwards from the box are covered by ink that touches it. `across` holds each line over the
@@ -268,10 +278,14 @@ def snap(gray: Gray, finding: Finding) -> Finding:
     return Finding(finding.kind, (x0, y0 - top, x1, y1 + bottom), finding.source)
 
 
-def plan(image: Image.Image, reading: Reading, options: Options = Options(), detect: Detector = vision_boxes) -> list[Finding]:
-    """Every box to paint on this picture, from the text of the reading and from what is not text."""
+def plan(image: Image.Image, reading: Reading, options: Options = Options(), detect: Detector = vision_boxes,
+         lines: Rulings | None = None) -> list[Finding]:
+    """Every box to paint on this picture, from the text of the reading and from what is not text. `lines` are the
+    table lines of the picture, found here if they are not given."""
     found = text_findings(reading, options)
     if found:
+        lines = rulings(image) if lines is None else lines
+        found = text_findings(reading, options, lines)
         gray: Gray = np.asarray(image.convert("L"), dtype=np.int16)
-        found = [snap(gray, finding) for finding in found]
+        found = [snap(gray, finding, lines.both) for finding in found]
     return found + visual_findings(image, reading, options, detect)
