@@ -1,10 +1,16 @@
 """Paint the boxes out of an image."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PIL import Image, ImageDraw, ImageOps
 
 from redaction.inpaint import erase
-from redaction.plan import FILLS, Box, Finding, Options, plan, vision_boxes
+from redaction.plan import FILLS, Finding, Options, plan, vision_boxes
+from redaction.shapes import Box, Detector
+
+if TYPE_CHECKING:
+    from aigw_client import Reading
 
 
 class SizeMismatch(ValueError):
@@ -32,7 +38,7 @@ def paint(image: Image.Image, boxes: list[Box], fill: str = "black") -> Image.Im
     return clean
 
 
-def _checked(image: Image.Image, reading) -> Image.Image:
+def _checked(image: Image.Image, reading: Reading) -> Image.Image:
     """The picture the boxes belong to. A reading of a picture of another size is refused: its boxes would paint
     the wrong place and leave the data showing."""
     image = upright(image)
@@ -42,12 +48,14 @@ def _checked(image: Image.Image, reading) -> Image.Image:
     return image
 
 
-def analyze(image: Image.Image, reading, options: Options = Options(), detect=vision_boxes) -> list[Finding]:
+def analyze(image: Image.Image, reading: Reading, options: Options = Options(),
+            detect: Detector = vision_boxes) -> list[Finding]:
     """(image, reading of the same image) -> what would be painted, without painting it."""
     return plan(_checked(image, reading), reading, options, detect)
 
 
-def redact(image: Image.Image, reading, options: Options = Options(), detect=vision_boxes) -> tuple[Image.Image, list[Finding]]:
+def redact(image: Image.Image, reading: Reading, options: Options = Options(),
+           detect: Detector = vision_boxes) -> tuple[Image.Image, list[Finding]]:
     """(image, reading of the same image) -> (the image with the data painted over, what was found)."""
     image = _checked(image, reading)
     findings = plan(image, reading, options, detect)

@@ -10,9 +10,10 @@ import os
 import re
 import tomllib
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 import phonenumbers
 from stdnum import luhn as stdnum_luhn
@@ -21,6 +22,7 @@ RULES_FILE = Path(__file__).with_name("rules.toml")
 EXTRA_RULES_ENV = "REDACT_RULES_FILE"
 
 Span = tuple[int, int]
+Table = dict[str, Any]  # a table of a TOML file
 
 
 class RuleError(ValueError):
@@ -57,7 +59,7 @@ class Ruleset:
     entities: tuple[str, ...]  # what a caller can ask for, in the order the rules are tried
     any_label: re.Pattern[str]  # every label and every other field name: a line of this is a heading
 
-    def find(self, text: str, entities=None) -> list[Hit]:
+    def find(self, text: str, entities: Collection[str] | None = None) -> list[Hit]:
         """Every stretch of `text` that looks like one of the asked kinds of personal data, as character ranges of `text`."""
         wanted = self.entities if entities is None else entities
         norm, origin = normalise(text)
@@ -70,7 +72,7 @@ class Ruleset:
                 hits.setdefault(span, Hit(rule.kind, *span))
         return sorted(hits.values(), key=lambda h: h.start)
 
-    def label_kinds(self, text: str, entities=None) -> list[str]:
+    def label_kinds(self, text: str, entities: Collection[str] | None = None) -> list[str]:
         """The kinds this line is the label of, when it is a label and nothing else: 姓名： or 護照號碼."""
         wanted = self.entities if entities is None else entities
         norm, _ = normalise(text)
@@ -94,7 +96,8 @@ class Ruleset:
 def normalise(text: str) -> tuple[str, list[int]]:
     """NFKC one character at a time, so a full-width ＡＢＣ matches and every normalised character still knows
     which character of the original it came from."""
-    out, origin = [], []
+    out: list[str] = []
+    origin: list[int] = []
     for i, char in enumerate(text):
         for n in unicodedata.normalize("NFKC", char):
             out.append(n)
@@ -104,28 +107,31 @@ def normalise(text: str) -> tuple[str, list[int]]:
 
 # ---- reading the rules ----
 
-def _need(table: dict, key: str, kind, where: str):
+def _need(table: Mapping[str, Any], key: str, kind: type[Any], where: str) -> Any:
+    """The value of `key`, which must be there and of this type. Whatever a TOML file holds is `Any` until it has
+    been through here."""
     if key not in table:
         raise RuleError(f"{where}: `{key}` is missing")
     value = table[key]
     if not isinstance(value, kind):
-        raise RuleError(f"{where}: `{key}` must be {kind.__name__ if isinstance(kind, type) else 'a list'}")
+        raise RuleError(f"{where}: `{key}` must be {kind.__name__}")
     return value
 
 
-def _only(table: dict, allowed: set[str], where: str) -> None:
+def _only(table: Mapping[str, Any], allowed: set[str], where: str) -> None:
     unknown = sorted(set(table) - allowed)
     if unknown:
         raise RuleError(f"{where}: unknown key {', '.join(unknown)}; available: {', '.join(sorted(allowed))}")
 
 
-def _strings(table: dict, key: str, where: str, *, one: bool = False) -> list[str]:
-    values = _need(table, key, list, where)
+def _strings(table: Table, key: str, where: str, *, one: bool = False) -> list[str]:
+    values: list[Any] = _need(table, key, list, where)
     if not values or not all(isinstance(v, str) and v for v in values):
         raise RuleError(f"{where}: `{key}` must be a list of strings, and not empty")
-    if one and not all(len(v) == 1 for v in values):
+    strings = [str(v) for v in values]
+    if one and not all(len(v) == 1 for v in strings):
         raise RuleError(f"{where}: every item of `{key}` must be one character")
-    return values
+    return strings
 
 
 def _regex(pattern: str, where: str, flags: int = 0) -> re.Pattern[str]:
@@ -143,7 +149,7 @@ def _luhn(value: str) -> bool:
     return stdnum_luhn.is_valid(re.sub(r"\D", "", value))
 
 
-def _weighted_check(table: dict, where: str) -> Check:
+def _weighted_check(table: Table, where: str) -> Check:
     """A letter and digits, the sum of their weighted values a multiple of `modulus`: a Taiwan national ID."""
     _only(table, {"letters", "first_value", "letter_weights", "weights", "modulus"}, where)
     letters = _need(table, "letters", str, where)
@@ -175,7 +181,7 @@ def _weighted_check(table: dict, where: str) -> Check:
     return Check(check, ("second",))
 
 
-def _pattern_rule(table: dict, where: str, checks: dict[str, Check]) -> Rule:
+def _pattern_rule(table: Table, where: str, checks: dict[str, Check]) -> Rule:
     named = table.get("check")
     if named is not None and named not in checks:
         raise RuleError(f"{where}: unknown check {named!r}; available: {', '.join(sorted(checks))}")
@@ -195,7 +201,7 @@ def _pattern_rule(table: dict, where: str, checks: dict[str, Check]) -> Rule:
     return Rule(table["kind"], spans)
 
 
-def _phone_rule(table: dict, where: str) -> Rule:
+def _phone_rule(table: Table, where: str) -> Rule:
     _only(table, {"kind", "detector", "region", "leniency"}, where)
     region = _need(table, "region", str, where)
     if region not in phonenumbers.SUPPORTED_REGIONS:
@@ -213,7 +219,7 @@ def _phone_rule(table: dict, where: str) -> Rule:
     return Rule(table["kind"], spans)
 
 
-def _labelled_rule(table: dict, where: str, separators: str) -> Rule:
+def _labelled_rule(table: Table, where: str, separators: str) -> Rule:
     _only(table, {"kind", "detector", "labels", "value"}, where)
     labels = "|".join(f"(?:{label})" for label in _strings(table, "labels", where))
     value = _need(table, "value", str, where)
@@ -229,18 +235,21 @@ def _labelled_rule(table: dict, where: str, separators: str) -> Rule:
     return Rule(table["kind"], spans, labels, label, only)
 
 
-def _address_rule(table: dict, where: str) -> Rule:
+def _address_rule(table: Table, where: str) -> Rule:
     words = {"han", "numerals", "neighbourhood", "section", "lane", "alley", "number", "floor", "room", "floor_latin",
              "number_joiners", "floor_joiner"}
     lists = {"cities", "city_suffixes", "district_suffixes", "village_suffixes", "roads"}
     _only(table, {"kind", "detector", "variants", "not_before_road"} | words | lists, where)
     text = {key: _need(table, key, str, where) for key in words}
     cities = _strings(table, "cities", where)
-    swap = {}
-    for pair in _need(table, "variants", list, where):
-        if not isinstance(pair, list) or not pair or not all(isinstance(c, str) and len(c) == 1 for c in pair):
+    swap: dict[str, str] = {}
+    pairs: list[Any] = _need(table, "variants", list, where)
+    for pair in pairs:
+        members: list[Any] = cast("list[Any]", pair) if isinstance(pair, list) else []
+        if not members or not all(isinstance(c, str) and len(c) == 1 for c in members):
             raise RuleError(f"{where}: `variants` is a list of lists of one-character strings")
-        swap |= {c: "[" + "".join(re.escape(x) for x in pair) + "]" for c in pair}
+        group = "[" + "".join(re.escape(str(c)) for c in members) + "]"
+        swap |= {str(c): group for c in members}
     cities = ["".join(swap.get(c, re.escape(c)) for c in name) for name in cities]
     city = "(?:" + "|".join(cities) + ")" + _alt(_strings(table, "city_suffixes", where))
     district = _alt(_strings(table, "district_suffixes", where))
@@ -265,7 +274,7 @@ def _address_rule(table: dict, where: str) -> Rule:
     return Rule(table["kind"], spans)
 
 
-def _read(path: Path) -> dict:
+def _read(path: Path) -> Table:
     try:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
@@ -277,7 +286,7 @@ def _read(path: Path) -> dict:
     return data
 
 
-def load(extra: str | os.PathLike | None = None) -> Ruleset:
+def load(extra: str | os.PathLike[str] | None = None) -> Ruleset:
     """The rules of rules.toml, and after them those of the file `extra`, when there is one."""
     sources = [(RULES_FILE, _read(RULES_FILE))] + ([(Path(extra), _read(Path(extra)))] if extra else [])
     checks: dict[str, Check] = {"luhn": Check(_luhn)}
@@ -327,11 +336,11 @@ RULES = load(os.environ.get(EXTRA_RULES_ENV) or None)
 ENTITIES = RULES.entities
 
 
-def find(text: str, entities=ENTITIES) -> list[Hit]:
+def find(text: str, entities: Collection[str] = ENTITIES) -> list[Hit]:
     return RULES.find(text, entities)
 
 
-def label_kinds(text: str, entities=ENTITIES) -> list[str]:
+def label_kinds(text: str, entities: Collection[str] = ENTITIES) -> list[str]:
     return RULES.label_kinds(text, entities)
 
 

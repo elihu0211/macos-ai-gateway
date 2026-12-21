@@ -10,6 +10,7 @@ import json
 import pathlib
 import sys
 import urllib.request
+from typing import Any
 
 from PIL import Image
 
@@ -17,7 +18,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 source = (root / "samples/hello.png").read_bytes()
 
 
-def redact(raw, media_type, **fields):
+def redact(raw: bytes, media_type: str, **fields: Any) -> dict[str, Any]:
     page = f"data:{media_type};base64," + base64.b64encode(raw).decode()
     body = {"model": "redact", "ocr_model": "apple-vision", **fields,
             "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": page}}]}]}
@@ -27,7 +28,7 @@ def redact(raw, media_type, **fields):
         return json.loads(json.load(reply)["choices"][0]["message"]["content"])
 
 
-def decoded(uri):
+def decoded(uri: str) -> bytes:
     return base64.b64decode(uri.partition(",")[2])
 
 

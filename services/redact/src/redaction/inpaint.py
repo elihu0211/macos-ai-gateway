@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-Box = tuple[int, int, int, int]
+from redaction.shapes import Box
 
 RING = 8  # pixels of margin sampled around a box
 MIN_SAMPLE = 24  # fewer paper pixels than this around a box and the whole page is sampled instead

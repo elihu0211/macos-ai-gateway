@@ -20,3 +20,17 @@ dependencies = [
 
 [tool.uv]
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+# Type checking: scripts/typecheck.sh. The modules are found by path at run time (PYTHONPATH, and sys.path in the
+# tests), so the checker is told the same paths.
+[tool.pyright]
+include = ["."]
+exclude = [".venv", "typings"]
+pythonVersion = "3.13"
+pythonPlatform = "Darwin"
+typeCheckingMode = "standard"
+strict = ["src", "jobs.py", "worker.py", "smoke.py", "examples"]  # the service; the tests are checked as standard
+venvPath = "."
+venv = ".venv"
+extraPaths = ["src", "../../lib", "../../clients/python/src"]
+stubPath = "typings"

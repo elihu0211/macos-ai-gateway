@@ -2,12 +2,14 @@
 
     uv run --project services/redact python -m unittest discover -s services/redact/tests
 """
+import importlib
 import io
 import json
 import pathlib
 import sys
 import unittest
 from collections import Counter
+from typing import Any
 
 import numpy as np
 
@@ -15,10 +17,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "clients" / "python" / "src"), str(ROOT / "services" / "redact" / "src")]
 
 import redaction  # noqa: E402
+from aigw_client import Line  # noqa: E402
 from aigw_client.ocr import parse  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
-from redaction import Options, SizeMismatch  # noqa: E402
-from redaction.plan import regions_of, text_findings  # noqa: E402
+from redaction import Options, SizeMismatch, detect  # noqa: E402
+from redaction.plan import regions_of, runs_up_or_down, text_findings  # noqa: E402
 
 
 def spans(text, entities=redaction.ENTITIES):
@@ -233,7 +236,7 @@ class Rules(unittest.TestCase):
         rules = self.load(PLATE)
         self.assertTrue(rules.is_label("車牌："))
         self.assertTrue(rules.is_label("車號"))
-        self.assertFalse(redaction.detect.is_label("車號"))  # the rules of the service are not changed by a loaded set
+        self.assertFalse(detect.is_label("車號"))  # the rules of the service are not changed by a loaded set
         self.assertEqual(rules.label_kinds("車牌號碼："), ["plate"])
         self.assertEqual(rules.value_span("plate", "AB-1234"), (0, 7))
         self.assertIsNone(rules.value_span("plate", "申請中"))
@@ -376,6 +379,20 @@ class Cells(unittest.TestCase):
         out = self.found(line("健保卡號：", x0=10), line("0000 1234 5678", x0=200))
         self.assertEqual(counts(out), {"health_card": 1})
 
+    def test_a_reading_without_character_boxes_pairs_the_cells_too(self):
+        # apple-vision gives no boxes for the characters: it used to fail on the first label of a form
+        plain = reading(line("姓名：", x0=10, y0=20, chars=False), line("王小明", x0=200, y0=20, chars=False),
+                        width=600, height=200, char_boxes=False)
+        out = text_findings(plain, Options(pad=0, slack=0))
+        self.assertEqual([(f.kind, f.box) for f in out], [("name", (200, 20, 230, 32))])  # the line, whole
+
+    def test_a_tall_line_without_character_boxes_is_taken_for_one_that_runs_up_or_down(self):
+        tall = reading(line("姓名：", x0=10, y0=20, chars=False), width=600, height=200, char_boxes=False).lines[0]
+        self.assertFalse(runs_up_or_down(tall))
+        upright = Line(text="姓名：", confidence=0.9, bbox=(10, 20, 22, 56), polygon=(), vertical=False, status=None,
+                       marked=None, chars=None)
+        self.assertTrue(runs_up_or_down(upright))
+
     def test_a_value_that_the_line_finds_by_itself_is_painted_once(self):
         out = self.found(line("居留證號：", x0=10), line("A800000014", x0=200))
         self.assertEqual([(f.kind, f.box) for f in out], [("arc", (200, 20, 300, 32))])
@@ -429,7 +446,7 @@ class Snap(unittest.TestCase):
 
 
 class Paint(unittest.TestCase):
-    def png(self, size=(400, 100), mode="RGB", color="white"):
+    def png(self, size=(400, 100), mode="RGB", color: str | tuple[int, ...] = "white"):
         buffer = io.BytesIO()
         Image.new(mode, size, color).save(buffer, "PNG")
         return Image.open(io.BytesIO(buffer.getvalue()))
@@ -719,8 +736,9 @@ class Colour(unittest.TestCase):
 
 def qr_page(message=b"https://example.invalid/fake-token", at=(300, 100), module=8):
     """A white page with a QR code on it, made by Core Image."""
-    import Quartz
-    from Foundation import NSData, NSMutableData
+    Quartz: Any = importlib.import_module("Quartz")  # pyobjc has no types
+    Foundation: Any = importlib.import_module("Foundation")
+    NSData, NSMutableData = Foundation.NSData, Foundation.NSMutableData
 
     flt = Quartz.CIFilter.filterWithName_("CIQRCodeGenerator")
     flt.setValue_forKey_(NSData.dataWithBytes_length_(message, len(message)), "inputMessage")
@@ -731,7 +749,7 @@ def qr_page(message=b"https://example.invalid/fake-token", at=(300, 100), module
     Quartz.CGImageDestinationAddImage(target, picture, None)
     Quartz.CGImageDestinationFinalize(target)
     code = Image.open(io.BytesIO(bytes(data))).convert("RGB")
-    code = code.resize((code.width * module, code.height * module), Image.NEAREST)
+    code = code.resize((code.width * module, code.height * module), Image.Resampling.NEAREST)
     page = Image.new("RGB", (600, 400), "white")
     page.paste(code, at)
     return page, (at[0], at[1], at[0] + code.width, at[1] + code.height)

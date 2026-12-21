@@ -15,8 +15,9 @@ import os
 import subprocess
 import time
 import uuid
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal, Protocol, TypedDict
 
 import redaction
 from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
@@ -31,11 +32,11 @@ MODEL = "redact"
 OCR_MODELS = ("pp-ocr", "hybrid-ocr", "apple-vision")
 
 
-def setting(name, default):
+def setting(name: str, default: int) -> int:
     return int(os.environ.get(name) or default)
 
 
-def performance_cores():
+def performance_cores() -> int:
     try:
         out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
         return int(out.stdout)
@@ -49,13 +50,44 @@ QUEUE = setting("REDACT_QUEUE", 32)
 JOB_TIMEOUT = setting("REDACT_JOB_TIMEOUT", 900)
 MAX_BODY = setting("REDACT_MAX_BODY_MB", 32) * 1024 * 1024
 
-state = {}
+class Runner(Protocol):
+    """What the service needs of its pool of worker processes: aigw.queueing.WorkerPool is one."""
+
+    async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
+                  wanted: Callable[[], Awaitable[bool]] | None = None) -> jobs.Answer: ...
+
+    def state(self) -> str: ...
+
+    async def close(self) -> None: ...
+
+
+class Unstarted:
+    """The pool until the service starts: it has no workers, and no job reaches it, because the lane is only
+    opened in `lifespan`."""
+
+    async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
+                  wanted: Callable[[], Awaitable[bool]] | None = None) -> jobs.Answer:
+        raise WorkerFailed("the service has not started")
+
+    def state(self) -> str:
+        return "absent"
+
+    async def close(self) -> None:
+        return None
+
+
+class State(TypedDict):
+    lane: Lane
+    pool: Runner
+
+
+state = State(lane=Lane(WORKERS, QUEUE), pool=Unstarted())
 
 
 class Part(BaseModel):
     type: str
     text: str | None = None
-    image_url: dict | str | None = None
+    image_url: dict[str, Any] | str | None = None
 
 
 class Message(BaseModel):
@@ -80,7 +112,8 @@ class ChatRequest(BaseModel):
 
 async def read_request(request: Request) -> ChatRequest:
     """Read the body with a size limit, then parse it off the event loop."""
-    chunks, size = [], 0
+    chunks: list[bytes] = []
+    size = 0
     async for chunk in request.stream():
         size += len(chunk)
         # past the limit, keep reading and discard: answering early only shows the caller a broken pipe
@@ -100,9 +133,9 @@ async def read_request(request: Request) -> ChatRequest:
 def plan_of(body: ChatRequest) -> jobs.Job:
     """The job a request asks for, or an HTTP error naming what is wrong with it."""
     urls = [
-        part.image_url["url"] if isinstance(part.image_url, dict) else part.image_url
-        for message in body.messages if isinstance(message.content, list)
+        url for message in body.messages if isinstance(message.content, list)
         for part in message.content if part.type == "image_url" and part.image_url
+        if isinstance(url := part.image_url.get("url") if isinstance(part.image_url, dict) else part.image_url, str)
     ]
     if len(urls) != 1:
         raise HTTPException(400, f"exactly one image or PDF per request, got {len(urls)}")
@@ -129,7 +162,7 @@ def plan_of(body: ChatRequest) -> jobs.Job:
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI):
+async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     state["lane"] = Lane(WORKERS, QUEUE)
     state["pool"] = WorkerPool(WORKERS, jobs.warm, timeout=JOB_TIMEOUT, record=state["lane"].record)
     yield
@@ -139,58 +172,58 @@ async def lifespan(application: FastAPI):
 app = FastAPI(title="redact-service", version="1.0.0", lifespan=lifespan)
 
 
-def error_response(status, message, headers=None):
+def error_response(status: int, message: str, headers: Mapping[str, str] | None = None) -> JSONResponse:
     """OpenAI error shape: it is the only part of an error the gateway passes on."""
     kind = "invalid_request_error" if status < 500 else "server_error"
     return JSONResponse({"error": {"message": message, "type": kind}}, status_code=status, headers=headers)
 
 
 @app.exception_handler(HTTPException)
-def http_error(_: Request, error: HTTPException):
+def http_error(_: Request, error: HTTPException) -> JSONResponse:
     return error_response(error.status_code, error.detail, error.headers)
 
 
 @app.exception_handler(RequestValidationError)
-def invalid(_: Request, error: RequestValidationError):
+def invalid(_: Request, error: RequestValidationError) -> JSONResponse:
     first = error.errors()[0]
     return error_response(422, f"{'.'.join(str(part) for part in first['loc'][1:])}: {first['msg']}")
 
 
 @app.exception_handler(Rejected)
-def rejected(_: Request, error: Rejected):
+def rejected(_: Request, error: Rejected) -> JSONResponse:
     return error_response(error.status, error.message, {"Retry-After": "5"} if error.status == 503 else None)
 
 
 @app.exception_handler(Overloaded)
-def overloaded(_: Request, error: Overloaded):
+def overloaded(_: Request, error: Overloaded) -> JSONResponse:
     return error_response(429, str(error), {"Retry-After": str(error.retry_after)})
 
 
 @app.exception_handler(WorkerFailed)
-def worker_failed(_: Request, error: WorkerFailed):
+def worker_failed(_: Request, error: WorkerFailed) -> JSONResponse:
     return error_response(503, str(error), {"Retry-After": "5"})
 
 
 @app.exception_handler(Abandoned)
-def abandoned(_: Request, __: Abandoned):
+def abandoned(_: Request, __: Abandoned) -> JSONResponse:
     return error_response(499, "client closed the request")
 
 
 @app.get("/health")
-async def health():
+async def health() -> JSONResponse:
     pool = state["pool"].state()
-    body = {"status": "failed" if pool == "failed" else "ok", "workers": pool, "lane": state["lane"].stats(),
+    body: dict[str, Any] = {"status": "failed" if pool == "failed" else "ok", "workers": pool, "lane": state["lane"].stats(),
             "ocr": jobs.OCR_URL}
     return JSONResponse(body, status_code=503 if pool == "failed" else 200)
 
 
 @app.get("/v1/models")
-def list_models():
+def list_models() -> dict[str, Any]:
     return {"object": "list", "data": [{"id": MODEL, "object": "model", "owned_by": "local"}]}
 
 
 @app.post("/v1/chat/completions")
-async def chat_completions(request: Request):
+async def chat_completions(request: Request) -> dict[str, Any]:
     body = await read_request(request)
     if body.model.removeprefix("openai/") != MODEL:
         raise HTTPException(404, f"unknown model {body.model}; available: {MODEL}")
@@ -198,7 +231,7 @@ async def chat_completions(request: Request):
         raise HTTPException(400, "stream is not supported; set stream=false")
     job = plan_of(body)
 
-    async def wanted():
+    async def wanted() -> bool:
         return not await request.is_disconnected()
 
     with state["lane"].admit():

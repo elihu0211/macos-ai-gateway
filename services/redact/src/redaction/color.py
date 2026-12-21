@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-Box = tuple[int, int, int, int]
+from redaction.shapes import Box, Ink
 
 # OpenCV hue runs 0 to 179, and red wraps around its ends, so the window is the first 8 and the last 7 steps:
 # within 16 degrees of pure red. Wider takes in the orange and brown of skin and wood. A faded stamp is still red but
@@ -35,16 +35,18 @@ def red_boxes(image: Image.Image) -> list[Box]:
     if shrink < 1:
         small = small.resize((max(1, round(width * shrink)), max(1, round(height * shrink))), Image.Resampling.BOX)
     hsv = cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2HSV)
-    red = cv2.inRange(hsv, (0, MIN_SATURATION, MIN_VALUE), (HUE_LOW, 255, 255))
-    red |= cv2.inRange(hsv, (HUE_HIGH, MIN_SATURATION, MIN_VALUE), (179, 255, 255))
+    low = cv2.inRange(hsv, (0, MIN_SATURATION, MIN_VALUE), (HUE_LOW, 255, 255))
+    high = cv2.inRange(hsv, (HUE_HIGH, MIN_SATURATION, MIN_VALUE), (179, 255, 255))
+    red: Ink = np.asarray(cv2.bitwise_or(low, high), dtype=np.uint8)
 
     h, w = red.shape
     # the ring, the characters and the star of one seal are apart: join them across a gap of about 1.5% of the page
     gap = max(2, round(0.015 * min(h, w)))
     joined = cv2.morphologyEx(red, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * gap + 1,) * 2))
-    count, _, stats, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+    count, _, found_stats, _ = cv2.connectedComponentsWithStats(joined, connectivity=8)
+    stats = np.asarray(found_stats, dtype=np.int64)  # one row per patch: x, y, width, height, area
 
-    found = []
+    found: list[Box] = []
     for i in range(1, count):
         x, y, bw, bh, _ = (int(v) for v in stats[i])
         if min(bw, bh) < MIN_SIDE * min(h, w) or max(bw, bh) > MAX_ELONGATION * min(bw, bh):

@@ -4,17 +4,22 @@ Pure functions over a reading (see aigw_client.Reading) and pixels. Nothing here
 """
 from __future__ import annotations
 
+import importlib
 import math
 import statistics
-from collections.abc import Callable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from PIL import Image
 
 from redaction.color import red_boxes
 from redaction.detect import ENTITIES, Hit, find, is_label, label_kinds, value_span
+from redaction.shapes import Box, Detector, Gray, Mask, Polygon
 
-Box = tuple[int, int, int, int]
+if TYPE_CHECKING:  # the reading is the OCR client's; this package only needs its shape
+    from aigw_client import Line, Reading
 
 # `visual` kind -> the layout regions it paints. `image` is every picture the layout model finds, a logo and a
 # photo alike. The layout model has no class for a signature.
@@ -56,20 +61,27 @@ def grow(box: Box, pad: int, width: int, height: int, pad_y: int | None = None) 
     return max(0, x0 - pad), max(0, y0 - pad_y), min(width, x1 + pad), min(height, y1 + pad_y)
 
 
-def size_of(polygon) -> float:
+def size_of(polygon: Polygon) -> float:
     """The longer side of a character's box: its height, whichever way it is turned."""
     return max(math.dist(polygon[0], polygon[1]), math.dist(polygon[1], polygon[2]))
 
 
-def runs_up_or_down(line) -> bool:
-    """Does the text of this line run along the y axis of the image? From its first character to its last."""
-    def centre(polygon):
+def runs_up_or_down(line: Line) -> bool:
+    """Does the text of this line run along the y axis of the image? From its first character to its last. A line
+    with no character boxes (apple-vision) is judged by its shape: a line of several characters that is taller
+    than it is wide."""
+    if not line.chars:
+        x0, y0, x1, y1 = line.bbox
+        return len(line.text) > 1 and y1 - y0 > x1 - x0
+
+    def centre(polygon: Polygon) -> tuple[float, float]:
         return sum(p[0] for p in polygon) / len(polygon), sum(p[1] for p in polygon) / len(polygon)
+
     (x0, y0), (x1, y1) = centre(line.chars[0].polygon), centre(line.chars[-1].polygon)
     return abs(y1 - y0) > abs(x1 - x0)
 
 
-def text_findings(reading, options: Options) -> list[Finding]:
+def text_findings(reading: Reading, options: Options) -> list[Finding]:
     """The boxes of the personal data the text of the reading holds.
 
     A line with no character boxes is painted whole, because a hit somewhere in it cannot be placed closer; a
@@ -82,7 +94,7 @@ def text_findings(reading, options: Options) -> list[Finding]:
     themselves, because a page photographed on its side has horizontal lines that run up the image."""
     width, height, pad = reading.width, reading.height, options.pad
 
-    def place(line, hit: Hit) -> Finding:
+    def place(line: Line, hit: Hit) -> Finding:
         if line.chars is None:  # a hit somewhere in the line cannot be placed closer
             return Finding(hit.kind, grow(line.bbox, pad, width, height), "text")
         run = line.chars[hit.start:hit.end]
@@ -110,20 +122,20 @@ def text_findings(reading, options: Options) -> list[Finding]:
     return out
 
 
-def same_row(a, b) -> bool:
+def same_row(a: Line, b: Line) -> bool:
     """Whether two horizontal lines stand side by side: they share at least half of the height of the shorter."""
     overlap = min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1])
     return overlap >= 0.5 * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
 
 
-def cell_values(reading, options: Options) -> list[tuple[object, Hit]]:
+def cell_values(reading: Reading, options: Options) -> list[tuple[Line, Hit]]:
     """(line, hit) for each value that a form keeps in a cell of its own: the line is only 姓名： and the name is
     the line to its right on the same row. When that neighbour is another label, as in a row of column headings,
     the value is the line right below the label, if there is one. A line that is itself a label is never a value,
     and a label with nothing beside it takes nothing: the next field is not its value."""
     if not options.entities:
         return []
-    found = []
+    found: list[tuple[Line, Hit]] = []
     for label in reading.lines:
         kinds = label_kinds(label.text, options.entities)
         if not kinds or runs_up_or_down(label):
@@ -152,7 +164,7 @@ def cell_values(reading, options: Options) -> list[tuple[object, Hit]]:
     return found
 
 
-def regions_of(reading, kinds) -> list[tuple[str, Box]]:
+def regions_of(reading: Reading, kinds: Iterable[str]) -> list[tuple[str, Box]]:
     """(kind, box) of the layout regions in the reading that belong to the asked kinds."""
     kind_of = {region_type: kind for kind in kinds if kind in REGION_KINDS for region_type in REGION_KINDS[kind]}
     return [(kind_of[r.type], r.bbox) for r in reading.regions if r.type in kind_of]
@@ -164,16 +176,14 @@ def from_vision(x: float, y: float, w: float, h: float, width: int, height: int)
             min(width, math.ceil((x + w) * width)), min(height, math.ceil((1 - y) * height)))
 
 
-def vision_boxes(image: Image.Image, kinds) -> list[tuple[str, Box]]:
+def vision_boxes(image: Image.Image, kinds: Sequence[str]) -> list[tuple[str, Box]]:
     """(kind, box) of the faces and barcodes Apple Vision finds in the pixels, which stay on this machine.
 
     It fails rather than return less: a page meant to lose its faces must not come out looking as if it had
     none. A barcode's payload is not read."""
-    try:
-        import objc
-        import Quartz
-        import Vision
-        from Foundation import NSData
+    try:  # pyobjc builds its classes at run time and ships no types, so the frameworks are `Any` and stay in here
+        objc, Quartz, Vision, Foundation = (importlib.import_module(name)
+                                            for name in ("objc", "Quartz", "Vision", "Foundation"))
     except ImportError as error:
         raise NoVision(f"faces and barcodes need Apple Vision (macOS with pyobjc): {error}") from error
     width, height = image.size
@@ -181,7 +191,7 @@ def vision_boxes(image: Image.Image, kinds) -> list[tuple[str, Box]]:
     requests = {kind: makers[kind].alloc().init() for kind in kinds}
     with objc.autorelease_pool():
         pixels = image.convert("RGB").tobytes()
-        data = NSData.dataWithBytes_length_(pixels, len(pixels))
+        data = Foundation.NSData.dataWithBytes_length_(pixels, len(pixels))
         picture = Quartz.CGImageCreate(
             width, height, 8, 24, width * 3, Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB),
             Quartz.kCGImageAlphaNone, Quartz.CGDataProviderCreateWithCFData(data), None, False,
@@ -190,12 +200,13 @@ def vision_boxes(image: Image.Image, kinds) -> list[tuple[str, Box]]:
         ok, error = handler.performRequests_error_(list(requests.values()), None)
         if not ok:
             raise NoVision(f"Apple Vision failed: {error}")
-        found = []
+        found: list[tuple[str, Box]] = []
         for kind, request in requests.items():
-            for observation in request.results() or []:
-                box = observation.boundingBox()
-                found.append((kind, from_vision(box.origin.x, box.origin.y, box.size.width, box.size.height,
-                                                width, height)))
+            observations: list[Any] = list(request.results() or [])
+            for observation in observations:
+                box: Any = observation.boundingBox()
+                found.append((kind, from_vision(float(box.origin.x), float(box.origin.y), float(box.size.width),
+                                                float(box.size.height), width, height)))
     return found
 
 
@@ -205,8 +216,8 @@ def margin(kind: str, box: Box, pad: int) -> int:
     return max(pad, round(0.2 * max(x1 - x0, y1 - y0))) if kind == "faces" else pad
 
 
-def visual_findings(image: Image.Image, reading, options: Options,
-                    detect: Callable[[Image.Image, list[str]], list[tuple[str, Box]]] = vision_boxes) -> list[Finding]:
+def visual_findings(image: Image.Image, reading: Reading, options: Options,
+                    detect: Detector = vision_boxes) -> list[Finding]:
     """The boxes of what is not text. `detect` looks for faces and barcodes."""
     layout = [(kind, box, "layout") for kind, box in regions_of(reading, options.visual)]
     colour = [("red_seal", box, "color") for box in red_boxes(image)] if "red_seal" in options.visual else []
@@ -221,20 +232,18 @@ SNAP_INK = 40  # a pixel this much darker or lighter than the paper around the b
 SNAP_RULING = 0.9  # a column or row that is ink over this share of the box is a ruled line, not part of a character
 
 
-def snap(gray, finding: Finding) -> Finding:
+def snap(gray: Gray, finding: Finding) -> Finding:
     """The box widened at its ends to take in the ink that sticks out of it. The character boxes of a reading end a
     few pixels off, and a sliver of a stroke left outside the box would stay readable on the page. It follows ink
     that touches the box (a gap of one pixel is bridged) up to SNAP pixels, and stops at a ruled line: the line of
     a table next to a value is not part of it."""
-    import numpy as np
-
     height, width = gray.shape
     x0, y0, x1, y1 = finding.box
     rx0, ry0, rx1, ry1 = max(0, x0 - SNAP), max(0, y0 - SNAP), min(width, x1 + SNAP), min(height, y1 + SNAP)
     paper = float(np.median(gray[ry0:ry1, rx0:rx1]))
     inked = np.abs(gray[ry0:ry1, rx0:rx1] - paper) > SNAP_INK
 
-    def reach(across, beside) -> int:
+    def reach(across: Mask, beside: Mask) -> int:
         """How many lines outwards from the box are covered by ink that touches it. `across` holds each line over the
         box and its margin, `beside` over the box alone: a line that is ink all across the margin as well is a ruling."""
         taken = gap = 0
@@ -259,12 +268,10 @@ def snap(gray, finding: Finding) -> Finding:
     return Finding(finding.kind, (x0, y0 - top, x1, y1 + bottom), finding.source)
 
 
-def plan(image: Image.Image, reading, options: Options = Options(), detect=vision_boxes) -> list[Finding]:
+def plan(image: Image.Image, reading: Reading, options: Options = Options(), detect: Detector = vision_boxes) -> list[Finding]:
     """Every box to paint on this picture, from the text of the reading and from what is not text."""
     found = text_findings(reading, options)
     if found:
-        import numpy as np
-
-        gray = np.asarray(image.convert("L"), dtype=np.int16)
+        gray: Gray = np.asarray(image.convert("L"), dtype=np.int16)
         found = [snap(gray, finding) for finding in found]
     return found + visual_findings(image, reading, options, detect)

@@ -22,7 +22,7 @@ from aigw.queueing import Lane, Rejected  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from PIL import Image  # noqa: E402
 from test_redaction import line  # noqa: E402
-from test_service import SECRET, Asked, FakeOcr, Inline, page, request_of  # noqa: E402
+from test_service import SECRET, Asked, FakeOcr, Inline, chat, page, request_of, uri_of  # noqa: E402
 
 
 def pdf_of(*sizes):
@@ -134,13 +134,13 @@ class TheJob(unittest.TestCase):
     def test_every_page_is_read_painted_and_put_back_in_order(self):
         result = jobs.run(self.job(pdf_of((400, 100), (400, 100))))
         self.assertEqual(len(self.ocr.asked), 2)  # one reading per page
-        self.assertEqual([f["page"] for f in result["findings"]], [1, 2])
+        self.assertEqual([f.get("page") for f in result["findings"]], [1, 2])
         self.assertEqual(result["counts"], {"tw_id": 2})
         self.assertEqual((result["image"], result["width"], result["height"], result["dpi"]), (None, None, None, 72))
         self.assertEqual(result["pages"], [{"page": n, "width": 400, "height": 100, "review": 0, "truncated": False}
                                            for n in (1, 2)])
-        self.assertTrue(result["pdf"].startswith("data:application/pdf;base64,"))
-        painted = pictures(base64.b64decode(result["pdf"].partition(",")[2]))
+        self.assertTrue(uri_of(result["pdf"]).startswith("data:application/pdf;base64,"))
+        painted = pictures(base64.b64decode(uri_of(result["pdf"]).partition(",")[2]))
         self.assertEqual(len(painted), 2)
         for picture in painted:
             self.assertEqual(picture.size, (400, 100))
@@ -155,20 +155,22 @@ class TheJob(unittest.TestCase):
     def test_a_dry_run_finds_without_building_a_pdf(self):
         result = jobs.run(self.job(pdf_of((400, 100), (400, 100)), dry_run=True))
         self.assertIsNone(result["pdf"])
-        self.assertEqual((result["counts"], len(result["pages"])), ({"tw_id": 2}, 2))
+        self.assertEqual((result["counts"], len(result["pages"] or [])), ({"tw_id": 2}, 2))
 
     def test_a_pdf_with_a_text_layer_comes_back_without_it(self):
         self.ocr.reading = page(line(f"Secret {SECRET}"), width=300, height=100)
         result = jobs.run(self.job(text_pdf()))
-        rebuilt = base64.b64decode(result["pdf"].partition(",")[2])
+        rebuilt = base64.b64decode(uri_of(result["pdf"]).partition(",")[2])
         self.assertEqual(pypdfium2.PdfDocument(rebuilt)[0].get_textpage().get_text_range(), "")
         self.assertNotIn(b"Confidential Title", rebuilt)
 
     def test_the_resolution_is_asked_for_and_reported(self):
         self.ocr.reading = page(line(f"ID:{SECRET}"), width=800, height=200)
         result = jobs.run(self.job(pdf_of((400, 100)), dpi=144))
-        self.assertEqual((result["dpi"], result["pages"][0]["width"]), (144, 800))
-        rebuilt = pypdfium2.PdfDocument(base64.b64decode(result["pdf"].partition(",")[2]))
+        pages = result["pages"]
+        assert pages is not None
+        self.assertEqual((result["dpi"], pages[0]["width"]), (144, 800))
+        rebuilt = pypdfium2.PdfDocument(base64.b64decode(uri_of(result["pdf"]).partition(",")[2]))
         self.assertEqual(rebuilt[0].get_size(), (400.0, 100.0))  # the page is as large on paper as it was
 
     def test_the_options_that_make_the_reading_apply_to_every_page(self):
@@ -215,7 +217,7 @@ class TheRequest(unittest.IsolatedAsyncioTestCase):
                      **fields)
 
     async def test_a_pdf_goes_in_the_place_of_an_image_and_comes_out_as_one(self):
-        reply = await worker.chat_completions(self.body(pdf_of((400, 100))))
+        reply = await chat(self.body(pdf_of((400, 100))))
         result = json.loads(reply["choices"][0]["message"]["content"])
         self.assertEqual((result["counts"], result["image"] is None, result["pdf"] is not None),
                          ({"tw_id": 1}, True, True))
@@ -231,7 +233,7 @@ class TheRequest(unittest.IsolatedAsyncioTestCase):
     async def test_a_refused_pdf_reaches_the_caller_with_its_status(self):
         with mock.patch.object(jobs, "MAX_PAGES", 1):
             with self.assertRaises(Rejected) as caught:
-                await worker.chat_completions(self.body(pdf_of((400, 100), (400, 100))))
+                await chat(self.body(pdf_of((400, 100), (400, 100))))
         self.assertEqual(caught.exception.status, 413)
 
 

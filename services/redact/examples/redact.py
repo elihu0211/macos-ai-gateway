@@ -24,9 +24,10 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 
-def ask(url: str, key: str, body: dict) -> dict:
+def ask(url: str, key: str, body: dict[str, Any]) -> dict[str, Any]:
     """The JSON document of the answer. A full queue (429) is waited out as long as the service asks."""
     request = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                                      {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
@@ -64,7 +65,7 @@ def main() -> int:
 
     mime = mimetypes.guess_type(args.image.name)[0] or "image/png"
     page = f"data:{mime};base64," + base64.b64encode(args.image.read_bytes()).decode()
-    body: dict = {"model": "redact", "ocr_model": args.ocr_model, "pad": args.pad, "dry_run": args.dry_run,
+    body: dict[str, Any] = {"model": "redact", "ocr_model": args.ocr_model, "pad": args.pad, "dry_run": args.dry_run,
                   "mask_review": args.mask_review, "fill": args.fill,
                   "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": page}}]}]}
     if args.entities is not None:
@@ -79,7 +80,7 @@ def main() -> int:
         print("note: the reading ran too long, so lines may be missing; check the result", file=sys.stderr)
     if result["review"] and not args.mask_review:
         print(f"note: {result['review']} line(s) still marked for review; --mask-review paints them", file=sys.stderr)
-    report = {"found": result["counts"], "ocr_model": result["ocr_model"], "seconds": result["seconds"]}
+    report: dict[str, Any] = {"found": result["counts"], "ocr_model": result["ocr_model"], "seconds": result["seconds"]}
     if result["pages"]:
         report["pages"] = len(result["pages"])
     if result["image"] or result["pdf"]:
