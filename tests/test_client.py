@@ -16,7 +16,8 @@ RESULT = {
                "polygon": [[1, 2], [3, 2], [3, 4], [1, 4]], "vertical": False,
                "chars": [{"text": "\u91cd", "confidence": 0.99, "polygon": [[1, 2], [2, 2], [2, 4], [1, 4]]},
                          {"text": "\u91cf", "confidence": 0.97, "polygon": [[2, 2], [3, 2], [3, 4], [2, 4]]}]},
-              {"text": "230", "confidence": 0.9, "bbox": [5, 2, 9, 4], "polygon": [], "vertical": False}],
+              {"text": "230", "confidence": 0.9, "bbox": [5, 2, 9, 4], "polygon": [], "vertical": False,
+               "chars": [{"text": c, "confidence": 0.9, "polygon": [[5, 2], [9, 2], [9, 4], [5, 4]]} for c in "230"]}],
 }
 
 
@@ -75,8 +76,25 @@ class Client(unittest.TestCase):
         self.assertEqual(first.bbox, (1, 2, 3, 4))
         self.assertEqual([c.text for c in first.chars], ["\u91cd", "\u91cf"])
         self.assertEqual(first.chars[0].polygon, ((1, 2), (2, 2), (2, 4), (1, 4)))
-        self.assertIsNone(second.chars)  # no boxes for this line: the caller uses its polygon
+        self.assertEqual("".join(c.text for c in second.chars), "230")
         self.assertIsNone(second.status)
+
+    def test_boxes_that_do_not_match_the_text_are_a_broken_answer(self):
+        broken = json.loads(json.dumps(RESULT))
+        del broken["lines"][1]["chars"]
+        Gateway.script = [(200, completion(broken), {})]
+        with self.assertRaises(InvalidResponse):
+            self.client.read(b"png", char_boxes=True)
+        broken["lines"][1]["chars"] = broken["lines"][0]["chars"]  # boxes of some other text
+        Gateway.script = [(200, completion(broken), {})]
+        with self.assertRaises(InvalidResponse):
+            self.client.read(b"png", char_boxes=True)
+
+    def test_without_char_boxes_a_line_needs_none(self):
+        plain = json.loads(json.dumps(RESULT))
+        del plain["lines"][1]["chars"]
+        Gateway.script = [(200, completion(plain), {})]
+        self.assertIsNone(self.client.read(b"png").lines[1].chars)
 
     def test_the_request_carries_what_the_api_documents(self):
         Gateway.script = [(200, completion(), {})]

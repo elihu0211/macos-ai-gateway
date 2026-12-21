@@ -10,7 +10,7 @@ from aigw_client import OcrClient
 client = OcrClient("https://ocr.example.org", api_key, model="hybrid-ocr")
 reading = client.read(png_bytes, banned_chars="凈", char_boxes=True)
 for line in reading.lines:
-    print(line.text, line.status, [c.polygon for c in line.chars or ()])
+    print(line.text, line.status, [c.polygon for c in line.chars])
 ```
 
 Install it pinned to a tag: `macos-ai-gateway-client @ git+https://github.com/<owner>/macos-ai-gateway@<tag>#subdirectory=clients/python`.

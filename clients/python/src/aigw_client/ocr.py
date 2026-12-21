@@ -62,7 +62,7 @@ class Line:
     vertical: bool
     status: str | None  # hybrid-ocr: agreed | resolved | review
     marked: str | None  # hybrid-ocr: the text with ⟦…⟧ where a person should look
-    chars: tuple[Char, ...] | None  # None: no boxes for this line, use `polygon`
+    chars: tuple[Char, ...] | None  # one per character of `text` when the reading asked for char_boxes, else None
 
 
 @dataclass(frozen=True)
@@ -92,13 +92,21 @@ def _line(raw: Mapping) -> Line:
                     Char(c["text"], float(c["confidence"]), _points(c["polygon"])) for c in chars))
 
 
-def parse(body: Mapping) -> Reading:
-    """The body of a chat completion made with response_format json_object -> a Reading."""
+def parse(body: Mapping, char_boxes: bool = False) -> Reading:
+    """The body of a chat completion made with response_format json_object -> a Reading.
+
+    With char_boxes every line must carry one box per character of its text: the boxes belong to the text, so
+    a line without them is a broken answer, not one to make up for here."""
     try:
         choice = body["choices"][0]
         result = json.loads(choice["message"]["content"])
+        lines = tuple(_line(raw) for raw in result["lines"])
+        if char_boxes:
+            for line in lines:
+                if line.chars is None or "".join(c.text for c in line.chars) != line.text:
+                    raise InvalidResponse(f"char_boxes asked for, but the boxes do not match the line {line.text!r}")
         return Reading(
-            text=result["text"], lines=tuple(_line(raw) for raw in result["lines"]), width=int(result["width"]),
+            text=result["text"], lines=lines, width=int(result["width"]),
             height=int(result["height"]), engine=result["engine"], seconds=float(result["seconds"]),
             review=int(result.get("review", 0)), decoder=result.get("decoder"),
             truncated=choice.get("finish_reason") == "length")
@@ -179,7 +187,7 @@ class OcrClient:
         payload = self.request(image, media_type, banned_chars, char_boxes, task)
         for attempt in range(self.max_retries + 1):
             try:
-                return parse(self._once(payload))
+                return parse(self._once(payload), char_boxes)
             except (RateLimited, Unavailable) as error:
                 if attempt == self.max_retries:
                     raise
