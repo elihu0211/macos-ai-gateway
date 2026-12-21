@@ -82,7 +82,7 @@ The built-in Admin UI manages a key for every caller:
 | A4 scan | 8 | 590 | 0.76 s |
 | 12 MP photo | 8 | 530 | 0.88 s |
 
-Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. `hybrid-ocr`, with every model on the CPU, read about 46 synthetic A4 pages a minute, with a median of 0.25 s for a small image; it has not been measured again since the detector and reader A moved to the GPU.
+Synthetic pages on an M4 Pro with 8 performance cores, checked 2026-12. The gateway adds about 45 ms to a small request. Measure your own documents with `bench.py`. `hybrid-ocr`, on the CPU only, read about 46 synthetic A4 pages a minute, with a median of 0.25 s for a small image.
 
 ## 🚀 Quick start
 

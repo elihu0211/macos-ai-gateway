@@ -213,9 +213,11 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
-### Inference: the GPU for the detector and reader A, the CPU for the rest
+### Inference on the CPU
 
-The detector and PP-OCRv6 recognition (reader A) run on the GPU through the `CoreMLExecutionProvider` of ONNX Runtime. The Flash reader, the layout, table and orientation models use the `CPUExecutionProvider`, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
+The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
+
+The detector and PP-OCRv6 recognition (reader A) can also run on the GPU, through the `CoreMLExecutionProvider` of ONNX Runtime. It is **off by default**: with the shapes below, a process that loads both takes about 21 GB of memory (`footprint`, 2026-12) against 1.6 GB on the CPU, and every `fast` and `dual` process loads them. `OCR_COREML=1` turns it on.
 
 Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So each of the two models is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=0` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
 
@@ -225,7 +227,7 @@ The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core
 
 ### Memory: size for the peak
 
-The GPU sessions add about 0.2 GB to a process (measured, 2026-12). Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml). These figures are with the GPU off. With it on, a process that loads the detector and reader A takes about 21 GB (`footprint`; 16 GB of it are GPU allocations, which the resident size does not show).
 
 ### Native, no containers
 

@@ -214,9 +214,11 @@ Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用�
 
 把照片編碼成 PNG 再交給 Vision，花的時間比辨識還多。改把解碼後的像素包成 `CGImage`：1200 萬像素照片從 0.89 秒降到 0.33 秒，結果完全相同（查證於 2026-12）。
 
-### 推論：偵測與讀取器 A 用 GPU，其餘用 CPU
+### 推論在 CPU
 
-偵測與 PP-OCRv6 辨識（讀取器 A）透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行。Flash 讀取器、版面、表格與方向模型用 `CPUExecutionProvider`，完整版用 PyTorch CPU，Apple Vision 也指定 CPU 運算裝置。純 CPU 下解碼器每行約 0.7 秒，只有爭議行需要它。要換速度時把 `full.device` 改成 `mps`，約快 3 倍（查證於 2026-12）。
+偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，完整版用 PyTorch CPU，Apple Vision 也指定 CPU 運算裝置。純 CPU 下解碼器每行約 0.7 秒，只有爭議行需要它。要換速度時把 `full.device` 改成 `mps`，約快 3 倍（查證於 2026-12）。
+
+偵測與 PP-OCRv6 辨識（讀取器 A）也可以透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行，**預設關閉**：用下面的形狀時，兩個模型都載入的行程約需 21 GB 記憶體（`footprint`，2026-12），CPU 是 1.6 GB，而每個 `fast` 與 `dual` 行程都會載入。`OCR_COREML=1` 開啟。
 
 Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度時，ONNX Runtime 會把 Resize 等節點留在 CPU，而且每個新形狀 Core ML 都要重新最佳化。所以這兩個模型各固定在一份短清單的形狀上，每個形狀一個 session（見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml) 的 `coreml`）。整頁或一批文字行補到容得下它的最小形狀，補的部分在輸出時切掉。頁面比所有形狀都大（或超過容得下它的最小形狀的 4 倍）、某個 session 建不起來、執行失敗、`OCR_COREML=0`、ONNX Runtime 沒有這個 provider，都交給 CPU session，偵測器與每個讀取器都留著它。服務因此不依賴 GPU。
 
@@ -226,7 +228,7 @@ Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度�
 
 ### 記憶體：按峰值配
 
-GPU 的 session 讓每個行程多約 0.2 GB（量測，2026-12）。併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
+併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。以上是 GPU 關閉時的數字。開啟時，載入偵測與讀取器 A 的行程約需 21 GB（`footprint`；其中 16 GB 是 GPU 配置，常駐記憶體看不到）。
 
 ### 原生、不用容器
 
