@@ -57,6 +57,7 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_MAX_MEGAPIXELS` | 50 | Largest image, and largest PDF page at the resolution used |
 | `REDACT_MAX_PAGES` | 20 | Most pages in one PDF |
 | `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |
+| `REDACT_RULES_FILE` | None | A TOML file of rules added to the built-in ones (`services/redact/src/redaction/rules.toml` shows the shape). Read when the service starts; a rule that cannot be used stops it, naming the file and the rule |
 
 ### Documents API
 

@@ -43,7 +43,7 @@ flowchart TB
   end
   subgraph det["Detectors, in the worker process"]
     direction LR
-    RULE["Rules and checksums<br/>ID, resident certificate, passport,<br/>health card, phone, e-mail, card,<br/>account, name, address"]
+    RULE["Rules from rules.toml<br/>ID, resident certificate, passport,<br/>health card, phone, e-mail, card,<br/>account, name, address"]
     COL["OpenCV<br/>red seal, erasing"]
     VIS["Apple Vision<br/>faces, barcodes"]
     RULE ~~~ COL ~~~ VIS
@@ -141,8 +141,9 @@ sequenceDiagram
 | Kind | Method | What decides | Known misses |
 | :--- | :--- | :--- | :--- |
 | `tw_id` | Pattern on the text | The check digit | An ID the reading got wrong |
-| `phone`, `email` | Pattern | The format | A number split across two lines |
-| `card` | Pattern | Luhn | A number that does not pass Luhn, such as one misread |
+| `phone` | libphonenumber, and a pattern for what is shaped like a Taiwan number | The numbers that exist in Taiwan's plan: mobile, landline, toll-free, in brackets or with an extension | A number split across two lines |
+| `email` | Pattern | The format | An address split across two lines |
+| `card` | Pattern | Luhn, from python-stdnum | A number that does not pass Luhn, such as one misread |
 | `account`, `name`, `passport`, `health_card`, `arc` (old kind) | The value after a label, on the same line or in the next cell | The label | A value with no label; a name longer than four characters |
 | `arc` (new kind) | Pattern | The check digit, with 8 or 9 where a national ID has 1 or 2 | A number the reading got wrong |
 | `address` | Pattern | A road (路, 街, 大道) followed by a number ending in 號, with the county, district, village, section, lane, alley, floor and room around them when written | An address with no road or no 號, such as one that names a village only |
@@ -152,6 +153,7 @@ sequenceDiagram
 
 Details that matter when changing a detector:
 
+- **What is looked for is data.** The patterns, the labels, the names of fields, the words an address is made of and the table of the ID check are in [`rules.toml`](../../services/redact/src/redaction/rules.toml); `detect.py` is the engine that reads it. A file named by `REDACT_RULES_FILE` adds rules, labels and checks to them, and nothing in it replaces or removes one. A rule that cannot be used stops the service at start, naming the file and the rule.
 - **Text is normalised first.** NFKC folds full-width digits and letters, and every folded character keeps its original position, so a box lands on the characters that were read, not on the folded string.
 - **Boxes follow the characters.** Character boxes from the reading end a few pixels off. A box is widened along the line by the larger of `pad` and a share of the character height, and by `pad` across it. The direction of the line is read from the character boxes, not from a flag, so sideways and vertical text are painted too.
 - **A form's cells are paired.** A line that is only a label takes the value in the cell to its right on the same row; in a row of headings, the value under the heading. A heading is never a value, a label with an empty cell beside it takes nothing, and the number of a company (統一編號) is not looked for at all: it is public, and it stays.
@@ -170,7 +172,10 @@ Every component is open source under a licence that this project, which is MIT, 
 | Erasing to look like paper | The same OpenCV: Telea inpainting (`INPAINT_TELEA`) | Apache 2.0 | The brief's choice. Flat paper does not need it and gets its median colour, which is cleaner. The Navier-Stokes variant is one flag away and was not compared |
 | PDF to pictures, and back | pypdfium2 | BSD-3-Clause, Apache 2.0 | Renders and assembles pages without a text layer or metadata of the source |
 | Traditional Chinese OCR | The gateway's own OCR service | | It already runs PP-OCR with character boxes and the layout model, so RapidOCR (Apache 2.0, the same models in ONNX) would add a second runtime to maintain with nothing gained. The service also offers `apple-vision` and `hybrid-ocr` |
-| Fixed-format personal data | Python `re`, with checksums | Standard library | Exact for ID, phone, e-mail and card, and for the address form |
+| Phone numbers | `phonenumberslite` (Google's libphonenumber) | Apache 2.0 | The formats and the numbers that exist, kept up to date by its releases; the metadata of every other country is left out |
+| Card number check | python-stdnum | LGPL-2.1-or-later | The Luhn check. It is imported, not copied or changed, which the LGPL allows in an MIT project; the maintainer should know it is there |
+| Taiwan national ID check | A table in `rules.toml` | | No maintained, documented package for a person's number was found: python-stdnum's Taiwan module is the company number only, and the other PyPI projects are single-purpose. The table is data, and a test checks every letter against the official one |
+| Other fixed-format personal data | Python `re`, from `rules.toml` | Standard library | Exact for e-mail, the labelled values and the address form; a pattern is a line in a file |
 | Faces and barcodes | Apple Vision, through PyObjC | Part of macOS; PyObjC is MIT | On the device, nothing to ship; the payload of a code is never decoded |
 | Names without a label | **Not used** | | CKIP Transformers, and the CKIP models on Hugging Face, are GPL-3.0. Shipping them in an MIT project is a licensing decision for the maintainer, so it is open ([below](#open-decisions)) |
 | Photos, handwritten signatures | **Not used** | | Ultralytics YOLO is AGPL-3.0. A detector under Apache 2.0 or MIT has still to be chosen and evaluated |

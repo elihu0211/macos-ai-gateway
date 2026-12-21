@@ -57,6 +57,7 @@
 | `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限，也是 PDF 單頁在所用解析度下的上限 |
 | `REDACT_MAX_PAGES` | 20 | 一份 PDF 的頁數上限 |
 | `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
+| `REDACT_RULES_FILE` | 無 | 一個 TOML 檔，裡面的規則加在內建規則之後（格式看 `services/redact/src/redaction/rules.toml`）。服務啟動時讀取；用不了的規則會讓服務停下來，並說出是哪個檔案的哪一條 |
 
 ### 文件 API
 

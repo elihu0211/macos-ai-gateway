@@ -36,7 +36,7 @@ Any format Pillow reads, such as PNG or JPEG. A request may be up to 32 MB, an i
 | Name | Finds | Checked by |
 | :--- | :--- | :--- |
 | `tw_id` | Taiwan national ID numbers, such as `A123456789` | The check digit |
-| `phone` | Mobile (`0912-345-678`, `+886 912 345 678`) and landline (`02-2345-6789`) numbers | The format |
+| `phone` | Mobile (`0912-345-678`, `+886 912 345 678`), landline (`02-2345-6789`, `(02) 2345 6789`) and toll-free (`0800-123-456`) numbers | libphonenumber, and the shape of a number |
 | `email` | E-mail addresses | The format |
 | `card` | Card numbers of 13 to 19 digits | Luhn |
 | `arc` | Resident certificate numbers: the new kind (`A800000014`) by its check digit, the old kind (two letters and eight digits) after a label such as 居留證號 | The check digit, or the label |
@@ -45,6 +45,8 @@ Any format Pillow reads, such as PNG or JPEG. A request may be up to 32 MB, an i
 | `account` | The digits after a label such as 銀行帳號, 匯款帳號 or 帳號 | The label |
 | `name` | The 2 to 4 characters after a label such as 姓名, 收件人, 收貨人, 聯絡人 or 申請人 | The label |
 | `address` | A Taiwan street address: the road (路, 街 or 大道), the number ending in 號, and what is written around them, from the county or city down to the floor and room | The form: a road, then a number and 號 |
+
+**Rules.** What each kind looks for is in [`rules.toml`](../../services/redact/src/redaction/rules.toml), not in the code. To add a kind, a label, a name of a field or a check, write the same kind of file and set `REDACT_RULES_FILE` to it ([configuration](configuration.md#redact-service)); a new kind appears in `entities` as soon as the service starts. It cannot replace or remove a built-in rule, and a rule that cannot be used stops the service at start instead of being skipped.
 
 Full-width digits and letters match too. The label of a labelled value stays readable: only the value is painted. An address is painted whole, county or city and district included, and a label right before it may be taken with it when there is no punctuation between them. A district alone, or a road with no number, is not an address and stays.
 

@@ -43,7 +43,7 @@ flowchart TB
   end
   subgraph det["偵測器，在 worker 程序內"]
     direction LR
-    RULE["規則與檢查碼<br/>身分證、居留證、護照、健保卡、<br/>電話、Email、卡號、帳號、姓名、地址"]
+    RULE["rules.toml 的規則<br/>身分證、居留證、護照、健保卡、<br/>電話、Email、卡號、帳號、姓名、地址"]
     COL["OpenCV<br/>紅色印章、擦除"]
     VIS["Apple Vision<br/>人臉、條碼"]
     RULE ~~~ COL ~~~ VIS
@@ -141,8 +141,9 @@ sequenceDiagram
 | 種類 | 方法 | 靠什麼確認 | 已知漏掉的 |
 | :--- | :--- | :--- | :--- |
 | `tw_id` | 對文字比對樣式 | 檢查碼 | 辨識讀錯的字號 |
-| `phone`、`email` | 樣式 | 格式 | 分在兩行的號碼 |
-| `card` | 樣式 | Luhn | 通不過 Luhn 的號碼，例如讀錯的 |
+| `phone` | libphonenumber，加上一個樣式，抓長得像臺灣號碼的 | 臺灣號碼計畫裡真的有的號碼：手機、市話、免付費，有括號或分機也行 | 分在兩行的號碼 |
+| `email` | 樣式 | 格式 | 分在兩行的地址 |
+| `card` | 樣式 | Luhn，由 python-stdnum 算 | 通不過 Luhn 的號碼，例如讀錯的 |
 | `account`、`name`、`passport`、`health_card`、`arc`（舊式） | 標籤後面的值，在同一行或在下一格 | 標籤 | 沒有標籤的值；超過四個字的姓名 |
 | `arc`（新式） | 樣式 | 檢查碼，第二碼是 8 或 9（身分證是 1 或 2） | 辨識讀錯的號碼 |
 | `address` | 樣式 | 路名（路、街、大道），接著是以「號」結尾的門牌；寫出來的縣市、區、村里、段、巷、弄、樓、室也一併算入 | 沒有路名或沒有「號」的地址，例如只寫到村的 |
@@ -152,6 +153,7 @@ sequenceDiagram
 
 改偵測器時要注意的細節：
 
+- **找什麼是資料。** 樣式、標籤、欄位名稱、地址用的字詞，以及身分證檢查碼的對照表，都在 [`rules.toml`](../../services/redact/src/redaction/rules.toml)；`detect.py` 只是讀它的引擎。`REDACT_RULES_FILE` 指到的檔案可以加規則、標籤與檢查，但不能取代或刪掉內建的。用不了的規則會讓服務在啟動時停下來，並說出是哪個檔案的哪一條。
 - **文字先正規化。** NFKC 把全形數字與字母換成半形，每個換過的字元都記著原本的位置，所以框落在讀到的字上，不是落在換過的字串上。
 - **框跟著字走。** 辨識結果的逐字框會差幾個像素。框沿著行加寬 `pad` 與字高某個比例中較大的那個，橫跨行的方向加 `pad`。行的方向從逐字框讀出，不看旗標，所以橫的、直的文字都塗得到。
 - **表單的格子會配對。** 只有標籤的一行，取同一列右邊那一格的內容；在一排標題裡，取標題正下方的內容。標題不會被當成內容，標籤旁邊若是空格就什麼都不取，而公司的統一編號根本不找：它是公開資訊，會保留。
@@ -170,7 +172,10 @@ sequenceDiagram
 | 補成紙張的樣子 | 同一個 OpenCV：Telea inpainting（`INPAINT_TELEA`） | Apache 2.0 | 需求來源指定的做法。平坦的紙張用不到它，直接填中位數顏色更乾淨。Navier-Stokes 版本只差一個旗標，沒有比較過 |
 | PDF 轉圖與組回 | pypdfium2 | BSD-3-Clause、Apache 2.0 | 轉頁面、組頁面，且不帶原檔的文字層與中繼資料 |
 | 繁體中文 OCR | 閘道自己的 OCR 服務 | | 它已經跑 PP-OCR 並有逐字框與版面模型，再加 RapidOCR（Apache 2.0，同樣的模型轉成 ONNX）只會多一套要維護的執行環境，沒有好處。服務也提供 `apple-vision` 與 `hybrid-ocr` |
-| 固定格式個資 | Python `re` 加檢查碼 | 標準函式庫 | 身分證、電話、Email、卡號與地址格式都能精確比對 |
+| 電話號碼 | `phonenumberslite`（Google 的 libphonenumber） | Apache 2.0 | 格式與真的存在的號碼，跟著它的版本更新；不含其他國家的資料 |
+| 卡號檢查 | python-stdnum | LGPL-2.1-or-later | Luhn 檢查。只是匯入，沒有複製或修改，MIT 專案這樣用 LGPL 可以；維護者應該知道有這一項 |
+| 臺灣身分證檢查 | `rules.toml` 裡的一張表 | | 沒找到維護中又有文件的個人號碼套件：python-stdnum 的臺灣模組只有公司統編，PyPI 上其他專案都是單一用途。這張表是資料，測試會把每個字母和官方的對照 |
+| 其他固定格式個資 | Python `re`，樣式來自 `rules.toml` | 標準函式庫 | Email、有標籤的值與地址格式都能精確比對；一個樣式就是檔案裡的一段 |
 | 人臉與條碼 | Apple Vision，經 PyObjC | macOS 內建；PyObjC 為 MIT | 在裝置上執行，沒有東西要發佈；條碼內容從不解碼 |
 | 沒有標籤的姓名 | **不用** | | CKIP Transformers 與 Hugging Face 上的 CKIP 模型都是 GPL-3.0。把它放進 MIT 專案是維護者要做的授權決定，所以列為待決定（[見下](#待決定的事)） |
 | 照片、手寫簽名 | **不用** | | Ultralytics YOLO 是 AGPL-3.0。Apache 2.0 或 MIT 授權的偵測器還沒選定與評測 |
