@@ -39,6 +39,23 @@ class Cpu:
 
 
 @dataclass(frozen=True)
+class Coreml:
+    """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
+
+    One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
+    reads what fits none of them and everything when this is off or the provider is missing."""
+
+    enabled: bool = True
+    cache_dir: str = "var/coreml"  # compiled models, from the repository root; deleting it only costs the rebuild
+    # widths of the recognition canvas; the batch is recognizer.a_batch and the height recognizer.a_height
+    rec_widths: list[int] = field(default_factory=lambda: [320, 480, 640, 960, 1280, 1920])
+    # [height, width] of the detection input, which the detector rounds to multiples of 32; 3:4 shapes in both ways
+    det_shapes: list[list[int]] = field(default_factory=lambda: [
+        [640, 640], [480, 640], [640, 480], [1024, 1024], [768, 1024], [1024, 768],
+        [1536, 1536], [1152, 1536], [1536, 1152], [2048, 2048], [1536, 2048], [2048, 1536]])
+
+
+@dataclass(frozen=True)
 class Preprocess:
     max_side: int = 4000
     min_side: int = 64
@@ -92,6 +109,7 @@ class Full:
 class Config:
     models: Models
     cpu: Cpu = field(default_factory=Cpu)
+    coreml: Coreml = field(default_factory=Coreml)
     preprocess: Preprocess = field(default_factory=Preprocess)
     detector: Detector = field(default_factory=Detector)
     recognizer: Recognizer = field(default_factory=Recognizer)
@@ -140,6 +158,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     for key, variable in (("fast_workers", "OCR_FAST_WORKERS"), ("dual_workers", "OCR_DUAL_WORKERS")):
         if os.environ.get(variable):
             cpu[key] = int(os.environ[variable])
+    coreml = dict(data.get("coreml") or {})
+    if os.environ.get("OCR_COREML"):
+        coreml["enabled"] = os.environ["OCR_COREML"].strip().lower() not in ("0", "off", "false", "no")
     recognizer = dict(data.get("recognizer") or {})
     if os.environ.get("OCR_LANGUAGES"):
         recognizer["a_traditional_only"] = wants_traditional_only(os.environ["OCR_LANGUAGES"])
@@ -147,6 +168,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     return Config(
         models=resolved,
         cpu=_section(Cpu, cpu, "cpu"),
+        coreml=_section(Coreml, coreml, "coreml"),
         preprocess=_section(Preprocess, data.get("preprocess"), "preprocess"),
         detector=_section(Detector, data.get("detector"), "detector"),
         recognizer=_section(Recognizer, recognizer, "recognizer"),

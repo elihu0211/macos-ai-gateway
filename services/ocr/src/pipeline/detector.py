@@ -13,7 +13,8 @@ import numpy as np
 import onnxruntime
 import yaml
 
-from config import Detector as DetectorOptions
+from config import Coreml, Detector as DetectorOptions
+from pipeline.fixed_shapes import on_gpu
 
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
@@ -48,7 +49,7 @@ def infer(session: onnxruntime.InferenceSession, feed: dict[str, Any]) -> list[n
 class TextDetector:
     """DB detector: probability map -> rotated boxes."""
 
-    def __init__(self, folder: Path, options: DetectorOptions, threads: int):
+    def __init__(self, folder: Path, options: DetectorOptions, threads: int, coreml: Coreml | None = None):
         shipped = read_yaml(folder / "inference.yml")["PostProcess"]
         self.threshold = options.threshold if options.threshold is not None else shipped["thresh"]
         self.box_threshold = options.box_threshold if options.box_threshold is not None else shipped["box_thresh"]
@@ -56,6 +57,22 @@ class TextDetector:
         self.max_candidates = shipped.get("max_candidates", 3000)
         self.max_side = options.max_side
         self.session = cpu_session(folder / "inference.onnx", threads)
+        # a page is padded up to one of a few sizes, and the GPU reads it; larger pages and the rest stay on the CPU
+        self.gpu = on_gpu(folder / "inference.onnx", self.session, [(1, 3, h, w) for h, w in coreml.det_shapes],
+                          coreml) if coreml else None
+
+    def probability_map(self, pixels: np.ndarray) -> np.ndarray:
+        """The probability map of a normalised (height, width, 3) page, as large as the page."""
+        height, width = pixels.shape[:2]
+        tensor = pixels.transpose(2, 0, 1)[None]
+        # a bucket more than 4 times the page costs the GPU more than the CPU saves
+        bucket = self.gpu.fit(tensor.shape, waste=4.0) if self.gpu else None
+        if self.gpu and bucket:
+            # the last row and column go on into the padding: the squeeze-and-excitation blocks of the backbone average
+            # over the whole input, and this changes the probability map less than a flat border does (measured)
+            padded = np.pad(tensor, ((0, 0), (0, 0), (0, bucket[2] - height), (0, bucket[3] - width)), mode="edge")
+            return self.gpu.run(padded)[0, 0, :height, :width]
+        return infer(self.session, {self.session.get_inputs()[0].name: tensor})[0][0, 0]
 
     def __call__(self, image: np.ndarray) -> list[np.ndarray]:
         """RGB page -> polygons (4, 2) in page coordinates, in no particular order."""
@@ -63,8 +80,7 @@ class TextDetector:
         scale = min(1.0, self.max_side / max(height, width))
         size = (max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32))
         pixels = (cv2.resize(image[:, :, ::-1], size).astype(np.float32) / 255 - MEAN) / STD
-        feed = {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]}
-        probability = infer(self.session, feed)[0][0, 0]
+        probability = self.probability_map(pixels)
         mask = (probability > self.threshold).astype(np.uint8)
         contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         polygons = []

@@ -2,7 +2,7 @@
 # decoder of the full SikaDeer-OCR. markdown / json / kv use the full model on the whole page.
 # Relative paths start at the repository root.
 # Environment overrides: SIKADEER_MODEL_DIR, SIKADEER_FULL_MODEL_DIR, PPOCR_MODEL_DIR, ORIENTATION_MODEL_DIR,
-# STRUCTURE_MODEL_DIR, OCR_FAST_WORKERS, OCR_DUAL_WORKERS, OCR_CONFIG.
+# STRUCTURE_MODEL_DIR, OCR_FAST_WORKERS, OCR_DUAL_WORKERS, OCR_COREML, OCR_CONFIG.
 
 models:
   ppocr: models/pp-ocrv6                        # det/ and rec/, fetched by services/ocr/fetch.sh
@@ -18,6 +18,28 @@ cpu:
   det_threads: 4
   reader_a_threads: 4    # the two readers run at the same time, each with its own threads
   reader_b_threads: 4
+
+# The text detector and PP-OCRv6 recognition run on the GPU of Apple silicon, through ONNX Runtime's CoreML provider. A
+# session is built for each shape below and an input is padded up to the smallest one that holds it; whatever fits none
+# of them, and everything when enabled is false or the provider is missing, stays on the CPU. The first start compiles
+# the shapes (minutes, once); the result is in cache_dir. OCR_COREML=0 turns it off without editing this file.
+coreml:
+  enabled: true
+  cache_dir: var/coreml          # from the repository root; deleting it only costs the rebuild
+  rec_widths: [320, 480, 640, 960, 1280, 1920]   # canvas widths; batch = recognizer.a_batch, height = a_height
+  det_shapes:                    # [height, width]; 3:4 in both ways, so an A4 page at 2048 pixels pads by 6 %
+    - [640, 640]
+    - [480, 640]
+    - [640, 480]
+    - [1024, 1024]
+    - [768, 1024]
+    - [1024, 768]
+    - [1536, 1536]
+    - [1152, 1536]
+    - [1536, 1152]
+    - [2048, 2048]
+    - [1536, 2048]
+    - [2048, 1536]
 
 preprocess:
   max_side: 4000         # larger images are scaled down first

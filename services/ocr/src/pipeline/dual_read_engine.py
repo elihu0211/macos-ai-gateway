@@ -1,7 +1,8 @@
 """Stage 3 and the main line: prepare, detect, read every line twice in parallel, arbitrate, and send
 only the disputed lines to a third reader.
 
-One engine lives in each worker process. The two CTC readers run on the CPU.
+One engine lives in each worker process. Detection and reader A run on the GPU for the shapes in `coreml` and on the CPU
+for the rest; reader B runs on the CPU.
 """
 from __future__ import annotations
 
@@ -41,9 +42,9 @@ class DualReadEngine:
         self.config = config
         recognizer = config.recognizer
         ppocr = config.models.ppocr
-        self.detector = TextDetector(ppocr / "det", config.detector, config.cpu.det_threads)
+        self.detector = TextDetector(ppocr / "det", config.detector, config.cpu.det_threads, config.coreml)
         self.reader_a = PPOCRv6Reader(ppocr / "rec", config.cpu.reader_a_threads, recognizer.a_height,
-                                      recognizer.a_max_ratio, recognizer.a_batch, recognizer.a_traditional_only)
+                                      recognizer.a_max_ratio, recognizer.a_batch, recognizer.a_traditional_only, config.coreml)
         folder = config.models.orientation
         wanted = config.preprocess.orientation and (folder / "inference.onnx").is_file()
         self.orientation = Orientation(folder, config.cpu.det_threads, self.detector) if wanted else None

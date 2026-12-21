@@ -1,4 +1,5 @@
-"""Reader A: PP-OCRv6 recognition (CTC) with ONNX Runtime on the CPU. Input height 48, dynamic width."""
+"""Reader A: PP-OCRv6 recognition (CTC) with ONNX Runtime, on the GPU for a few canvas widths and on the CPU for the rest.
+Input height 48, dynamic width."""
 from __future__ import annotations
 
 import math
@@ -8,6 +9,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from config import Coreml
+from pipeline.fixed_shapes import on_gpu
 from pipeline.detector import cpu_session, infer, read_yaml, split_wide
 from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
 
@@ -16,11 +19,14 @@ class PPOCRv6Reader:
     name = "pp_ocrv6"
 
     def __init__(self, folder: Path, threads: int, height: int = 48, max_ratio: float = 40.0, batch: int = 8,
-                 traditional_only: bool = False):
+                 traditional_only: bool = False, coreml: Coreml | None = None):
         characters = read_yaml(folder / "inference.yml")["PostProcess"]["character_dict"]
         self.table = [""] + [str(c) for c in characters] + [" "]
         self.height, self.max_ratio, self.batch = height, max_ratio, batch
         self.session = cpu_session(folder / "inference.onnx", threads)
+        # a batch is padded to `batch` lines and to one of the widths, so that the GPU sees a handful of shapes only
+        self.gpu = on_gpu(folder / "inference.onnx", self.session, [(batch, 3, height, w) for w in coreml.rec_widths],
+                          coreml) if coreml else None
         # the model is multilingual and writes Simplified forms on poor Traditional pages
         self.banned = [i for i, c in enumerate(self.table) if traditional_only and len(c) == 1 and is_simplified(c)]
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
@@ -34,6 +40,17 @@ class PPOCRv6Reader:
                 self.requested.clear()
             self.requested[banned] = sorted({*self.banned, *banned_indices(self.table, banned)})
         return self.requested[banned]
+
+    def probabilities(self, tensor: np.ndarray) -> np.ndarray:
+        """Per frame class probabilities of a (lines, 3, height, canvas) batch, as many frames as the canvas gives."""
+        bucket = self.gpu.fit(tensor.shape) if self.gpu else None
+        if self.gpu and bucket:
+            lines, canvas = tensor.shape[0], tensor.shape[3]
+            padded = np.zeros(bucket, np.float32)
+            padded[:lines, :, :, :canvas] = tensor
+            out = self.gpu.run(padded)
+            return out[:lines, :math.ceil(out.shape[1] * canvas / bucket[3])]
+        return infer(self.session, {self.session.get_inputs()[0].name: tensor})[0]
 
     def read(self, lines: Sequence[np.ndarray], banned: str = "") -> list[LineRead]:
         """Horizontal RGB line images -> one reading each. Lines of similar width share a batch.
@@ -49,7 +66,7 @@ class PPOCRv6Reader:
             for row, k in enumerate(part):
                 resized = cv2.resize(pieces[k][1][:, :, ::-1], (widths[k], self.height))  # the model expects BGR
                 tensor[row, :, :, :widths[k]] = (resized.astype(np.float32) / 255 - 0.5).transpose(2, 0, 1) / 0.5
-            probabilities = infer(self.session, {self.session.get_inputs()[0].name: tensor})[0]
+            probabilities = self.probabilities(tensor)
             probabilities[:, :, self.classes(banned)] = 0  # these classes never win
             for row, k in enumerate(part):
                 frames = probabilities[row][:math.ceil(probabilities.shape[1] * widths[k] / canvas)]
