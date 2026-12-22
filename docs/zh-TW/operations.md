@@ -53,7 +53,7 @@ flowchart LR
 
 冒煙測試讓每個引擎實際辨識一次，起得來但認不出字的版本一樣會退回。資料表遷移無法倒退。退回舊版後閘道異常，就用更新前那份備份[還原](#還原資料庫)。
 
-套用期間服務會中斷，挑離峰時間執行。同時只能跑一個更新。
+套用期間服務會中斷，挑離峰時間執行。更新、`service.sh install` 與 `restart` 同時只能跑一個，後來的會直接結束並說明。
 
 ## 自動更新
 
@@ -133,7 +133,9 @@ git push origin v1.0.0
 | `CI has not passed`、`cannot read the CI result` | 沒有部署，隔天再試 | 等 CI 跑完，或修好後發新版本 |
 | `rolled back to` | 套用失敗，已退回原版本 | 看 `update.log`，修好後發新版本 |
 | `it failed before and is not tried again` | 同一個標籤失敗過，不再重試 | 同上；問題出在機器本身時，排除後刪掉 `var/release-attempt` 再執行 `scripts/update.sh --release` |
-| `being applied`、`cut off while applying it` | 套用中，或套用途中斷電、登出 | 不在執行中的話，照訊息裡的指令完成 |
+| `git could not switch to` | git 無法切換版本，沒有套用，隔天再試 | 看 `update.log` 裡 git 的訊息 |
+| `being applied` | 正在套用，或套用途中斷電、登出 | 等它結束；不在執行中就照下一列處理 |
+| `was cut off, or going back failed` | 套用途中斷，或退回後仍不正常；目前的版本沒有經過檢查，處理前不再部署任何版本 | 照訊息裡的指令完成。裝不起來時，先用 `git reset --keep` 回到訊息裡的前一個版本 |
 
 ### 撤換簽署金鑰
 

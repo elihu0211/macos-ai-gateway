@@ -60,3 +60,12 @@ die() {
   echo "error: $*" >&2
   exit 1
 }
+
+# One update, install or restart at a time: two at once unload each other's jobs. Held until this process ends,
+# however it ends.
+take_lock() {
+  mkdir -p "$ROOT/var"
+  exec 9>"$ROOT/var/update.lock"
+  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
+    die "an update or an install is running; try again when it has ended"
+}

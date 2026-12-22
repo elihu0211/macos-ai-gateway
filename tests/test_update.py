@@ -31,12 +31,17 @@ git rev-parse HEAD >>"$SETUP_LOG"
 [ ! -f cut ] || kill -9 $PPID
 [ ! -f stopped ] || kill $PPID
 sleep "${LEAVES_BEHIND:-0}" >/dev/null 2>&1 &
+# the second time is the way back
+[ -z "${ROLLBACK_FAILS:-}" ] || [ "$(wc -l <"$SETUP_LOG")" -lt 2 ] || exit 1
 [ ! -f broken ]
 """
 BACKUP = """#!/bin/bash
 [ -z "${BACKUP_FAILS:-}" ]
 """
-NOTHING = "#!/bin/bash\n"
+# install has to know that it is part of an update
+SERVICE = """#!/bin/bash
+[ "$1 $UPDATE_RUNNING" = "install yes" ]
+"""
 # signs anything and calls every signature good, like a keyring that holds the signer's key
 GPG = """#!/bin/bash
 case "$*" in
@@ -74,7 +79,7 @@ class Checkout(unittest.TestCase):
         for name in ("env.sh", "update.sh", "healthcheck.sh"):
             self.write(author / "scripts" / name, (ROOT / "scripts" / name).read_text())
         self.write(author / "scripts/setup.sh", SETUP)
-        self.write(author / "scripts/service.sh", NOTHING)
+        self.write(author / "scripts/service.sh", SERVICE)
         self.write(author / "scripts/backup.sh", BACKUP)
         self.write(author / "config/defaults.env", (ROOT / "config/defaults.env").read_text())
         self.write(author / "services/demo/service.env", "PORT=1\n")
@@ -172,7 +177,7 @@ class Update(Checkout):
         self.hold_the_lock()
         code, output = self.update(runs("success"))
         self.assertEqual((code, self.head()), (1, self.old), output)
-        self.assertIn("another update is running", output)
+        self.assertIn("an update or an install is running", output)
 
     def test_what_an_update_leaves_running_does_not_hold_the_lock(self):
         self.release()
@@ -351,7 +356,31 @@ class Release(Checkout):
         code, output = self.nightly(runs("success"))
         self.assertEqual((code, self.head()), (-9, new), output)
         self.assertRegex(self.result(), r"^unfinished .* v1\.0\.0: being applied")
-        self.refused("cut off while applying it")
+        self.refused("the update to v1.0.0 was cut off")
+        # nothing has checked what runs now, so a newer release has nothing to go back to
+        (self.author / "cut").unlink()
+        fixed = self.commit(self.author, "fixed")
+        self.tag("v1.0.1")
+        self.refused(f"the version before it: {self.old[:7]}")
+        (self.server / "var/release-attempt").unlink()  # finished by hand
+        code, output = self.nightly(runs("success"))
+        self.assertEqual((code, self.head()), (0, fixed), output)
+
+    def test_a_way_back_that_failed_is_not_reported_as_a_rolled_back_release(self):
+        self.release("broken")
+        self.tag("v1.0.0")
+        self.refused("still unhealthy after rolling back", ROLLBACK_FAILS="yes")
+        self.refused("going back failed")
+
+    def test_a_release_git_could_not_switch_to_is_tried_again(self):
+        new = self.release()
+        self.tag("v1.0.0")
+        lock = self.server / ".git/index.lock"
+        lock.touch()
+        self.refused("git could not switch to")
+        lock.unlink()
+        code, output = self.nightly(runs("success"))
+        self.assertEqual((code, self.head()), (0, new), output)
 
     def test_a_run_that_was_told_to_stop_is_not_reported_as_a_success(self):
         self.release("stopped")
@@ -359,7 +388,7 @@ class Release(Checkout):
         code, output = self.nightly(runs("success"))
         self.assertEqual(code, -15, output)
         self.assertRegex(self.result(), r"^failed .* v1\.0\.0: being applied")
-        self.refused("cut off while applying it")
+        self.refused("the update to v1.0.0 was cut off")
 
     def test_an_update_by_hand_settles_a_failed_release(self):
         self.release("broken")
@@ -384,7 +413,7 @@ class Release(Checkout):
         self.hold_the_lock()
         code, output = self.nightly(runs("success"))
         self.assertEqual((code, self.head()), (1, self.old), output)
-        self.assertIn("another update is running", output)
+        self.assertIn("an update or an install is running", output)
         self.assertFalse((self.server / "var/release-result").exists())
 
 
