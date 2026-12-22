@@ -14,6 +14,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | Gateway listen address; `0.0.0.0` serves plain HTTP to the LAN |
 | `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
+| `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
 | `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
 | `PROXY_PORT` | 443 | Caddy's port |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
@@ -37,6 +38,9 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
+| `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
+| `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120; twice that with `OCR_COREML` on | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
+| `OCR_FULL_MAX_MEMORY_MB` | 0, no limit | The same for the full model. It peaked at 6.4 GB on the CPU and has not been measured on `mps`, so [measure](operations.md#tune-concurrency) before you set it |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `OCR_COREML` | off | `1` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, PP-OCRv6 writes no Simplified forms |
@@ -55,6 +59,8 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_OCR_URL` | `http://127.0.0.1:8001` | The OCR service that reads the pages |
 | `REDACT_OCR_TIMEOUT` | 300 | Seconds to wait for one reading |
 | `REDACT_MAX_BODY_MB` | 32 | Largest request |
+| `REDACT_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. 0 is no limit |
+| `REDACT_MAX_MEMORY_MB` | 4096 | Memory one worker may take while it works; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `REDACT_MAX_MEGAPIXELS` | 50 | Largest image, and largest PDF page at the resolution used |
 | `REDACT_MAX_PAGES` | 20 | Most pages in one PDF |
 | `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |
@@ -120,7 +126,7 @@ See the [Documents API](documents-api.md).
 | Name | Created by | Purpose |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | Admin API |
-| `LITELLM_SALT_KEY` | `setup.sh` | Encrypts model credentials in the database; back it up separately |
+| `LITELLM_SALT_KEY` | `setup.sh` | Encrypts the credentials in the database; back it up separately |
 | `LITELLM_UI_PASSWORD` | `setup.sh` | Bootstrap account password |
 | `LITELLM_DATABASE_URL` | `setup.sh` | Database connection string |
 | `HF_TOKEN` | You | Only for downloading the weights |

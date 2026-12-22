@@ -16,6 +16,7 @@
 | `error: PROXY_HOSTNAME is set but caddy is missing` | 沒裝 Caddy | `brew install caddy` |
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
+| 在管理介面加模型出現 `Set 'STORE_MODEL_IN_DB='True'`，或以前加的模型不見了 | 模型只從 `gateway/config.yaml` 載入 | 不要照訊息設環境變數；[在開發端改這個檔案](operations.md#改設定)，再更新伺服器 |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
 | 設了 `OCR_COREML=1` 時，第一次啟動要一兩分鐘，這段時間送出的請求可能逾時 | Core ML 要把讀取器 A 的 6 個形狀編譯一次，macOS 快取是冷的時每個 6 到 12 秒；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試。一個請求最多等 300 秒，冒煙測試的也一樣，`HEALTH_TRIES` 改變不了：行程池還在載入時 `/health` 就已經回應。編譯好的形狀留在 `var/coreml`，再試一次會比較快，之後的啟動直接讀它 |
 | 設了 `OCR_COREML=1` 後機器大量 swap，或工作行程被終止 | 每個 `fast` 行程約多 2 GB，在 `coreml:` 多列形狀或加大批次會更多（用 `footprint` 看；常駐記憶體看不到 GPU 記憶體） | 在 `settings.env` 把 `OCR_FAST_WORKERS` 減半，仍不夠就移除 `OCR_COREML`，再執行 `scripts/service.sh restart` |
@@ -34,15 +35,18 @@
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | 給了網址 | 改傳 base64 data URI |
-| 400 `cannot decode image` | 格式不支援（例如 HEIC）或檔案損壞 | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | 不是 PNG、JPEG、TIFF、WebP、BMP（例如 HEIC），或檔案損壞 | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | 金鑰錯或過期 | 在管理介面查虛擬金鑰 |
 | 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱只有 `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` |
 | 400 `Invalid model name passed in` | 用 master key 呼叫且 `model` 拼錯 | 修正名稱 |
 | 413 `request body larger than 32 MB` 或 `image larger than 50 megapixels` | 超過上限 | 縮小或切分影像 |
+| 429 `request bodies already take …` | 處理中的請求內文加起來到了 `OCR_BODY_BUDGET_MB` 或 `REDACT_BODY_BUDGET_MB` | 退避重送、縮小影像或降併發；記憶體有餘就調高設定 |
 | 429 `queue full` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
+| 503 `Worker at capacity` | 閘道手上已有 `GATEWAY_MAX_REQUESTS` 件請求；還在上傳的呼叫端看到的可能是斷線 | 呼叫端降併發；記憶體夠就調高[這個設定](configuration.md#閘道與存取) |
 | 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6、版面與表格、Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |
 | 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_DUAL_WORKERS`、`OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | 工作超過 `OCR_JOB_TIMEOUT` | 找出呼叫端是哪一頁造成；確屬正常就調高逾時 |
+| 503 `worker process took too much memory and was restarted` | 那一頁需要的記憶體超過[每個程序的上限](configuration.md#ocr-服務)；很小的檔案也能做成展開後有好幾 GB | 找出呼叫端是哪一頁造成。日誌的 `worker process takes … MB` 有用量：確屬正常就調高上限；每一頁都失敗也要調高，因為模型也算在內 |
 | 500 `the job failed (…)` | 工作遇到沒預料到的錯誤 | 日誌的 `job failed:` 有錯誤類型與程式位置；訊息可能引用頁面內容，所以不記 |
 | 日誌出現 `the file of document … could not be deleted` | 磁碟拒絕刪除上傳檔，服務每分鐘再試 | 檢查 `DOCUMENTS_DIR` 裡該資料夾的擁有者與權限 |
 | 所有請求 503，`/health/readiness` 也是 503 | 資料庫中斷 | 啟動 PostgreSQL，幾秒內自己恢復 |

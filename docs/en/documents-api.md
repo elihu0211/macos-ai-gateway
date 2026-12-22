@@ -132,7 +132,7 @@ OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format 
 
 - **Queueing**: batch pages enter when a worker is free and take at most one waiting place, so they do not push out interactive requests. When the queue of the full model is full, batch work **waits**; disputed lines are never skipped.
 - **Fairness**: callers take turns, so one long document does not hold up everybody else.
-- **Retries**: a page whose worker crashed or timed out is tried up to 3 times; a problem in the file itself is not retried.
+- **Retries**: a page whose worker crashed, timed out or took too much memory is tried once more. After two such pages in a row the rest of the document is not read; pages already read keep their results. Any other unexpected error is tried up to 3 times; a problem in the file itself is not retried.
 - **Restarts**: work resumes where it stopped; finished pages are not read again.
 - **Retention**: the source file is deleted when the job ends; results are deleted 24 hours after it finished. A job still unfinished past that is deleted too. Nothing is deleted while the service is off; it catches up at the next start.
 - **Privacy**: files and results stay in the OCR service's own folder ([where](configuration.md)). They are not written to the gateway database or the logs. `scripts/backup.sh` does not copy them, and the service excludes the folder from Time Machine backups when it starts. While an upload over 1 MB arrives, the gateway and the OCR service each hold a system temporary file of it. Use FileVault for encryption at rest. Deleting removes the file; it does not erase the blocks of the SSD.

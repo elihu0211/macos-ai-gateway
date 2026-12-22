@@ -8,6 +8,7 @@ from typing import NamedTuple, cast
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from aigw.images import FORMATS
 from aigw.queueing import Rejected
 
 
@@ -52,7 +53,7 @@ def count_pages(path: str, kind: str) -> int:
     if kind != "image/tiff":
         return 1
     try:
-        with Image.open(path) as image:
+        with Image.open(path, formats=FORMATS) as image:
             return getattr(image, "n_frames", 1)
     except (UnidentifiedImageError, OSError) as error:
         raise Rejected(400, "cannot decode the image") from error
@@ -62,7 +63,7 @@ def render(page: PageRef, max_pixels: int) -> Image.Image:
     if page.media_type == "application/pdf":
         return _render_pdf(page, max_pixels)
     try:
-        with Image.open(page.path) as image:
+        with Image.open(page.path, formats=FORMATS) as image:
             image.seek(page.number - 1)
             if image.width * image.height > max_pixels:
                 raise Rejected(413, f"image larger than {max_pixels // 1_000_000} megapixels")

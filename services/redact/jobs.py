@@ -12,6 +12,7 @@ from typing import NotRequired, TypedDict
 
 import aigw_client
 import redaction
+from aigw.images import FORMATS, NAMES
 from aigw.queueing import Rejected
 from PIL import Image, UnidentifiedImageError
 
@@ -90,11 +91,13 @@ def open_uri(url: str) -> tuple[bytes, str]:
 
 def decode(raw: bytes) -> Image.Image:
     try:
-        image = Image.open(io.BytesIO(raw))
+        image = Image.open(io.BytesIO(raw), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         image.load()
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+    except UnidentifiedImageError as error:
+        raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
+    except (Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
     return image
 

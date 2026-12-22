@@ -29,7 +29,7 @@ Same shape as OCR: `POST /v1/chat/completions` with exactly one image or PDF as 
 | `dpi` | 72 to 300, default 200 (`REDACT_PDF_DPI`) | PDF only: the resolution its pages are rendered and read at |
 | `stream` | Not supported | `true` returns 400 |
 
-Any format Pillow reads, such as PNG or JPEG. A request may be up to 32 MB, an image or a PDF page up to 50 megapixels, and a PDF up to 20 pages ([settings](configuration.md#redact-service)). A page that is too large is refused, not shrunk. Only inline data URIs; the service never fetches an address.
+PNG, JPEG, TIFF, WebP or BMP. A request may be up to 32 MB, an image or a PDF page up to 50 megapixels, and a PDF up to 20 pages ([settings](configuration.md#redact-service)). A page that is too large is refused, not shrunk. Only inline data URIs; the service never fetches an address.
 
 ### Entities
 
@@ -153,7 +153,7 @@ The OpenAI error shape; branch on the status.
 | 400 | Bad request: unknown `entities`, `visual` or `fill` name, seals with `apple-vision`, no image or two, an undecodable image, a PDF that is damaged or needs a password | Fix it; do not retry |
 | 413 | Request, image or PDF page over the limit, or a PDF with too many pages | Send less: split the document |
 | 422 | A field of the wrong type | Fix it |
-| 429 | Queue full | Back off and retry |
+| 429 | Queue full, or no memory left for the request body | Back off and retry |
 | 502 | The OCR service gave no usable reading, or one that does not belong to this image | Retry; tell the operator if it persists |
 | 503 | The OCR service or Apple Vision could not do its part, or a worker was replaced | Retry later |
 

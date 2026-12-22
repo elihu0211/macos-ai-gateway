@@ -6,15 +6,20 @@ The reader decides how a page is read and waits for a free place in the service'
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import logging
 from typing import Protocol
 
-from aigw.queueing import JobFailed, Rejected
+from aigw.queueing import JobFailed, Rejected, WorkerFailed
 
 from documents.store import Store
 
 log = logging.getLogger("uvicorn.error")
+
+# A page that takes its worker process down (a crash, the timeout, too much memory) is tried once more. After this
+# many such pages in a row the rest of the document is given up: each of them may hold a process until the timeout.
+MAX_LOST = 2
 
 
 class Reader(Protocol):
@@ -31,6 +36,8 @@ class Scheduler:
         self.work: dict[str, asyncio.Event] = {}
         self.watchers: dict[str, asyncio.Event] = {}
         self.running: dict[str, set[asyncio.Task]] = {}
+        self.crashed: dict[str, set[int]] = {}  # per job, the pages that took a worker process down once
+        self.lost: collections.Counter[str] = collections.Counter()  # per job, pages lost that way since one was read
         self.tasks: list[asyncio.Task] = []
         self.stopping = False
 
@@ -66,6 +73,8 @@ class Scheduler:
         there, and its result is thrown away."""
         for task in self.running.get(job_id, ()):
             task.cancel()
+        self.crashed.pop(job_id, None)
+        self.lost.pop(job_id, None)
         self.notify(job_id)
 
     async def _serve(self, lane: str) -> None:
@@ -100,6 +109,7 @@ class Scheduler:
                 self.store.set_pages(job_id, count)
             else:
                 self.store.page_done(job_id, page, await self.reader.read_page(job, page))
+                self.lost.pop(job_id, None)
         except asyncio.CancelledError:
             if self.stopping:
                 self.store.release(job_id, number)
@@ -113,14 +123,29 @@ class Scheduler:
             # the message of an unexpected error may quote the document, so only its type is logged
             name = error.kind if isinstance(error, JobFailed) else type(error).__name__
             log.warning("document %s page %s: %s", job_id, number, name)
+            crash = isinstance(error, WorkerFailed)
+            again = not (crash and page in self.crashed.get(job_id, ()))
+            if crash:
+                self.crashed.setdefault(job_id, set()).add(page)
             await asyncio.sleep(self.backoff)
             if kind == "split":
-                self.store.split_failed(job_id, "the file could not be processed", retry=True)
-            else:
-                self.store.page_failed(job_id, page, "the page could not be processed", retry=True)
+                self.store.split_failed(job_id, "the file could not be processed", retry=again)
+            elif not self.store.page_failed(job_id, page, "the page could not be processed", retry=again) and crash:
+                self._page_lost(job_id)
         finally:
             self.notify(job_id)
             self.wake()
+
+    def _page_lost(self, job_id: str) -> None:
+        self.lost[job_id] += 1
+        if self.lost[job_id] < MAX_LOST:
+            return
+        log.warning("document %s: %s pages in a row took their worker process down, the rest is not read",
+                    job_id, self.lost[job_id])
+        self.store.give_up(job_id, "not read, because other pages of this file made the worker process fail")
+        for task in self.running.get(job_id, ()):
+            if task is not asyncio.current_task():
+                task.cancel()
 
     async def _sweep(self) -> None:
         while True:

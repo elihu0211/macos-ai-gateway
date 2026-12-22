@@ -28,6 +28,7 @@
  "lanes": {"fast": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "dual": {"slots": 2, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "full": {"slots": 1, "queue": 16, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+ "bodies": {"budget_mb": 2048, "used_mb": 0, "requests": 0, "rejected": 0},
  "merged_jobs": 0}
 ```
 
@@ -37,6 +38,7 @@
 | `slots`、`queue` | 工作程序數與可等待的位置 |
 | `pending`、`done`、`rejected` | 目前在服務內的數量；啟動以來完成與退回的數量 |
 | `seconds` | 單一工作的移動平均耗時 |
+| `bodies` | 為請求內文預留的記憶體、占用它的請求數，以及啟動以來退回的數量 |
 | `merged_jobs` | 爭議行併進同一次解碼的請求數 |
 
 ## 請求
@@ -52,7 +54,7 @@
 | `response_format` | `{"type": "json_object"}` | `content` 改為 JSON 字串，見下 |
 | `stream` | 不支援 | `true` 回 400 |
 
-影像格式為 Pillow 可讀者（PNG、JPEG 等），不含 HEIC；會先依 EXIF 轉正。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
+影像格式為 PNG、JPEG、TIFF、WebP、BMP，其他格式（含 HEIC）回 400；會先依 EXIF 轉正。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
 
 ## 回應
 
@@ -113,8 +115,9 @@
 | 401 | 金鑰無效 | 換金鑰 |
 | 403 | 金鑰不准用該模型，或模型名稱不存在 | 改模型名或金鑰權限 |
 | 413 | 請求或影像超過上限 | 送小一點的影像 |
-| 429 | 佇列已滿 | 退避後重送 |
+| 429 | 佇列已滿，或沒有記憶體可放請求內文 | 退避後重送 |
 | 503 | 缺權重、工作程序換新中、`redact` 背後的 OCR 服務不通、或資料庫不通 | 稍後重送；持續就找維運 |
+| 503 `Worker at capacity`，或上傳途中斷線 | 閘道手上的請求已達[上限](configuration.md#閘道與存取) | 退避後重送，並降低併發 |
 
 直接呼叫服務時，未知模型回 404，請求格式錯誤回 422。
 

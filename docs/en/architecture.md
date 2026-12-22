@@ -224,7 +224,8 @@ Why the OCR pipeline is split this way is in the [dual-read architecture](../../
 
 - **Admission first.** A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
 - **Three pools.** Quick work, dual reads and the full model queue separately, so slow decoding does not hold up printed pages. If `full` is busy or its process dies, `hybrid-ocr` returns the dual read with its marks instead of an error.
-- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or an out-of-memory kill takes down one job; that process is replaced and the HTTP service keeps answering.
+- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or too much memory takes down one job; that process is replaced and the HTTP service keeps answering.
+- **Megabytes have limits too.** Queues count jobs, but a 1.9 KB PDF can take a process to 700 MB, and 119 waiting requests may be 32 MB each. So the service reads the memory of a working process 10 times a second and replaces one that goes over its limit, and it sets memory aside for a body before reading it. It reads `phys_footprint`, which counts GPU memory; the resident size does not. `RLIMIT_AS` stopped only one of the two kinds of PDF tried (checked 2026-12).
 - **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
 - **Merging.** Disputed lines that are waiting together go to the decoder in one call, up to `OCR_BATCH_LINES`; crops of the same size share a batch.
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
@@ -284,7 +285,7 @@ The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml). These figures are with `coreml:` off and the full model on the CPU; the full model on the GPU has not been measured. With `coreml:` on, each `fast` process takes about 2 GB more; measure with `footprint`, because the resident size does not show GPU allocations.
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). These figures are with `coreml:` off and the full model on the CPU. A `redact` process peaked at 1.9 GB on a page of 50 megapixels. The [default limits](configuration.md#ocr-service) are at least twice these peaks; `full` has none, because on `mps` it has not been measured. With `coreml:` on, each `fast` process takes about 2 GB more, so the default limits of `fast` and `dual` double; `dual` processes load the same reader and have not been measured with it on. Measure with `footprint`, because the resident size does not show GPU allocations. Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 
@@ -322,11 +323,11 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | :--- | :--- |
 | Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
 | Who sees plain text | Through Caddy only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
-| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true` |
+| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |
-| Database | A dedicated non-superuser role; model credentials encrypted with the salt key |
+| Database | A dedicated non-superuser role; credentials stored in it are encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
 | Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

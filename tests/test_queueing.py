@@ -8,9 +8,15 @@ import sys
 import time
 import traceback
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
-from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool  # noqa: E402
+from aigw import queueing  # noqa: E402
+from aigw.memory import MB, footprint  # noqa: E402
+from aigw.queueing import (  # noqa: E402
+    Abandoned, Bodies, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool)
+
+kept = []  # what the jobs below leave in memory
 
 
 # job functions live at module level so that spawned processes can import them
@@ -32,6 +38,17 @@ def crash(_):
     os._exit(1)
 
 
+def keep(megabytes):
+    """Leave memory behind that is really used: pages nobody wrote to do not count."""
+    kept.append(b"x" * (megabytes * MB))
+    return os.getpid()
+
+
+def swell(megabytes):
+    keep(megabytes)
+    time.sleep(60)
+
+
 def fail(_):
     raise ValueError("cannot place the line SECRET OF THE PAGE")
 
@@ -49,6 +66,93 @@ class LaneTest(unittest.IsolatedAsyncioTestCase):
                     pass
             self.assertGreaterEqual(caught.exception.retry_after, 1)
         self.assertEqual((lane.pending, lane.rejected), (0, 1))
+
+
+class Upload:
+    """A request whose body arrives in chunks. `read` counts the bytes that were taken."""
+
+    def __init__(self, size, headers=None, chunks=4):
+        self.headers = {"content-length": str(size)} if headers is None else headers
+        self.chunks, self.read = [b"x" * (size // chunks)] * chunks, 0
+
+    async def stream(self):
+        for chunk in self.chunks:
+            self.read += len(chunk)
+            yield chunk
+
+
+class BodiesTest(unittest.IsolatedAsyncioTestCase):
+    async def test_memory_is_set_aside_before_the_body_is_read_and_until_the_request_ends(self):
+        bodies, request = Bodies(largest=100, budget=200), Upload(80)
+        async with bodies.admit(request):
+            self.assertEqual((bodies.used(), request.read), (80, 0))
+        self.assertEqual(bodies.used(), 0)
+
+    async def test_a_body_beyond_the_budget_is_refused_and_nothing_of_it_is_kept(self):
+        bodies, late = Bodies(largest=100, budget=100), Upload(40)
+        async with bodies.admit(Upload(80)):
+            with self.assertRaises(Overloaded) as caught:
+                async with bodies.admit(late):
+                    self.fail("it came in")
+            self.assertGreaterEqual(caught.exception.retry_after, 1)
+            self.assertEqual((bodies.used(), late.read), (80, 40))  # read to the end, so that the caller sees the 429
+            async with bodies.admit(Upload(20)):  # a smaller one still fits
+                self.assertEqual(bodies.used(), 100)
+        self.assertEqual((bodies.used(), bodies.stats()["rejected"]), (0, 1))
+        async with bodies.admit(late):
+            pass
+
+    async def test_a_body_of_unknown_size_counts_as_the_largest_until_it_is_read(self):
+        for headers in ({}, {"content-length": "?"}, {"content-length": "8", "transfer-encoding": "chunked"}):
+            bodies = Bodies(largest=100, budget=150)
+            async with bodies.admit(Upload(8, headers)) as place:
+                self.assertEqual(bodies.used(), 100, headers)
+                place.size = 8
+                self.assertEqual(bodies.used(), 8)
+            self.assertEqual(bodies.used(), 0)
+
+    async def test_a_body_that_is_too_large_takes_no_more_than_what_is_kept_of_it(self):
+        bodies = Bodies(largest=100, budget=150)
+        async with bodies.admit(Upload(4000)):
+            self.assertEqual(bodies.used(), 100)
+
+    async def test_the_place_is_given_back_when_the_request_fails_or_is_cancelled(self):
+        bodies = Bodies(largest=100, budget=100)
+        with self.assertRaises(ConnectionError):
+            async with bodies.admit(Upload(100)):
+                raise ConnectionError
+        self.assertEqual(bodies.used(), 0)
+
+        async def wait():
+            async with bodies.admit(Upload(100)):
+                await asyncio.sleep(60)
+
+        task = asyncio.create_task(wait())
+        await asyncio.sleep(0)
+        self.assertEqual(bodies.used(), 100)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(bodies.used(), 0)
+
+    async def test_a_request_alone_always_comes_in_and_no_budget_is_no_limit(self):
+        async with Bodies(largest=100, budget=10).admit(Upload(80)):
+            pass
+        bodies = Bodies(largest=100, budget=0)
+        async with bodies.admit(Upload(100)), bodies.admit(Upload(100)):
+            self.assertEqual(bodies.used(), 200)
+
+
+class FootprintTest(unittest.TestCase):
+    def test_it_grows_with_the_memory_a_process_uses(self):
+        before = footprint(os.getpid())
+        self.assertGreater(before, MB)
+        block = b"x" * (50 * MB)
+        self.assertAlmostEqual((footprint(os.getpid()) - before) / MB, len(block) / MB, delta=10)
+
+    def test_a_process_that_is_gone_takes_nothing(self):
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait()
+        self.assertEqual(footprint(gone.pid), 0)
 
 
 class OrphanTest(unittest.TestCase):
@@ -88,8 +192,8 @@ asyncio.run(main())
 
 
 class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):
-    async def pool(self, size=1, batch_limit=0, timeout=20):
-        pool = WorkerPool(size, batch_limit=batch_limit, timeout=timeout)
+    async def pool(self, size=1, batch_limit=0, timeout=20, memory_limit=0):
+        pool = WorkerPool(size, batch_limit=batch_limit, timeout=timeout, memory_limit=memory_limit)
         self.addAsyncCleanup(pool.close)
         return pool
 
@@ -121,6 +225,29 @@ class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorkerFailed):
             await hung
         self.assertEqual(await asyncio.gather(pool.run(sleep, 0.1), pool.run(sleep, 0.2)), [0.1, 0.2])
+
+    async def test_a_process_that_takes_too_much_memory_is_killed_without_affecting_the_other(self):
+        pool = await self.pool(size=2, memory_limit=80 * MB)
+        with self.assertLogs("uvicorn.error", "ERROR") as log:
+            large = asyncio.create_task(pool.run(swell, 100))
+            self.assertEqual(await pool.run(sleep, 0.5), 0.5)
+            with self.assertRaisesRegex(WorkerFailed, "too much memory"):
+                await large
+        self.assertRegex(log.output[0], r"takes \d+ MB of memory, over its limit of 80 MB")
+        self.assertEqual(await asyncio.gather(pool.run(sleep, 0.1), pool.run(sleep, 0.2)), [0.1, 0.2])
+
+    async def test_a_process_under_the_limit_or_without_one_is_left_alone(self):
+        for limit, megabytes in ((80 * MB, 10), (0, 100)):
+            pool = await self.pool(memory_limit=limit)
+            first = await pool.run(keep, megabytes)
+            await pool.run(sleep, 0.3)
+            self.assertEqual(await pool.run(pid_of, None), first)
+
+    async def test_what_a_finished_job_leaves_behind_does_not_fail_the_next_one(self):
+        pool = await self.pool(memory_limit=80 * MB)
+        with mock.patch.object(queueing, "WATCH_EVERY", 60):  # the job is over before anybody looks
+            first = await pool.run(keep, 100)
+            self.assertNotEqual(await pool.run(pid_of, None), first)
 
     async def test_crashed_process_is_replaced(self):
         pool = await self.pool()

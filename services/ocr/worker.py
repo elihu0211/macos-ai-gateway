@@ -29,7 +29,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import jobs
-from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.memory import MB
+from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from documents import api as documents_api
 from documents.identity import Gateway
 from documents.render import PageRef
@@ -66,6 +67,22 @@ QUEUES = {"fast": setting("OCR_QUEUE_FAST", 64), "dual": setting("OCR_QUEUE_DUAL
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
 BATCH_LINES = setting("OCR_BATCH_LINES", 32)
 JOB_TIMEOUT = setting("OCR_JOB_TIMEOUT", 300)
+
+
+def memory_limits(coreml):
+    """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
+
+    At least twice the measured peak (docs/en/architecture.md, "Memory"). With CoreML on, a fast process was measured
+    at 3.8 GB, and a dual one, which loads the same reader, has not been measured: both defaults double. None for the
+    full model: on the CPU it peaked at 6.4 GB, on the GPU it has not been measured, and a limit that is too low would
+    kill every page."""
+    times = 2 if coreml else 1
+    return {"fast": setting("OCR_FAST_MAX_MEMORY_MB", 4096 * times),
+            "dual": setting("OCR_DUAL_MAX_MEMORY_MB", 5120 * times),
+            "full": setting("OCR_FULL_MAX_MEMORY_MB", 0)}
+
+
+MEMORY = memory_limits(config.coreml.enabled)
 MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
 MAX_DOCUMENT = setting("DOCUMENTS_MAX_MB", 50) * 1024 * 1024
 DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
@@ -75,6 +92,8 @@ DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
 MAX_BANNED = 20000
 
 state = {}
+# the queues count requests; this counts their bytes, before they are read
+bodies = Bodies(MAX_BODY, setting("OCR_BODY_BUDGET_MB", 2048) * MB)
 
 
 async def submit(pool, function, payload, request, batch=False):
@@ -233,7 +252,7 @@ class ChatRequest(BaseModel):
     char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
-async def read_request(request: Request) -> ChatRequest:
+async def read_request(request: Request, place: Place) -> ChatRequest:
     """Read the body with a size limit, then parse it off the event loop."""
     chunks, size = [], 0
     async for chunk in request.stream():
@@ -245,6 +264,7 @@ async def read_request(request: Request) -> ChatRequest:
             chunks.clear()
     if size > MAX_BODY:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
+    place.size = size
     try:
         return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
     except ValidationError as error:
@@ -259,7 +279,7 @@ async def lifespan(application: FastAPI):
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
     state["pools"] = {
         name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
-                         record=state["lanes"][name].record)
+                         record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB)
         for name in WORKERS
     }
     store = Store(DOCUMENTS_DIR, ttl=setting("DOCUMENTS_TTL_HOURS", 24) * 3600)
@@ -333,6 +353,7 @@ async def health():
     failed = "failed" in pools.values()
     body = {"status": "failed" if failed else "ok", **pools,
             "lanes": {name: lane.stats() for name, lane in state["lanes"].items()},
+            "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
             "documents": {"unfinished": app.state.documents.store.active()}}
     return JSONResponse(body, status_code=503 if failed else 200)
@@ -345,7 +366,11 @@ def list_models():
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
-    body = await read_request(request)
+    async with bodies.admit(request) as place:
+        return await answer(await read_request(request, place), request)
+
+
+async def answer(body: ChatRequest, request: Request):
     name = body.model.removeprefix("openai/")
     if name not in MODELS:
         raise HTTPException(404, f"unknown model {body.model}; available: {', '.join(MODELS)}")

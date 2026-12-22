@@ -14,6 +14,7 @@
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 以明文 HTTP 開給區網 |
 | `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
+| `GATEWAY_MAX_REQUESTS` | 64 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
 | `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
 | `PROXY_PORT` | 443 | Caddy 的埠 |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
@@ -37,6 +38,9 @@
 | `OCR_BATCH_LINES` | 32 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
+| `OCR_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
+| `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120；開啟 `OCR_COREML` 時加倍 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
+| `OCR_FULL_MAX_MEMORY_MB` | 0，不限 | 同上，用於完整版。它在 CPU 上峰值 6.4 GB，在 `mps` 上沒量過，設定前先[量測](operations.md#調整併發) |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_COREML` | 關 | `1` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以把 `OCR_FAST_WORKERS` 減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
@@ -55,6 +59,8 @@
 | `REDACT_OCR_URL` | `http://127.0.0.1:8001` | 讀頁面的 OCR 服務 |
 | `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
 | `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
+| `REDACT_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。0 為不限 |
+| `REDACT_MAX_MEMORY_MB` | 4096 | 每個程序工作時可用的記憶體；超過就換掉程序，該請求回 503。0 為不限 |
 | `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限，也是 PDF 單頁在所用解析度下的上限 |
 | `REDACT_MAX_PAGES` | 20 | 一份 PDF 的頁數上限 |
 | `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
@@ -120,7 +126,7 @@
 | 名稱 | 誰建立 | 用途 |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | 管理 API |
-| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的模型憑證；另外備份 |
+| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的憑證；另外備份 |
 | `LITELLM_UI_PASSWORD` | `setup.sh` | 初始帳號密碼 |
 | `LITELLM_DATABASE_URL` | `setup.sh` | 資料庫連線字串 |
 | `HF_TOKEN` | 你自己 | 只有下載權重時用 |

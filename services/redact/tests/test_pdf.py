@@ -87,6 +87,19 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.refused(pdf_of((400, 100), (1000, 1000)), max_pixels=500_000), 413)
         self.assertEqual(self.refused(pdf_of((400, 100)), dpi=300, max_pixels=500_000), 413)  # large at this dpi
 
+    def test_the_size_is_checked_without_loading_a_page(self):
+        raw = pdf_of((400, 100), (1000, 1000))
+        with mock.patch.object(pypdfium2.PdfDocument, "__getitem__", side_effect=AssertionError("a page was loaded")):
+            self.assertEqual(self.refused(raw, max_pixels=500_000), 413)
+
+    def test_a_turned_page_has_the_size_it_is_shown_in(self):
+        raw = text_pdf().replace(b"/MediaBox [0 0 300 100]", b"/MediaBox [0 0 300 100] /Rotate 90")
+        document = pypdfium2.PdfDocument(raw)
+        self.addCleanup(document.close)
+        self.assertEqual(document.get_page_size(0), document[0].get_size())
+        with redaction.open_pages(raw, 72, 20, 50_000_000) as (_, pages):
+            self.assertEqual([picture.size for picture in pages], [(100, 300)])
+
     def test_a_pdf_that_cannot_be_opened_is_refused(self):
         self.assertEqual(self.refused(b"%PDF-1.4\nthis is not a pdf"), 400)
         self.assertEqual(self.refused(pdf_of((400, 100))[:200]), 400)

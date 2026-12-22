@@ -10,6 +10,7 @@ DATABASE_URL="$(kc_get LITELLM_DATABASE_URL)"
 UI_PASSWORD="$(kc_get LITELLM_UI_PASSWORD)"
 export LITELLM_MASTER_KEY LITELLM_SALT_KEY DATABASE_URL UI_PASSWORD
 export UI_USERNAME="${UI_USERNAME:-admin}"
+export GATEWAY_MAX_REQUESTS="${GATEWAY_MAX_REQUESTS:-64}"  # read by gateway/config.yaml
 
 # PRODUCTION stops load_dotenv from reading a stray .env
 export LITELLM_MODE=PRODUCTION
