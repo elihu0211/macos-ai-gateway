@@ -98,6 +98,43 @@ class Served(unittest.TestCase):
         for number, answer in enumerate(answers):
             np.testing.assert_allclose(answer[1], (number + 1) / 10, rtol=1e-6)
 
+    def test_a_worker_that_died_while_waiting_leaves_the_others_one_answer_each(self):
+        self.server.ready.set()
+        alive, gone = self.link(), self.link()
+        alive.built(5)
+        gone.built(5)
+        none = np.zeros(0, np.int32)
+        answers: list[Any] = []
+
+        def ask(value):
+            answers.append(alive.call("read", "rec", np.full((1, 3, 48, 320), value, np.float32), none))
+
+        def wait_for(done):
+            deadline = time.monotonic() + 5
+            while not done() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(done())
+
+        first = threading.Thread(target=ask, args=(0.1,))
+        first.start()
+        wait_for(lambda: len(self.server.requests) == 1)
+        # a second worker asks, and is killed before it is answered; its lines were to be read with the first one's
+        assert gone.connection is not None
+        gone.connection.send(("read", "rec", gone._segment(1 * 3 * 48 * 320 * 4).name, (1, 3, 48, 320), none))
+        wait_for(lambda: len(self.server.requests) == 2)
+        peer = self.server.requests[1].peer
+        gone.connection.close()
+        wait_for(lambda: len(self.server.requests) == 3)  # the server has noticed
+        self.assertIsNotNone(peer.segment)  # still mapped: its request is waiting to be read
+        threading.Thread(target=self.server.work, daemon=True).start()
+        first.join(5)
+        for value in (0.5, 0.9):
+            ask(value)
+        for value, answer in zip((0.1, 0.5, 0.9), answers, strict=True):
+            self.assertIsNotNone(answer)
+            np.testing.assert_allclose(answer[1], value, rtol=1e-6)
+        wait_for(lambda: peer.segment is None)  # closed once nothing reads it
+
     def test_a_run_that_fails_there_is_done_here(self):
         self.server.gpu = {"det": cast("Any", type("Broken", (), {
             "sessions": {(1, 3, 64, 64): None}, "run": lambda self, tensor: 1 / 0})())}

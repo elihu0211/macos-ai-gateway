@@ -46,7 +46,8 @@ def key() -> bytes:
 
 
 class _Request:
-    """One call of a worker: `op` is run (a tensor of a built shape) or read (lines, with the classes banned)."""
+    """One call of a worker: `op` is run (a tensor of a built shape) or read (lines, with the classes banned). The
+    server itself adds `close` behind the last call of a worker that has gone."""
 
     def __init__(self, op: str, kind: str, array: np.ndarray, extra: tuple[Any, ...], peer: "_Peer") -> None:
         self.op, self.kind, self.array, self.extra, self.peer = op, kind, array, extra, peer
@@ -83,11 +84,10 @@ class _Peer:
             pass
 
     def close(self) -> None:
+        """Unmap the segment. An array over it does not stop this, and reading one afterwards ends the process: only
+        when no request of this worker is waiting or being run."""
         if self.segment is not None:
-            try:
-                self.segment.close()
-            except BufferError:  # a view is still alive; it goes with the process
-                pass
+            self.segment.close()
             self.segment = None
 
 
@@ -115,13 +115,16 @@ class _Server:
             peer.connection.send(("ready", {kind: sorted(gpu.sessions) for kind, gpu in self.gpu.items()}))
             while True:
                 op, kind, name, shape, *extra = peer.connection.recv()
-                with self.arrived:  # no name is kept for the view: the segment can then be closed
-                    self.requests.append(_Request(op, kind, peer.view(name, shape), tuple(extra), peer))
-                    self.arrived.notify()
+                self.put(_Request(op, kind, peer.view(name, shape), tuple(extra), peer))
         except (EOFError, OSError):
             pass
-        finally:
-            peer.close()
+        finally:  # a worker that was killed may have a request waiting: the thread that reads it closes the segment
+            self.put(_Request("close", "", np.empty(0, np.float32), (), peer))
+
+    def put(self, request: _Request) -> None:
+        with self.arrived:
+            self.requests.append(request)
+            self.arrived.notify()
 
     def bucket(self, request: _Request) -> Shape | None:
         return self.gpu[request.kind].fit((1, *request.array.shape[1:]))
@@ -143,31 +146,38 @@ class _Server:
             return group
 
     def answer(self, group: list[_Request]) -> None:
+        """Answer the requests of `group`, taking each out once it is answered: a worker that had a second answer, an
+        error after its result, would take the one after for the answer to its next call."""
+        if group[0].op == "close":
+            group.pop().peer.close()
+            return
         gpu = self.gpu[group[0].kind]
         if group[0].op == "run":
             group[0].peer.reply([gpu.run(group[0].array)])
+            group.pop()
             return
         results = gpu.read_together([(request.array, request.extra[0]) for request in group])
-        for request, (best, score) in zip(group, results):
-            request.peer.reply([best.astype(np.int32), score.astype(np.float32)])
         before = self.reads
         self.reads += len(group)
         self.merged += len(group) - 1
+        for best, score in results:
+            group[0].peer.reply([best.astype(np.int32), score.astype(np.float32)])
+            group.pop(0)
         if before // 500 != self.reads // 500:
             print(f"inference: {self.reads} requests for lines, {self.merged} of them read with another", flush=True)
 
     def work(self) -> None:
         while True:
             group = self.take()
+            kind = group[0].kind
             self.busy_since = time.monotonic()
             try:
                 self.answer(group)
             except Exception as error:  # the workers read it on the CPU
-                print(f"inference: {group[0].kind} failed: {error}", flush=True)
-                for peer in [request.peer for request in group]:
-                    peer.send(("error", str(error)))
+                print(f"inference: {kind} failed: {error}", flush=True)
+                for request in group:
+                    request.peer.send(("error", str(error)))
             self.busy_since = None
-            del group  # the views into the segments, so that they can be closed
 
     def watch(self, limit: float) -> None:
         """A Core ML call that never returns would stop every worker: exit, and the service starts a new process."""
@@ -265,7 +275,7 @@ class Link:
 
     def __init__(self, address: str) -> None:
         self.address = address
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()  # the detector and reader A run in different threads
         self.connection: Connection | None = None
         self.shapes: dict[str, list[Shape]] | None = None
         self.segment: shared_memory.SharedMemory | None = None
@@ -276,20 +286,22 @@ class Link:
         if self.shapes is not None:
             return self.shapes
         deadline = time.monotonic() + wait
-        try:
-            while self.connection is None:
-                try:
-                    self.connection = Client(self.address, family="AF_UNIX", authkey=key())
-                except (FileNotFoundError, ConnectionRefusedError):  # not listening yet
-                    if time.monotonic() >= deadline:
+        with self.lock:
+            try:
+                while self.connection is None:
+                    try:
+                        self.connection = Client(self.address, family="AF_UNIX", authkey=key())
+                    except (FileNotFoundError, ConnectionRefusedError):  # not listening yet
+                        if time.monotonic() >= deadline:
+                            return None
+                        time.sleep(0.1)
+                if self.shapes is None:
+                    if not self.connection.poll(max(0.0, deadline - time.monotonic())):
                         return None
-                    time.sleep(0.1)
-            if not self.connection.poll(max(0.0, deadline - time.monotonic())):
-                return None
-            _, self.shapes = self.connection.recv()
-        except (EOFError, OSError, multiprocessing.AuthenticationError) as error:
-            self._drop(error)
-        return self.shapes
+                    _, self.shapes = self.connection.recv()
+            except (EOFError, OSError, multiprocessing.AuthenticationError) as error:
+                self._drop(error)
+            return self.shapes
 
     def call(self, op: str, kind: str, array: np.ndarray, *extra: object) -> list[np.ndarray] | None:
         """Send float32 `array`; the arrays of the answer, or None when there is none."""
@@ -329,10 +341,7 @@ class Link:
     def _release(self) -> None:
         if self.segment is not None:
             self._unname()
-            try:
-                self.segment.close()
-            except BufferError:
-                pass
+            self.segment.close()
             self.segment = None
 
     def _drop(self, error: BaseException) -> None:
