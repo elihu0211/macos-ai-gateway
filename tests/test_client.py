@@ -253,6 +253,7 @@ class Tls(unittest.TestCase):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
         server.handle_error = lambda request, client_address: None  # a refused handshake is what is tested
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(certificate)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
