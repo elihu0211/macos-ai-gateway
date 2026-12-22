@@ -58,6 +58,7 @@
 | `OCR_BATCH_LINES` | 32 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
+| `OCR_SYNC_MAX_PAGES` | 5 | `POST /v1/ocr` 當場讀的 PDF 或 TIFF 頁數上限；更長的用文件 API |
 | `OCR_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
 | `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120；開啟 `OCR_COREML` 時加倍 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | 同上，用於完整版，在 CPU 或 GPU 上執行都適用 |

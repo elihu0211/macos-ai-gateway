@@ -11,7 +11,7 @@ The address is the one of Chat Completions: `http://127.0.0.1:4000` on the serve
 | `POST /v1/documents` | Upload; answers `202` with the job ID |
 | `GET /v1/documents/{id}` | Progress and the state of every page |
 | `GET /v1/documents/{id}/events` | Progress as Server-Sent Events |
-| `GET /v1/documents/{id}/result` | The result, `format=json`, `text` or `markdown` |
+| `GET /v1/documents/{id}/result` | The result, `format=json`, `text`, `markdown` or `document.v1` |
 | `DELETE /v1/documents/{id}` | Cancel, delete the file and the results, and answer with the record of it |
 | `GET /v1/documents/{id}/deletion-record` | The [signed deletion record](#deletion-records) of a document that is gone |
 
@@ -106,8 +106,9 @@ curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KE
 | `model` | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` ([how to choose](ocr-models.md)) | `hybrid-ocr` |
 | `task` | `text`, `markdown`, `json`, `kv`; `apple-vision` reads `text` only and `pp-ocr` has no `kv`. For `pp-ocr` and `hybrid-ocr`, `markdown` and `json` assemble the recognised lines with the layout and table models | `text` |
 | `dpi` | Resolution PDF pages are rendered at, 72 to 300 | 200 |
+| `pages` | Read only these pages, for example `1-3,5`; they keep their numbers in the file. A page the file does not have makes the job `failed` | all |
 
-The answer is `202`, a `Location` header and the job:
+The answer is `202`, a `Location` header, `Retry-After` saying when to ask, and the job:
 
 ```json
 {"id": "doc_5785a2f700069d093cfe87c0", "object": "document", "status": "queued", "model": "hybrid-ocr",
@@ -146,6 +147,7 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 | `json` (default) | `status`, `error`, `pages[]` and the list of places to check, `review[]` |
 | `text` | Plain text, pages separated by a form feed `\f`; a failed page is empty |
 | `markdown` | A section per page, with notes on review and failures |
+| `document.v1` | The [common document format](document-format.md), the structure `/v1/ocr` answers with |
 
 `409` means the job is not finished, or nothing could be read at all (damaged file, too many pages); the message says which.
 
@@ -269,7 +271,7 @@ They can be changed in [the settings](configuration.md#settingsenv). Also:
 
 ## Errors
 
-The shape of Chat Completions: `{"error": {"message": "...", "type": "..."}}`.
+The shape is `{"error": {"message": "...", "type": "...", "code": "...", "retryable": false, "retry_after": null}}`; branch on `code` ([the codes](document-format.md#errors)).
 
 | Status | Meaning |
 | :--- | :--- |

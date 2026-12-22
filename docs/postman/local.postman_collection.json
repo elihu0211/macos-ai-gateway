@@ -234,6 +234,52 @@
      }
     }
    ]
+  },
+  {
+   "name": "OCR：直接選檔上傳（圖片或 PDF）",
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:8001/v1/ocr",
+    "header": [],
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "file",
+       "type": "file",
+       "src": []
+      },
+      {
+       "key": "model",
+       "value": "pp-ocr",
+       "type": "text"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "去識別化：直接選檔上傳",
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:8002/v1/redact",
+    "header": [],
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "file",
+       "type": "file",
+       "src": []
+      },
+      {
+       "key": "fill",
+       "value": "black",
+       "type": "text"
+      }
+     ]
+    }
+   }
   }
  ],
  "variable": [

@@ -58,6 +58,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
+| `OCR_SYNC_MAX_PAGES` | 5 | Most pages of a PDF or TIFF that `POST /v1/ocr` reads while the caller waits; longer files go to the Documents API |
 | `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
 | `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120; twice that with `OCR_COREML` on | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | The same for the full model, whether it runs on the CPU or the GPU |

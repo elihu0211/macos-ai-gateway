@@ -18,9 +18,12 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 
+from aigw import document as document_v1
+from aigw.images import media_type
+from aigw.queueing import Rejected
 from documents.identity import Caller, Gateway
 from documents.records import Signer, SigningError
-from documents.render import media_type
+from documents.render import parse_pages
 from documents.results import as_json, as_markdown, as_text, document
 from documents.scheduler import Scheduler
 from documents.store import COMPLETED, FAILED, IdempotencyConflict, NotDeleted, Store
@@ -116,6 +119,9 @@ class Deleted(BaseModel):
 class ErrorDetail(BaseModel):
     message: str
     type: str
+    code: str = Field(description="Does not change between releases; branch on it, not on the message")
+    retryable: bool
+    retry_after: int | None = Field(description="Seconds, when the answer also has Retry-After")
 
 
 class Error(BaseModel):
@@ -189,13 +195,16 @@ def save(source: BinaryIO, folder: Path, limit: int) -> tuple[Path, int, str, st
 
 
 @router.post("", status_code=202, response_model=Document, summary="Upload a document",
-             responses=errors(400, 401, 403, 413, 415, 422, 429, 503))
+             responses={202: {"headers": {"Retry-After": {
+                 "description": "Seconds to wait before asking how far it is", "schema": {"type": "integer"}}}},
+                 **errors(400, 401, 403, 413, 415, 422, 429, 503)})
 async def create_document(
     response: Response,
     file: UploadFile = File(description="PDF, PNG, JPEG, TIFF, WebP or BMP"),
     model: Model = Form("hybrid-ocr"),
     task: Task = Form("text", description="apple-vision reads text only; kv needs hybrid-ocr or sikadeer-ocr"),
     dpi: int = Form(200, ge=72, le=300, description="Resolution PDF pages are rendered at"),
+    pages: str | None = Form(None, max_length=1000, description='Pages to read, such as "1-3,5"; omitted: all'),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key", min_length=1, max_length=255),
     caller: Caller = Depends(current_caller),
     documents: Documents = Depends(service),
@@ -205,12 +214,18 @@ async def create_document(
         raise HTTPException(400, f"{model} cannot do task {task}; use hybrid-ocr or sikadeer-ocr")
     if not caller.may_use(model):
         raise HTTPException(403, f"this key may not use {model}")
+    if pages is not None:
+        try:
+            parse_pages(pages)  # whether the file has these pages is known once it has been opened
+        except Rejected as error:
+            raise HTTPException(error.status, error.message) from error
     reason = documents.unavailable(model, task)
     if reason:
         raise HTTPException(503, reason)
     store = documents.store
     upload, size, sha, kind = await asyncio.to_thread(save, file.file, store.incoming, documents.max_bytes)
-    fingerprint = hashlib.sha256(f"{sha}:{model}:{task}:{dpi}".encode()).hexdigest()
+    asked = f"{sha}:{model}:{task}:{dpi}" + ("" if pages is None else f":{pages}")
+    fingerprint = hashlib.sha256(asked.encode()).hexdigest()
     try:
         # a replay is answered even when the caller is at the limit: it adds no work
         job = store.replay(caller.owner, idempotency_key, fingerprint) if idempotency_key else None
@@ -223,7 +238,7 @@ async def create_document(
             job, created = store.create(caller.owner, upload, lane=lane, model=model, task=task, dpi=dpi,
                                         filename=name, media_type=kind, size=size, sha256=sha,
                                         fingerprint=fingerprint,
-                                        idempotency_key=idempotency_key)
+                                        idempotency_key=idempotency_key, page_selection=pages)
     except IdempotencyConflict:
         raise HTTPException(422, "this Idempotency-Key was used for a different request") from None
     finally:
@@ -232,6 +247,8 @@ async def create_document(
     response.headers["Location"] = f"{PATH}/{job['id']}"
     if not created:
         response.headers["Idempotent-Replayed"] = "true"
+    if job["status"] not in (COMPLETED, FAILED):
+        response.headers["Retry-After"] = str(POLL_AFTER)
     return view(documents, job)
 
 
@@ -298,7 +315,7 @@ async def document_events(document_id: str, caller: Caller = Depends(current_cal
                              "content": {"text/plain": {"schema": {"type": "string"}},
                                          "text/markdown": {"schema": {"type": "string"}}}},
                        **errors(401, 403, 404, 409, 422, 503)})
-async def document_result(document_id: str, format: Literal["json", "text", "markdown"] = "json",
+async def document_result(document_id: str, format: Literal["json", "text", "markdown", "document.v1"] = "json",
                           caller: Caller = Depends(current_caller), documents: Documents = Depends(service)):
     job = find(documents, document_id, caller)
     if job["status"] not in (COMPLETED, FAILED):
@@ -310,6 +327,8 @@ async def document_result(document_id: str, format: Literal["json", "text", "mar
         return PlainTextResponse(as_text(pages))
     if format == "markdown":
         return PlainTextResponse(as_markdown(job, pages), media_type="text/markdown; charset=utf-8")
+    if format == "document.v1":
+        return JSONResponse(document_v1.of_job(job, pages))
     return JSONResponse(as_json(job, pages))
 
 

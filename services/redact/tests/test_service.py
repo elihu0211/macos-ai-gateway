@@ -105,7 +105,7 @@ class Structured(unittest.TestCase):
             {"text": "重 230", "marked": "重 ⟦230|280⟧", "status": "review", "confidence": 0.4, "bbox": [0, 0, 10, 10],
              "readings": {"pp_ocrv6": {"text": "重 230"}, "sikadeer_flash": {"text": "重 280"}}}],
                 "regions": [{"type": "text", "bbox": [0, 0, 20, 20]}]}
-        out = document.ocr(read, data_uri(), "text")
+        out = document.ocr([read], "image/png", b"x", "text")
         self.assertEqual(out["pages"][0]["text"], "重 230")
         self.assertEqual(out["pages"][0]["blocks"][0]["line_ids"], ["p1-l1"])
         self.assertEqual([a["text"] for a in out["review"][0]["alternatives"]], ["重 230", "重 280"])
@@ -113,7 +113,7 @@ class Structured(unittest.TestCase):
     def test_the_full_models_marks_become_review_entries(self):
         read = {"text": '{"fields": [{"key": "重量", "value": "⟦230|?⟧", "bbox": [0, 0, 999, 999]}]}',
                 "width": 100, "height": 50, "engine": "sikadeer-ocr", "stop": "cap"}
-        out = document.ocr(read, data_uri(), "kv")
+        out = document.ocr([read], "image/png", b"x", "kv")
         self.assertEqual(out["pages"][0]["fields"],
                          [{"key": "重量", "value": "230", "bbox": [0, 0, 100, 50], "review": True}])
         self.assertEqual(out["warnings"], [{"page": 1, "code": "truncated"}])
@@ -124,6 +124,46 @@ class Structured(unittest.TestCase):
         self.assertEqual(worker.RedactRequest(file="x", fill="#ffffff").chat().fill, "#ffffff")
         painted = redaction.paint(Image.new("RGB", (20, 20), "black"), [(2, 2, 10, 10)], "#ff8800")
         self.assertEqual(painted.getpixel((5, 5)), (255, 136, 0))
+
+
+class Uploaded(unittest.IsolatedAsyncioTestCase):
+    """POST /v1/redact with a multipart file instead of JSON."""
+
+    async def send(self, data: bytes, **fields: str) -> list[dict]:
+        parts = [f'--x\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+                 for name, value in fields.items()]
+        parts.append(b'--x\r\nContent-Disposition: form-data; name="file"; filename="a"\r\n\r\n' + data
+                     + b"\r\n--x--\r\n")
+        body = b"".join(parts)
+
+        async def receive() -> dict:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        headers = [(b"content-type", b"multipart/form-data; boundary=x"), (b"content-length", str(len(body)).encode())]
+        seen: list[dict] = []
+
+        async def answer(chat, request):
+            seen.append(chat.model_dump())
+            result = {"image": None, "pdf": None, "width": 1, "height": 1, "pages": None, "findings": [], "review": 0,
+                      "truncated": False}
+            return {"choices": [{"message": {"content": json.dumps(result)}}]}
+
+        with mock.patch.object(worker, "answer", answer):
+            await worker.redact_document(Request({"type": "http", "method": "POST", "headers": headers}, receive))
+        return seen
+
+    async def test_the_file_and_the_fields(self):
+        image = io.BytesIO()
+        Image.new("RGB", (4, 4), "white").save(image, "PNG")
+        chat = (await self.send(image.getvalue(), entities="tw_id, phone", dry_run="true", fill="#FFFFFF"))[0]
+        self.assertEqual((chat["entities"], chat["dry_run"], chat["fill"]), (["tw_id", "phone"], True, "#FFFFFF"))
+        url = chat["messages"][0]["content"][0]["image_url"]["url"]
+        self.assertTrue(url.startswith("data:image/png;base64,"))
+
+    async def test_what_is_not_a_picture_is_refused(self):
+        with self.assertRaises(HTTPException) as raised:
+            await self.send(b"PK\x03\x04")
+        self.assertEqual(raised.exception.status_code, 415)
 
 
 class Asked:

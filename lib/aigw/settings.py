@@ -112,6 +112,7 @@ class Ocr:
     ocr_max_body_mb: Positive
     ocr_body_budget_mb: Count
     ocr_max_megapixels: Positive
+    ocr_sync_max_pages: Positive
     ocr_languages: str
     ocr_config: Path | None
     ppocr_model_dir: Path | None
