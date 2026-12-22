@@ -95,11 +95,15 @@ install)
   esac
   [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
   check_settings
-  mkdir -p "$AGENT_DIR" "$LOG_DIR"
-  # The update job comes through here itself, and unloading it would kill the update halfway. While it runs
-  # it stays loaded as it is; a changed definition counts from the next install or login.
   keep=""
-  ! running update || keep=update
+  if [ -z "${UPDATE_RUNNING:-}" ]; then
+    take_lock
+  elif running update; then
+    # The update job came through here itself, and unloading it would kill the update halfway. It stays loaded
+    # as it is; a changed definition counts from the next install or login.
+    keep=update
+  fi
+  mkdir -p "$AGENT_DIR" "$LOG_DIR"
   # start from nothing, so that a removed service or a disabled proxy leaves no job behind
   remove_all "$keep"
   for name in $long_running $scheduled; do
@@ -113,6 +117,8 @@ uninstall)
   "" | --documents) ;;
   *) die "usage: scripts/service.sh uninstall [--documents]" ;;
   esac
+  # the update job first: one that is under way would install the others again
+  [ ! -f "$(plist update)" ] || unload update
   remove_all
   echo "Services removed; the database, secrets and backups stay."
   if [ "${2:-}" = --documents ]; then
@@ -126,6 +132,7 @@ uninstall)
 restart)
   # launchd would start a service that refuses its settings again and again
   check_settings
+  take_lock
   for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
   ;;
 status)

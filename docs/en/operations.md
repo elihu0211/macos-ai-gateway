@@ -53,7 +53,7 @@ By default a person runs the update: this machine holds keys and documents, so t
 
 The smoke test runs one real recognition per engine, so an update that starts but cannot recognize is rolled back too. Database migrations cannot be reversed. If the gateway misbehaves after going back, [restore](#restore-the-database) the backup taken just before the update.
 
-The service is down while applying, so pick a quiet time. Only one update runs at a time.
+The service is down while applying, so pick a quiet time. Only one update, `service.sh install` or `restart` runs at a time; a second one stops and says so.
 
 ## Automatic updates
 
@@ -133,7 +133,9 @@ The server only looks at the tag with the highest version. Names such as `v1.0.0
 | `CI has not passed`, `cannot read the CI result` | Not deployed; tried again the next day | Wait for CI, or fix it and release a new version |
 | `rolled back to` | Applying failed and the old version is back | Read `update.log`, fix it and release a new version |
 | `it failed before and is not tried again` | This tag failed once and is not retried | As above. If the machine was at fault, fix it, delete `var/release-attempt` and run `scripts/update.sh --release` |
-| `being applied`, `cut off while applying it` | It is being applied, or power or the login session ended halfway | If no update is running, finish with the commands in the message |
+| `git could not switch to` | git could not change the version; nothing was applied, and it is tried again the next day | Read what git says in `update.log` |
+| `being applied` | It is being applied, or power or the login session ended halfway | Wait for it to end. If no update is running, see the next row |
+| `was cut off, or going back failed` | The update ended halfway, or the server was still unhealthy after going back. Nothing has checked the version that runs now, and no release is deployed until you do | Finish with the commands in the message. If that version cannot be installed, first go back to the one before it, named in the message, with `git reset --keep` |
 
 ### Replace the signing key
 

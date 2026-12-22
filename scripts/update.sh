@@ -10,7 +10,9 @@ source "$(dirname "$0")/env.sh"
 # in it, whoever can push could add themselves.
 SIGNERS="$(dirname "$SETTINGS_FILE")/allowed_signers"
 RESULT="$ROOT/var/release-result"   # what the last --release run came to; service.sh status shows it
-ATTEMPT="$ROOT/var/release-attempt" # the release that was started and has not succeeded; not tried again
+# The release that was started and has not succeeded: "applying <tag> <id of the tag> <commit before it>" until the
+# server is known to work again, then "failed <tag> <id of the tag>"
+ATTEMPT="$ROOT/var/release-attempt"
 
 tag=""
 # failed until the run says otherwise: when a signal ends it, $? in the EXIT trap can still be 0
@@ -56,7 +58,13 @@ sys.exit(0 if results and all(result == "success" for result in results) else 1)
 
 # Sets `tag` and `new` to the newest release, or ends the run when there is nothing to deploy.
 pick_release() { # <deployed commit>
-  local ref
+  local ref state="" attempted="" id="" before=""
+  if [ -f "$ATTEMPT" ]; then
+    read -r state attempted id before <"$ATTEMPT" || true
+    # What runs now was never checked, so it is no version to go back to: no other release is tried either.
+    [ "$state" = failed ] ||
+      die "the update to ${attempted:-a release} was cut off, or going back failed, and nothing has checked the server since${before:+ (the version before it: ${before:0:7})}. Finish by hand: scripts/setup.sh && scripts/service.sh install && scripts/healthcheck.sh && rm var/release-attempt"
+  fi
   # A mirror of the remote's version tags, apart from this checkout's own: a tag moved or deleted there is
   # moved or deleted here, and one made here does not count.
   git fetch --quiet --no-tags --prune "$(remote_name)" '+refs/tags/v*:refs/releases/v*'
@@ -78,11 +86,8 @@ pick_release() { # <deployed commit>
   [ "$(git for-each-ref --format='%(tag)' "$ref")" = "$tag" ] || die "the signature belongs to a tag of another name"
   new="$(git rev-parse --verify "$ref^{commit}")"
 
-  if [ "$(git rev-parse "$ref")" = "$(cat "$ATTEMPT" 2>/dev/null)" ]; then
-    ! git merge-base --is-ancestor "$new" "$1" ||
-      die "an earlier run was cut off while applying it. Finish by hand: scripts/setup.sh && scripts/service.sh install && scripts/healthcheck.sh && rm var/release-attempt"
+  [ "$(git rev-parse "$ref")" != "$id" ] ||
     die "it failed before and is not tried again, see $LOG_DIR/update.log. Release a newer version, or remove var/release-attempt to retry"
-  fi
   if git merge-base --is-ancestor "$new" "$1"; then
     say "already up to date (${1:0:7})"
     exit 0
@@ -96,7 +101,9 @@ pick_release() { # <deployed commit>
 
 # 9>&-: a process that one of them leaves in the background must not keep the lock
 apply() {
-  "$ROOT/scripts/setup.sh" 9>&- && "$ROOT/scripts/service.sh" install 9>&- && "$ROOT/scripts/healthcheck.sh" 9>&-
+  "$ROOT/scripts/setup.sh" 9>&- &&
+    UPDATE_RUNNING=yes "$ROOT/scripts/service.sh" install 9>&- &&
+    "$ROOT/scripts/healthcheck.sh" 9>&-
 }
 
 # wrapped in a function: bash reads it whole before running, so pulling a new version of this file is safe
@@ -108,11 +115,7 @@ main() {
   *) die "usage: scripts/update.sh [--release]" ;;
   esac
   cd "$ROOT"
-  # held until this process ends, however it ends
-  mkdir -p var
-  exec 9>var/update.lock
-  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
-    die "another update is running"
+  take_lock
   if [ -n "$release" ]; then
     trap 'report "$verdict"' EXIT
     echo "== $(date '+%F %T')"
@@ -143,11 +146,14 @@ main() {
   "$ROOT/scripts/backup.sh" || die "no backup, so nothing was changed"
   if [ -n "$release" ]; then
     # written before anything changes, so that a power cut leaves a trace too
-    git rev-parse "refs/releases/$tag" >"$ATTEMPT"
+    echo "applying $tag $(git rev-parse "refs/releases/$tag") $old" >"$ATTEMPT"
     outcome="being applied"
     report unfinished
   fi
-  git merge --ff-only --quiet "$new"
+  if ! git merge --ff-only --quiet "$new"; then
+    [ -z "$release" ] || rm -f "$ATTEMPT"
+    die "git could not switch to ${new:0:7}, so it was not applied"
+  fi
   if apply; then
     rm -f "$ATTEMPT" "$RESULT"
     say "updated to ${new:0:7}"
@@ -156,6 +162,7 @@ main() {
   echo "apply failed, rolling back to ${old:0:7}" >&2
   git reset --quiet --keep "$old"
   apply || die "still unhealthy after rolling back, see $LOG_DIR"
+  [ -z "$release" ] || echo "failed $tag $(git rev-parse "refs/releases/$tag")" >"$ATTEMPT"
   die "rolled back to ${old:0:7}. If the new version migrated tables, restore the backup made above"
 }
 

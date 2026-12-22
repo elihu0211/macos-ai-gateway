@@ -2,6 +2,7 @@
 
 `launchctl` is a stub that keeps the loaded jobs in a folder, so nothing on this Mac is loaded or unloaded.
 """
+import fcntl
 import os
 import plistlib
 import shutil
@@ -61,12 +62,24 @@ class UpdateJob(unittest.TestCase):
         path.write_text(text)
         path.chmod(0o755)
 
-    def service(self, command):
+    def service(self, command, code=0, **extra):
         self.calls.write_text("")
-        done = subprocess.run(["bash", str(self.root / "scripts/service.sh"), command], env=self.env,
+        done = subprocess.run(["bash", str(self.root / "scripts/service.sh"), command], env={**self.env, **extra},
                               capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        return done.stdout
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def run_the_job(self):
+        """The update job holds the lock while it runs, and ends when the returned file is closed."""
+        (self.jobs / f"{PREFIX}update").write_text("123")
+        lock = (self.root / "var/update.lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lock
+
+    def end_the_job(self, lock):
+        (self.jobs / f"{PREFIX}update").write_text("")
+        lock.close()
 
     def loaded(self):
         return sorted(path.name.removeprefix(PREFIX) for path in self.jobs.iterdir())
@@ -93,38 +106,56 @@ class UpdateJob(unittest.TestCase):
         backup = plistlib.loads((self.agents / f"{PREFIX}backup.plist").read_bytes())
         self.assertEqual((backup["StartCalendarInterval"], len(backup["ProgramArguments"])), ({"Hour": 3, "Minute": 30}, 2))
 
-    def test_an_install_while_it_runs_reloads_everything_else(self):
+    def test_its_own_install_reloads_everything_else(self):
         self.settings.write_text("AUTO_UPDATE=true\n")
         self.service("install")
-        (self.jobs / f"{PREFIX}update").write_text("123")
+        lock = self.run_the_job()
         self.plist().write_text("the definition of the version before")
-        self.service("install")
+        self.service("install", UPDATE_RUNNING="yes")
         calls = self.calls.read_text().splitlines()
         self.assertEqual(sorted(calls), [f"{verb} {name}" for verb in ("bootout", "bootstrap") for name in OTHERS])
         self.assertEqual(plistlib.loads(self.plist().read_bytes())["Label"], f"{PREFIX}update")
         # and once it has ended, an install reloads it as well
-        (self.jobs / f"{PREFIX}update").write_text("")
+        self.end_the_job(lock)
         self.service("install")
         self.assertIn("bootout update\n", self.calls.read_text())
         self.assertIn("bootstrap update\n", self.calls.read_text())
+
+    def test_an_update_by_hand_reloads_the_job_too(self):
+        self.settings.write_text("AUTO_UPDATE=true\n")
+        self.service("install", UPDATE_RUNNING="yes")
+        self.assertEqual(self.loaded(), [*OTHERS, "update"])
+        self.service("install", UPDATE_RUNNING="yes")
+        self.assertIn("bootstrap update\n", self.calls.read_text())
+
+    def test_nobody_else_installs_or_restarts_while_it_runs(self):
+        self.settings.write_text("AUTO_UPDATE=true\n")
+        self.service("install")
+        self.run_the_job()
+        for command in ("install", "restart"):
+            with self.subTest(command=command):
+                self.assertIn("an update or an install is running", self.service(command, code=1))
+                self.assertEqual(self.calls.read_text(), "")
 
     def test_goes_when_the_setting_goes(self):
         self.settings.write_text("AUTO_UPDATE=true\n")
         self.service("install")
         self.settings.write_text("")
-        # switched off while it runs: it finishes, and the next install removes it
-        (self.jobs / f"{PREFIX}update").write_text("123")
-        self.service("install")
+        # switched off while it runs: it finishes, and the install by hand that the manual asks for removes it
+        lock = self.run_the_job()
+        self.service("install", UPDATE_RUNNING="yes")
         self.assertEqual(self.loaded(), [*OTHERS, "update"])
-        (self.jobs / f"{PREFIX}update").write_text("")
+        self.service("install", code=1)
+        self.end_the_job(lock)
         self.service("install")
         self.assertEqual((self.loaded(), self.plist().exists()), (OTHERS, False))
 
-    def test_uninstall_removes_it_even_while_it_runs(self):
+    def test_uninstall_ends_it_before_it_can_install_the_others_again(self):
         self.settings.write_text("AUTO_UPDATE=true\n")
         self.service("install")
-        (self.jobs / f"{PREFIX}update").write_text("123")
+        self.run_the_job()
         self.service("uninstall")
+        self.assertTrue(self.calls.read_text().startswith("bootout update\n"), self.calls.read_text())
         self.assertEqual((self.loaded(), list(self.agents.iterdir())), ([], []))
 
     def test_status_shows_how_the_last_run_ended(self):
