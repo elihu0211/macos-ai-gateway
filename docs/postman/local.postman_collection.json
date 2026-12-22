@@ -21,29 +21,6 @@
    }
   },
   {
-   "name": "OCR：直接選檔上傳（圖片或 PDF）",
-   "request": {
-    "method": "POST",
-    "url": "http://127.0.0.1:8001/v1/ocr",
-    "header": [],
-    "body": {
-     "mode": "formdata",
-     "formdata": [
-      {
-       "key": "file",
-       "type": "file",
-       "src": []
-      },
-      {
-       "key": "model",
-       "value": "pp-ocr",
-       "type": "text"
-      }
-     ]
-    }
-   }
-  },
-  {
    "name": "OCR 結構化",
    "request": {
     "method": "POST",
@@ -154,6 +131,134 @@
    }
   },
   {
+   "name": "文件 API（經閘道，需要金鑰）",
+   "description": "先啟動 services/ocr/run.sh 與 gateway/run.sh，用 scripts/documents-key.sh 建金鑰，填進集合變數 api_key 的目前值。依序送出；上傳成功後 document_id 會自動填入。2 重送到 status 變成 completed 或 failed 再取結果。說明：docs/zh-TW/documents-api.md",
+   "auth": {
+    "type": "bearer",
+    "bearer": [
+     {
+      "key": "token",
+      "value": "{{api_key}}",
+      "type": "string"
+     }
+    ]
+   },
+   "item": [
+    {
+     "name": "1. 上傳（在 Body 選檔案）",
+     "request": {
+      "method": "POST",
+      "url": "{{gateway}}/v1/documents",
+      "header": [],
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "file",
+         "type": "file",
+         "src": []
+        },
+        {
+         "key": "model",
+         "type": "text",
+         "value": "pp-ocr"
+        },
+        {
+         "key": "task",
+         "type": "text",
+         "value": "text"
+        }
+       ]
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "if (pm.response.code === 202) {",
+         "    pm.collectionVariables.set(\"document_id\", pm.response.json().id);",
+         "}"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "2. 看進度",
+     "request": {
+      "method": "GET",
+      "url": "{{gateway}}/v1/documents/{{document_id}}",
+      "header": []
+     }
+    },
+    {
+     "name": "3. 取結果：JSON",
+     "request": {
+      "method": "GET",
+      "url": "{{gateway}}/v1/documents/{{document_id}}/result?format=json",
+      "header": []
+     }
+    },
+    {
+     "name": "3. 取結果：純文字",
+     "request": {
+      "method": "GET",
+      "url": "{{gateway}}/v1/documents/{{document_id}}/result?format=text",
+      "header": []
+     }
+    },
+    {
+     "name": "3. 取結果：Markdown",
+     "request": {
+      "method": "GET",
+      "url": "{{gateway}}/v1/documents/{{document_id}}/result?format=markdown",
+      "header": []
+     }
+    },
+    {
+     "name": "4. 刪除",
+     "request": {
+      "method": "DELETE",
+      "url": "{{gateway}}/v1/documents/{{document_id}}",
+      "header": []
+     }
+    },
+    {
+     "name": "5. 刪除紀錄",
+     "request": {
+      "method": "GET",
+      "url": "{{gateway}}/v1/documents/{{document_id}}/deletion-record",
+      "header": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "OCR：直接選檔上傳（圖片或 PDF）",
+   "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:8001/v1/ocr",
+    "header": [],
+    "body": {
+     "mode": "formdata",
+     "formdata": [
+      {
+       "key": "file",
+       "type": "file",
+       "src": []
+      },
+      {
+       "key": "model",
+       "value": "pp-ocr",
+       "type": "text"
+      }
+     ]
+    }
+   }
+  },
+  {
    "name": "去識別化：直接選檔上傳",
    "request": {
     "method": "POST",
@@ -175,6 +280,20 @@
      ]
     }
    }
+  }
+ ],
+ "variable": [
+  {
+   "key": "gateway",
+   "value": "http://127.0.0.1:4000"
+  },
+  {
+   "key": "api_key",
+   "value": ""
+  },
+  {
+   "key": "document_id",
+   "value": ""
   }
  ]
 }

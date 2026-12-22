@@ -15,6 +15,65 @@ The address is the one of Chat Completions: `http://127.0.0.1:4000` on the serve
 | `DELETE /v1/documents/{id}` | Cancel, delete the file and the results, and answer with the record of it |
 | `GET /v1/documents/{id}/deletion-record` | The [signed deletion record](#deletion-records) of a document that is gone |
 
+## One run from start to end
+
+Takes `samples/hello.png` from this repo from upload to deletion. You need the environment of [Getting started](getting-started.md); run every command in the repo root.
+
+**1. Start the services**, one terminal each:
+
+```bash
+services/ocr/run.sh
+```
+
+```bash
+gateway/run.sh
+```
+
+**2. In a third terminal, make a key** (what this does is in [the next section](#1-let-a-key-use-the-documents-api)) and put the printed value in an environment variable. Run the rest in this same terminal:
+
+```bash
+scripts/documents-key.sh new my-app alice
+```
+
+```bash
+export OCR_API_KEY=sk-the-key-just-printed
+```
+
+**3. Upload**, keeping the job ID:
+
+```bash
+ID=$(curl -sS http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KEY" -F file=@samples/hello.png -F model=pp-ocr | plutil -extract id raw -o - -) && echo "$ID"
+```
+
+**4. Wait until it is done.** It stops at `completed` or `failed`; anything else, or an error, is most often the key or a service, see [Errors](#errors):
+
+```bash
+while :; do
+  STATUS=$(curl -sS http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY" | plutil -extract status raw -o - -)
+  echo "$STATUS"
+  case "$STATUS" in queued | processing) sleep 2 ;; *) break ;; esac
+done
+```
+
+**5. Fetch the result:**
+
+```bash
+curl -sS "http://127.0.0.1:4000/v1/documents/$ID/result?format=text" -H "Authorization: Bearer $OCR_API_KEY"
+```
+
+With `format=json` (the default) the answer has this shape; the content is illustrative and only some fields are shown:
+
+```json
+{"id": "doc_…", "object": "document.result", "status": "completed", "model": "pp-ocr", "task": "text",
+ "error": null, "pages": [{"page": 1, "status": "completed", "text": "Delivery note No.2026-1219\n…"}], "review": []}
+```
+
+**6. Delete.** Without this, the results are deleted by themselves after 24 hours:
+
+```bash
+curl -sS -X DELETE http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY"
+```
+
 ## 1. Let a key use the documents API
 
 An ordinary virtual key cannot: its `allowed_routes` must list the document paths. Make a new key on the server (printed once):

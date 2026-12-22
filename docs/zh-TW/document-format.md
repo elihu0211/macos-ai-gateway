@@ -25,7 +25,7 @@
 {"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
 ```
 
-可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑。
+可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑；其中的[文件 API](documents-api.md) 請求另外需要閘道與金鑰。
 
 兩個端點也收 `multipart/form-data`：`file` 欄位直接選檔，其他欄位同上；`redact` 的 `entities` 與 `visual` 可以重複給，或用逗號分隔。
 
