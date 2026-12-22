@@ -61,6 +61,7 @@ class Store:
         for path in (self.folder, self.files, self.incoming):
             path.mkdir(parents=True, exist_ok=True)
             path.chmod(0o700)
+        self.leftovers: list[Path] = []  # half uploads of an earlier run
         self.lock = threading.RLock()
         self.db = sqlite3.connect(self.folder / "documents.db", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -187,6 +188,17 @@ class Store:
                 if folder.is_dir() and folder.name not in needed:
                     self._discard(folder.name)
 
+    def _discard_leftovers(self) -> None:
+        """By name, not all of incoming/: an upload may be arriving there now."""
+        kept = []
+        for path in self.leftovers:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                log.error("half an upload, %s, could not be deleted: %s", path.name, error.strerror)
+                kept.append(path)
+        self.leftovers = kept
+
     # what the scheduler does
 
     def claim(self, lane: str) -> tuple[str, dict, int | None] | None:
@@ -295,17 +307,19 @@ class Store:
         self._discard(job_id)
 
     def recover(self) -> None:
-        """After a restart: whatever was in progress is waiting again, and stray files are removed."""
+        """After a restart: whatever was in progress is waiting again, and stray files are removed. One that cannot
+        be deleted does not keep the service from starting."""
         with self.lock, self.db:
             self.db.execute("update pages set status = 'pending' where status = 'processing'")
             self.db.execute("update jobs set status = 'queued' where status = 'processing' and pages is null")
         self._discard_unneeded()
-        for leftover in self.incoming.iterdir():
-            leftover.unlink(missing_ok=True)
+        self.leftovers = list(self.incoming.iterdir())
+        self._discard_leftovers()
 
     def expire(self) -> list[str]:
         expired = [row["id"] for row in self._all("select id from jobs where expires <= ?", self.clock())]
         for job_id in expired:
             self._remove(job_id)
         self._discard_unneeded()
+        self._discard_leftovers()
         return expired
