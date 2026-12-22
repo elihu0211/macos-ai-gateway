@@ -1,14 +1,41 @@
 #!/bin/bash
 # Deploy with git as the source of truth: pull a commit whose CI passed, back up, apply, check, and
-# roll back on failure. Run by a person on the server.
+# roll back on failure.
+# Usage: scripts/update.sh             the newest commit of the branch; run by a person on the server
+#        scripts/update.sh --release   the newest version tag (v1.2.3), only if someone trusted signed it;
+#                                      what the `update` launchd job runs (AUTO_UPDATE in settings.env)
 source "$(dirname "$0")/env.sh"
+
+# Who may sign a release, in ssh-keygen's allowed signers format. The list stays out of the repository:
+# in it, whoever can push could add themselves.
+SIGNERS="$(dirname "$SETTINGS_FILE")/allowed_signers"
+RESULT="$ROOT/var/release-result"   # what the last --release run came to; service.sh status shows it
+ATTEMPT="$ROOT/var/release-attempt" # the release that was started and has not succeeded; not tried again
+
+tag=""
+# failed until the run says otherwise: when a signal ends it, $? in the EXIT trap can still be 0
+verdict=failed
+outcome="stopped, see $LOG_DIR/update.log"
+say() { # how a run that went well ends
+  verdict=ok
+  outcome="$*"
+  echo "$*"
+}
+die() {
+  outcome="$*"
+  echo "error: $*" >&2
+  exit 1
+}
+report() { echo "$1 $(date '+%F %T') ${tag:+$tag: }$outcome" >"$RESULT"; }
+
+remote_name() { git config "branch.$(git symbolic-ref --short HEAD).remote"; }
 
 # Only a commit whose `ci` job passed on GitHub Actions is deployed (.github/workflows/ci.yml).
 # The repository is public, so asking needs no token. REQUIRE_CI=false skips the question.
 verified() { # <commit>
   [ "$REQUIRE_CI" = true ] || return 0
   local remote url slug runs
-  remote="$(git config "branch.$(git symbolic-ref --short HEAD).remote")"
+  remote="$(remote_name)"
   url="$(git config "remote.$remote.url")"
   case "$url" in
   https://github.com/* | git@github.com:* | ssh://git@github.com/*) ;;
@@ -27,21 +54,83 @@ sys.exit(0 if results and all(result == "success" for result in results) else 1)
     die "CI has not passed for ${1:0:7} (still running, failed or never ran): https://github.com/$slug/commits"
 }
 
+# Sets `tag` and `new` to the newest release, or ends the run when there is nothing to deploy.
+pick_release() { # <deployed commit>
+  local ref
+  # A mirror of the remote's version tags, apart from this checkout's own: a tag moved or deleted there is
+  # moved or deleted here, and one made here does not count.
+  git fetch --quiet --no-tags --prune "$(remote_name)" '+refs/tags/v*:refs/releases/v*'
+  git fetch --quiet --no-tags
+  tag="$(git for-each-ref --sort=version:refname --format='%(refname:lstrip=2)' refs/releases |
+    { grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' || true; } | tail -n 1)"
+  if [ -z "$tag" ]; then
+    say "no release yet"
+    exit 0
+  fi
+  ref="refs/releases/$tag"
+
+  # The signature comes first, so that an unsigned tag is reported even when it would change nothing.
+  [ -s "$SIGNERS" ] || die "nobody is trusted to sign releases: $SIGNERS is missing or empty"
+  # Only SSH signatures: git would also accept a PGP one from any key in this user's keyring.
+  git -c gpg.program=false -c gpg.x509.program=false -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-tag "$ref" ||
+    die "not signed by anyone in $SIGNERS"
+  # A signed tag can be pushed again under another name; the name inside is the one that was signed.
+  [ "$(git for-each-ref --format='%(tag)' "$ref")" = "$tag" ] || die "the signature belongs to a tag of another name"
+  new="$(git rev-parse --verify "$ref^{commit}")"
+
+  if [ "$(git rev-parse "$ref")" = "$(cat "$ATTEMPT" 2>/dev/null)" ]; then
+    ! git merge-base --is-ancestor "$new" "$1" ||
+      die "an earlier run was cut off while applying it. Finish by hand: scripts/setup.sh && scripts/service.sh install && scripts/healthcheck.sh && rm var/release-attempt"
+    die "it failed before and is not tried again, see $LOG_DIR/update.log. Release a newer version, or remove var/release-attempt to retry"
+  fi
+  if git merge-base --is-ancestor "$new" "$1"; then
+    say "already up to date (${1:0:7})"
+    exit 0
+  fi
+  git merge-base --is-ancestor "$1" "$new" || die "${new:0:7} does not descend from the deployed ${1:0:7}"
+  # On a pull request `ci` only lints. All of it runs for what lands on the branch itself: its first parents.
+  [ -n "$(git rev-list --first-parent '@{upstream}' | grep -x "$new")" ] ||
+    die "${new:0:7} did not land on $(git rev-parse --abbrev-ref '@{upstream}') itself, so CI has not run all its jobs for it"
+  echo "newest release: $tag (${new:0:7})"
+}
+
+# 9>&-: a process that one of them leaves in the background must not keep the lock
 apply() {
-  "$ROOT/scripts/setup.sh" && "$ROOT/scripts/service.sh" install && "$ROOT/scripts/healthcheck.sh"
+  "$ROOT/scripts/setup.sh" 9>&- && "$ROOT/scripts/service.sh" install 9>&- && "$ROOT/scripts/healthcheck.sh" 9>&-
 }
 
 # wrapped in a function: bash reads it whole before running, so pulling a new version of this file is safe
 main() {
+  local release=""
+  case "$*" in
+  "") ;;
+  --release) release=yes ;;
+  *) die "usage: scripts/update.sh [--release]" ;;
+  esac
   cd "$ROOT"
+  # held until this process ends, however it ends
+  mkdir -p var
+  exec 9>var/update.lock
+  python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
+    die "another update is running"
+  if [ -n "$release" ]; then
+    trap 'report "$verdict"' EXIT
+    echo "== $(date '+%F %T')"
+  fi
   [ -z "$(git status --porcelain)" ] ||
     die "the checkout has local changes. Put machine settings in settings.env and commit everything else"
   # first of all: REQUIRE_CI is read below, and install would refuse a bad setting only after the update was applied
   check_settings
+  # false is for a person who looked; nobody looks at a scheduled run
+  [ -z "$release" ] || REQUIRE_CI=true
   local old new
   old="$(git rev-parse HEAD)"
-  git fetch --quiet
-  new="$(git rev-parse '@{upstream}')"
+  if [ -n "$release" ]; then
+    pick_release "$old"
+  else
+    git fetch --quiet
+    new="$(git rev-parse '@{upstream}')"
+  fi
   if [ "$old" = "$new" ]; then
     echo "already up to date (${old:0:7})"
     return
@@ -51,10 +140,17 @@ main() {
 
   echo "applying:"
   git --no-pager log --oneline "$old..$new"
-  "$ROOT/scripts/backup.sh"
+  "$ROOT/scripts/backup.sh" || die "no backup, so nothing was changed"
+  if [ -n "$release" ]; then
+    # written before anything changes, so that a power cut leaves a trace too
+    git rev-parse "refs/releases/$tag" >"$ATTEMPT"
+    outcome="being applied"
+    report unfinished
+  fi
   git merge --ff-only --quiet "$new"
   if apply; then
-    echo "updated to ${new:0:7}"
+    rm -f "$ATTEMPT" "$RESULT"
+    say "updated to ${new:0:7}"
     return
   fi
   echo "apply failed, rolling back to ${old:0:7}" >&2

@@ -49,18 +49,107 @@ flowchart LR
 
 Only a commit that passed the `ci` job of [CI](development.md#what-ci-does) is deployed: a version pushed a moment ago has to wait for its run, and a failed one leaves the server as it is. The question goes to GitHub's public API and needs no token. If GitHub is unreachable and you have to update, set `REQUIRE_CI=false` in `settings.env` and remove it afterwards.
 
-A person runs the update; nothing schedules it. This machine holds keys and documents, so the administrator decides when new code goes live.
+By default a person runs the update: this machine holds keys and documents, so the administrator decides when new code goes live. To have it applied at night, see [Automatic updates](#automatic-updates).
 
 The smoke test runs one real recognition per engine, so an update that starts but cannot recognize is rolled back too. Database migrations cannot be reversed. If the gateway misbehaves after going back, [restore](#restore-the-database) the backup taken just before the update.
 
-The service is down while applying, so pick a quiet time.
+The service is down while applying, so pick a quiet time. Only one update runs at a time.
+
+## Automatic updates
+
+Optional and off by default. Once on, the server looks at the newest version tag (named like `v1.2.3`) every day at 04:30. It deploys the tag only when all three hold, and otherwise stays as it is and records why:
+
+- The tag has an SSH signature from a key listed in `allowed_signers` on the server. The list is not in the repository, so someone who can push cannot change it.
+- It points to a commit on `main` whose CI passed there; the `ci` of a pull request only runs `lint` and is not enough. `REQUIRE_CI=false` does not count here.
+- That commit descends from the running version.
+
+Commits pushed to `main` without a tag are not deployed. The backup, the smoke tests, the rollback and the downtime are the same as with `update.sh`.
+
+### Turn it on
+
+1. On a development machine, make a key that only signs releases, and give it a passphrase. Whoever can use this private key can run code on the server: keep it off the server and GitHub, and do not reuse the key you push with.
+
+```bash
+ssh-keygen -t ed25519 -C "macos-ai-gateway release" -f ~/.ssh/aigw_release
+```
+
+2. On the server, add the public key (`~/.ssh/aigw_release.pub` on the development machine) to the list, one key per line:
+
+```bash
+echo 'release namespaces="git" ssh-ed25519 PUBLIC_KEY' >> "$HOME/Library/Application Support/macos-ai-gateway/allowed_signers"
+```
+
+3. Turn it on and reinstall the services, which interrupts them briefly:
+
+```bash
+echo 'AUTO_UPDATE=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+```
+
+```bash
+scripts/service.sh install
+```
+
+To run the same checks and deployment without waiting for the night:
+
+```bash
+scripts/update.sh --release
+```
+
+To turn it off, delete the `AUTO_UPDATE` line and run `scripts/service.sh install` again.
+
+### Release a version
+
+Work in the project folder on the development machine. The first time, name the signing key:
+
+```bash
+git config gpg.format ssh && git config user.signingKey ~/.ssh/aigw_release
+```
+
+Once the pull request is merged and CI passed on `main`, sign a tag on the newest commit of `main` and push it:
+
+```bash
+git switch main && git pull --ff-only
+```
+
+```bash
+git tag -s v1.0.0 -m "v1.0.0"
+```
+
+```bash
+git push origin v1.0.0
+```
+
+The server only looks at the tag with the highest version. Names such as `v1.0.0-rc1` or `client-v0.1.0` do not count. A `v*` tag cannot be moved or deleted once it is pushed; to correct a mistake, release the next version number.
+
+### See the result
+
+`last automatic update` in `scripts/service.sh status` is the result of the latest run; the whole run is in `~/Library/Logs/macos-ai-gateway/update.log`. A failure sends no notice, so look for it.
+
+| Message | Meaning | What to do |
+| :--- | :--- | :--- |
+| `updated to`, `already up to date`, `no release yet` | All is well | Nothing |
+| `not signed by anyone in …` | The newest tag has no trusted signature and was not deployed | Find out who pushed it; if you forgot to sign, release the next version number |
+| `did not land on origin/main itself` | The tag is on a commit of a branch, for which CI did not run in full | Release the next version number from a commit of `main` |
+| `CI has not passed`, `cannot read the CI result` | Not deployed; tried again the next day | Wait for CI, or fix it and release a new version |
+| `rolled back to` | Applying failed and the old version is back | Read `update.log`, fix it and release a new version |
+| `it failed before and is not tried again` | This tag failed once and is not retried | As above. If the machine was at fault, fix it, delete `var/release-attempt` and run `scripts/update.sh --release` |
+| `being applied`, `cut off while applying it` | It is being applied, or power or the login session ended halfway | If no update is running, finish with the commands in the message |
+
+### Replace the signing key
+
+The list is read on every run, so a change needs no restart.
+
+- **Routine change:** add the new public key to `allowed_signers`, sign the next version with the new key, and delete the old line once that version is deployed.
+- **Leaked key:** delete its line at once, then use the `Good "git" signature` lines in `update.log` to check that you signed every version that was deployed. Until the new key signs the next version, the status shows `not signed by anyone in …`.
+
+Do not rely on `valid-before` to expire an old key: it is compared with the date in the tag, which whoever holds the key can set back (checked 2026-12).
 
 ## Change settings
 
 | What | Where |
 | :--- | :--- |
 | Concurrency, listen address and other machine settings | `~/Library/Application Support/macos-ai-gateway/settings.env`, then `scripts/service.sh restart` |
-| Model list, log retention and other shared settings | Change, commit and push from a development machine, then `scripts/update.sh` on the server |
+| Model list, log retention and other shared settings | Change, commit and push from a development machine, then `scripts/update.sh` on the server (or wait for the [automatic update](#automatic-updates)) |
 | Keys, users, budgets | Admin UI |
 
 Do not edit tracked files on the server; `update.sh` will refuse to run. The variables are listed in [Configuration](configuration.md#settingsenv).
