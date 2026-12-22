@@ -182,7 +182,7 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
 | | Caddy（內附） | Cloudflare Tunnel |
 | :--- | :--- | :--- |
 | 範圍 | 區網或 VPN | 網際網路，不必開埠 |
-| 憑證 | Caddy 自己的 CA，呼叫端要信任根憑證 | 公開憑證，不用裝任何東西 |
+| 憑證 | Caddy 自己的 CA，呼叫端的程式要指定根憑證 | 公開憑證，不用裝任何東西 |
 | 資料路徑 | 留在自己的網路 | 經過 Cloudflare，並在那裡解密 |
 | 限制 | 自己定（32 MB） | Free、Pro 上傳 100 MB，125 秒內要回應（[Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，查證於 2026-12） |
 
@@ -202,11 +202,39 @@ mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOS
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-把 `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` 複製到每台呼叫端並設為信任。呼叫端用 `https://<名稱>.local/v1`。在伺服器上確認：
+在伺服器上確認：
 
 ```bash
 curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
 ```
+
+#### 交付根憑證
+
+呼叫端用 `https://<名稱>.local/v1`，靠 Caddy 的根憑證認出這台伺服器。根憑證不是秘密，但不能在途中被換掉，所以檔案和指紋要走**不同的管道**：
+
+1. 在伺服器上讀出指紋：
+
+```bash
+openssl x509 -in "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" -noout -fingerprint -sha256
+```
+
+2. 把 `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` 交給呼叫端，用什麼方式都可以。同一個資料夾的 `root.key` 是私鑰，不要交出去。
+3. 指紋另外給：寫進合約或交付文件、當面給，或打事先知道的電話號碼逐字核對。和檔案放在同一封信裡沒有用，能換掉檔案的人也能換掉指紋。
+4. 呼叫端對收到的檔案算一次，等號後面完全相同才使用：
+
+```bash
+openssl x509 -in root.crt -noout -fingerprint -sha256
+```
+
+5. 把檔案交給**程式**，不要裝進系統的信任區：[Python 客戶端](../../clients/python/README.md)用 `ca_file="root.crt"`，OpenAI SDK 用 `SSL_CERT_FILE=root.crt`。
+
+程式只信任這張根憑證時，企業防火牆的 SSL 檢查無法冒充伺服器：連線會失敗，內容不會外洩。這時請對方的 IT 把這台主機排除在解密之外。裝進系統信任區就沒有這層保護，因為企業自己的根憑證也在那裡；而且拿到 `root.key` 的人能對那台電腦冒充任何網站。
+
+macOS 內建的 `curl` 即使加了 `--cacert` 仍會接受系統信任的憑證（查證於 2026-12），上面的 `curl` 只能確認連得上，不能證明途中沒有被檢查。
+
+根憑證的效期是 10 年，只需要核對一次。伺服器憑證的效期只有 12 小時，續期時連金鑰一起換，不要拿它的指紋來核對。
+
+#### 上限與開放的路徑
 
 文件上傳的大小上限另計（51 MB）。金鑰要用[文件 API](documents-api.md) 需另外授權。
 
@@ -225,6 +253,8 @@ cd ~/macos-ai-gateway && scripts/service.sh restart
 ```
 
 呼叫端用 `https://你的主機名/v1`。端點現在任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。
+
+Cloudflare 會解開 TLS，看得到檔案、金鑰與結果。不能讓第三方看到的文件改走 VPN 加 Caddy，TLS 到這台 Mac 才解開。
 
 ## 11. 驗收
 

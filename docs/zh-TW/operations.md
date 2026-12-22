@@ -153,6 +153,11 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 3. 執行 `scripts/setup.sh`，複製舊機器的備份檔、`models/` 與 `settings.env`。
 4. 照[還原資料庫](#還原資料庫)匯入。虛擬金鑰、使用者與用量隨資料庫帶過去；`admin` 密碼是新機器產生的。
 
+用內附 Caddy 時，它的 CA 不在備份裡。新機器會自己產生一個，原本的呼叫端就全部連不上。二選一：
+
+- **沿用**：第一次執行 `scripts/service.sh install` 之前，把舊機器的 `~/Library/Application Support/Caddy/pki/` 整個用 SSH 複製到新機器的同一個位置，新機器確認可用後刪掉舊機器上的。裡面有 CA 的私鑰，不要經過雲端硬碟或 email。主機名不變，呼叫端就不用改。
+- **換新**：重新[交付根憑證](deploy-server.md#交付根憑證)與新的指紋。舊機器的私鑰可能外洩時一定要選這個。
+
 ## 升級相依
 
 在開發端做，見[開發](development.md#升級-litellm)；推送後伺服器只執行 `scripts/update.sh`。

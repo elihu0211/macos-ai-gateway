@@ -134,4 +134,4 @@
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
-| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，呼叫端要信任的根憑證 |
+| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，[交給呼叫端程式](deploy-server.md#交付根憑證)的根憑證 |

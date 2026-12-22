@@ -22,7 +22,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| Certificate error | The caller does not trust Caddy's root | Trust `root.crt` there, or set `SSL_CERT_FILE` for Python |
+| Certificate error, or `Untrusted` from the Python client | The program was not given Caddy's root, the server has a new authority, or a firewall on the way inspects TLS | [Give the root to the program](deploy-server.md#hand-out-the-root-certificate). If it has it, see on the caller who issued the certificate received (`openssl s_client -connect <name>.local:443 -servername <name>.local </dev/null 2>/dev/null \| openssl x509 -noout -issuer`): if that is the company's authority, ask IT to exclude this host from decryption. Never turn verification off |
 | 403 `Forbidden` on `/ui` through Caddy | Your address is not in `PROXY_ADMIN_RANGES` | Use an SSH tunnel to port 4000, or add the address |
 | 524 through Cloudflare | No answer within 125 seconds | Send smaller pages, lower concurrency, or call over the LAN |
 

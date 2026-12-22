@@ -22,7 +22,7 @@
 
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
-| 憑證錯誤 | 呼叫端沒有信任 Caddy 的根憑證 | 在該機器信任 `root.crt`；Python 可設 `SSL_CERT_FILE` |
+| 憑證錯誤，或 Python 客戶端的 `Untrusted` | 程式沒有拿到 Caddy 的根憑證、伺服器換了 CA，或途中有防火牆在做 SSL 檢查 | [把根憑證交給程式](deploy-server.md#交付根憑證)；已經給了就在呼叫端看收到的憑證是誰簽的（`openssl s_client -connect <名稱>.local:443 -servername <名稱>.local </dev/null 2>/dev/null \| openssl x509 -noout -issuer`），是企業的 CA 就請 IT 把這台主機排除在解密之外。不要關掉憑證驗證 |
 | 經 Caddy 開 `/ui` 得到 403 `Forbidden` | 你的位址不在 `PROXY_ADMIN_RANGES` | 用 SSH tunnel 連 4000 埠，或把位址加進去 |
 | 經 Cloudflare 得到 524 | 125 秒內沒有回應 | 送小一點的頁面、降併發，或改走區網 |
 
