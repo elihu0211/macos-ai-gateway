@@ -174,7 +174,9 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.reader.release.clear()
         _, _, job = await self.upload()
         stream = asyncio.create_task(self.call("GET", f"/v1/documents/{job['id']}/events"))
-        await asyncio.sleep(0.1)
+        async with asyncio.timeout(10):  # a stream that connects after the pages are read replays them first
+            while job["id"] not in self.scheduler.watchers:
+                await asyncio.sleep(0.01)
         self.reader.release.set()
         status, headers, text = await asyncio.wait_for(stream, 10)
         names = [line.removeprefix("event: ") for line in text.splitlines() if line.startswith("event: ")]
