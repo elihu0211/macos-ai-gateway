@@ -333,5 +333,6 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | Database | A dedicated non-superuser role; credentials stored in it are encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
 | Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
+| Outbound | The gateway fetches no price lists, announcements or templates and sends no telemetry (`gateway/run.sh`) |
 | Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

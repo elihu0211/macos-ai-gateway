@@ -2,7 +2,7 @@
 
 [English](../en/deploy-server.md) · **繁體中文**
 
-把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路與 Hugging Face 帳號（只用 `apple-vision` 可跳過步驟 6）。原理見[架構](architecture.md)，出錯看[故障排除](troubleshooting.md)。
+把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路、Hugging Face 帳號（只用 `apple-vision`、`pp-ocr` 可跳過步驟 6），磁碟建議留 10 GB 以上（權重約 3 GB，另有 Python 環境與資料庫備份）。原理見[架構](architecture.md)（[記憶體用量](architecture.md#記憶體按峰值配)也在那裡），出錯看[故障排除](troubleshooting.md)。
 
 指令在 zsh（macOS 預設）執行。除了步驟 1、2，都能透過 SSH 做。
 
@@ -119,7 +119,7 @@ cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -
 cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
 ```
 
-每一行都要是 `OK`。另一台已下載過的機器可直接複製 `models/sikadeer-ocr`。
+每一行都要是 `OK`。另一台已下載過的機器可直接複製 `models/sikadeer-ocr`。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
 
 ## 7. 裝成常駐服務
 
@@ -141,7 +141,7 @@ cd ~/macos-ai-gateway && scripts/healthcheck.sh
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr`、`gateway` 應為 `running`，OCR 健康狀態為 `"status":"ok"`，`fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
+`ocr`、`redact`、`gateway` 應為 `running`，`ocr` 與 `redact` 的健康狀態都是 `"status":"ok"`，OCR 的 `fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
@@ -165,15 +165,33 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。沒填上限的金鑰套用[預設值](configuration.md#閘道與存取)：同時 16 件、每分鐘 600 件。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
 
-## 9. 試打一張
+## 9. 試打三種呼叫
+
+另發一把測試用的金鑰，它能用所有模型與[文件 API](documents-api.md)。別名不能重複，重跑前先在管理介面刪掉舊的：
 
 ```bash
-cd ~/macos-ai-gateway && read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
+cd ~/macos-ai-gateway && OCR_API_KEY="$(scripts/documents-key.sh new acceptance)" && export OCR_API_KEY
 ```
 
+辨識一張影像，印出範例上的文字：
+
 ```bash
-uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
+cd ~/macos-ai-gateway && uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
 ```
+
+同一張影像改走文件 API（上傳、等結果、刪除），印出辨識結果：
+
+```bash
+cd ~/macos-ai-gateway && python3 services/ocr/examples/documents.py samples/hello.png
+```
+
+去識別化，印出一行 JSON 並寫出 `/tmp/redacted.png`。範例影像沒有個資，`found` 是空的：
+
+```bash
+cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
+```
+
+沒下載 SikaDeer 權重時，`client.py` 的模型改 `pp-ocr`，`documents.py` 加 `--model pp-ocr`。驗完在管理介面的 **Virtual Keys** 刪掉 `acceptance`。
 
 ## 10. 讓其他機器連入
 
@@ -295,6 +313,8 @@ mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOC
 cd ~/macos-ai-gateway && scripts/service.sh restart
 ```
 
+不要在 `settings.env` 設 LiteLLM 的 `PROXY_BASE_URL`：設了之後，經 SSH tunnel 登入管理介面會被導到對外網址。
+
 呼叫端用 `https://你的主機名/v1`。端點現在任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。
 
 Cloudflare 會解開 TLS，看得到檔案、金鑰與結果。不能讓第三方看到的文件改走 VPN 加 Caddy，TLS 到這台 Mac 才解開。
@@ -304,6 +324,7 @@ Cloudflare 會解開 TLS，看得到檔案、金鑰與結果。不能讓第三�
 | 檢查 | 通過條件 |
 | :--- | :--- |
 | 重開機後依步驟 2 的方案恢復 | `scripts/service.sh status` 每個服務都是 `running` |
+| 步驟 9 的三種呼叫 | 兩種辨識都印出文字，去識別化寫出影像 |
 | `scripts/backup.sh` | 印出備份檔路徑 |
 | 用自己的實際文件跑各模型 | 錯誤率可接受（[實測](ocr-evaluation.md)數字不代表你的文件） |
 | 有做步驟 10 時，從另一台機器呼叫 | `https://` 成功，`/ui` 被拒 |

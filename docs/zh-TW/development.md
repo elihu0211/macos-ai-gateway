@@ -141,7 +141,14 @@ CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在�
 
 ## 升級 LiteLLM
 
-1.82.7、1.82.8、1.107.0 是[惡意版本](https://github.com/advisories/GHSA-92x9-889m-jgmw)。先看[安全公告](https://github.com/BerriAI/litellm/security/advisories)（查證於 2026-12），改 `gateway/pyproject.toml` 的版本後重產鎖檔：
+1.82.7、1.82.8、1.107.0 是[惡意版本](https://github.com/advisories/GHSA-92x9-889m-jgmw)。2026-12 公告的兩個重大漏洞另外排除下列版本（查證於 2026-12）：
+
+| 版本 | 漏洞 |
+| :--- | :--- |
+| 低於 1.108.33、1.109.0–1.112.8、1.113.0–1.113.6、1.114.0 | [任何一把虛擬金鑰能讀到閘道的憑證](https://github.com/BerriAI/litellm/security/advisories/GHSA-6g5v-v6mm-qqfv) |
+| 低於 1.108.21、1.109.0–1.111.0 | [不需金鑰就能取得 `proxy_admin`](https://github.com/BerriAI/litellm/security/advisories/GHSA-pr9m-xfj5-j534) |
+
+清單會變，改版本前先看[安全公告](https://github.com/BerriAI/litellm/security/advisories)。改 `gateway/pyproject.toml` 的版本後重產鎖檔：
 
 ```bash
 uv lock --project gateway

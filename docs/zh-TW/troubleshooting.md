@@ -16,6 +16,8 @@
 | `error: PROXY_HOSTNAME is set but caddy is missing` | 沒裝 Caddy | `brew install caddy` |
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
+| 下載權重回 401 或 403，或出現 `SikaDeer-Flash-OCR was not downloaded` | 模型頁還沒同意條款，或 token 不能讀 gated repo | 照[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)同意條款、重建 token，再下載一次 |
+| 手動用 `pg_ctl` 啟動 PostgreSQL 失敗：`postmaster became multithreaded during startup` | 沒有有效的 locale | 用 `brew services start postgresql@18`（它會設 `LC_ALL`），或啟動前自己設 `LC_ALL` |
 | 在管理介面加模型出現 `Set 'STORE_MODEL_IN_DB='True'`，或以前加的模型不見了 | 模型只從 `gateway/config.yaml` 載入 | 不要照訊息設環境變數；[在開發端改這個檔案](operations.md#改設定)，再更新伺服器 |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
 | 設了 `OCR_COREML=true` 時，第一次啟動要一兩分鐘，這段時間送出的請求可能逾時 | Core ML 要把讀取器 A 的 6 個形狀編譯一次，macOS 快取是冷的時每個 6 到 12 秒；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試。一個請求最多等 300 秒，冒煙測試的也一樣，`HEALTH_TRIES` 改變不了：行程池還在載入時 `/health` 就已經回應。編譯好的形狀留在 `var/coreml`，再試一次會比較快，之後的啟動直接讀它 |
