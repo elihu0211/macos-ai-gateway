@@ -57,7 +57,7 @@ brew install uv postgresql@18 node
 brew services start postgresql@18
 ```
 
-Homebrew's PostgreSQL accepts local connections without a password (`trust`). On a machine others can log in to, require passwords: set one for yourself, store it in `~/.pgpass`, then change `trust` to `scram-sha-256` in `pg_hba.conf`. `setup.sh` reads `~/.pgpass`.
+Homebrew's PostgreSQL accepts local connections without a password (`trust`). On a machine others can log in to, require passwords: set one for yourself, store it in `~/.pgpass`, then change `trust` to `scram-sha-256` in `pg_hba.conf`. `setup.sh` reads `~/.pgpass`. `healthcheck.sh` tries to connect without a password and warns when it can.
 
 ```bash
 export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"

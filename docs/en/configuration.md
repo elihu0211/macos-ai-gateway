@@ -120,7 +120,7 @@ See the [Documents API](documents-api.md).
 | `scripts/service.sh restart` | Restarts the running jobs |
 | `scripts/service.sh uninstall` | Removes the LaunchAgents; with `--documents` also the uploads and results of the documents API |
 | `scripts/update.sh` | Pulls a commit that passed CI, backs up, applies, runs smoke tests, rolls back on failure |
-| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine; warns, without failing, when FileVault is off, Time Machine would copy the documents, or the Mac may sleep |
+| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine; warns, without failing, when FileVault is off, Time Machine would copy the documents, the Mac may sleep, or PostgreSQL asks no password |
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `scripts/update.sh --release` | Like `update.sh`, but deploys only the newest version tag, which needs a trusted signature; used by the `update` job |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |

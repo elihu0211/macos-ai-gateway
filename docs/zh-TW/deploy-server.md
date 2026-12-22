@@ -57,7 +57,7 @@ brew install uv postgresql@18 node
 brew services start postgresql@18
 ```
 
-Homebrew 的 PostgreSQL 預設本機連線不驗密碼（`trust`）。其他人也能登入的機器請改為要密碼：替自己設密碼、存進 `~/.pgpass`，再把 `pg_hba.conf` 的 `trust` 改成 `scram-sha-256`。`setup.sh` 會讀 `~/.pgpass`。
+Homebrew 的 PostgreSQL 預設本機連線不驗密碼（`trust`）。其他人也能登入的機器請改為要密碼：替自己設密碼、存進 `~/.pgpass`，再把 `pg_hba.conf` 的 `trust` 改成 `scram-sha-256`。`setup.sh` 會讀 `~/.pgpass`。`healthcheck.sh` 會實際試一次不帶密碼能否連入，能連就提出警告。
 
 ```bash
 export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
