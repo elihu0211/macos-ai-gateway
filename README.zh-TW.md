@@ -123,6 +123,7 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | [去識別化 API](docs/zh-TW/redact-api.md) | 參考 | 把影像與 PDF 上的個資擦掉：欄位、種類、結果與限制 |
 | [去識別化規格書](docs/zh-TW/redact-spec.md) | 說明 | `redact` 的範圍、需求、威脅模型、設計取捨與驗證 |
 | [OCR 規格書](docs/zh-TW/ocr-spec.md) | 說明 | OCR 必須做到什麼、API 照什麼設計、和主流服務比取捨了什麼、還缺什麼 |
+| [通用文件格式](docs/zh-TW/document-format.md) | 說明 | 提案，未實作：OCR、文件與去識別化共用的結果結構 |
 | [OCR 模型怎麼選](docs/zh-TW/ocr-models.md) | 說明 | 決定用哪個 OCR 引擎與它的限制 |
 | [OCR 實測](docs/zh-TW/ocr-evaluation.md) | 參考 | 各版面的錯誤率 |
 
