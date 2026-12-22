@@ -176,6 +176,28 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(headers.get_content_type(), "text/markdown")
         self.assertIn("## 第 2 頁", markdown)
 
+    async def test_retry_after_only_while_unfinished(self):
+        self.reader.release.clear()
+        _, headers, job = await self.upload()
+        self.assertIsNone(headers["Retry-After"])  # asked of GET only
+        path = f"/v1/documents/{job['id']}"
+        seen = set()
+        async with asyncio.timeout(10):
+            while "processing" not in seen:
+                _, headers, state = await self.call("GET", path)
+                self.assertEqual(headers["Retry-After"], str(api.POLL_AFTER), state["status"])
+                seen.add(state["status"])
+                await asyncio.sleep(0.01)
+        self.reader.release.set()
+        await self.finished(job["id"])
+        _, headers, state = await self.call("GET", path)
+        self.assertEqual((state["status"], headers["Retry-After"]), ("completed", None))
+        self.reader.pages = 9  # over the limit of 5: the document fails
+        _, _, job = await self.upload()
+        await self.finished(job["id"])
+        _, headers, state = await self.call("GET", f"/v1/documents/{job['id']}")
+        self.assertEqual((state["status"], headers["Retry-After"]), ("failed", None))
+
     async def test_events_replay_and_end(self):
         self.reader.release.clear()
         _, _, job = await self.upload()

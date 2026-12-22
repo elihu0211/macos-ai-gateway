@@ -29,6 +29,7 @@ Not done:
 | O9 | When it cannot keep up, it says no | Bounded queues and body memory answer `429`; documents also have a limit on unfinished jobs | `tests/test_queueing.py`, `services/ocr/tests/test_memory_limits.py` |
 | O10 | A bad file only affects its own job | Type from content, a pixel limit, PDFs parsed in a sandboxed process, a worker replaced on timeout or too much memory | `tests/test_pdf_sandbox.py`, `services/ocr/tests/test_image_formats.py` |
 | O11 | An off-the-shelf OpenAI client works | Chat Completions, with keys and routing by LiteLLM | CI's install job |
+| O12 | A result can be traced to the weights that read it | Results carry [`model_versions`](api.md#model-versions), taken from the files that were loaded | `services/ocr/tests/test_model_versions.py` |
 
 ## API design
 
@@ -70,13 +71,14 @@ A job that is still queued or processing can be deleted too, and is deleted when
 | Errors | OpenAI's `{"error": {…}}`; callers go by the status code | It is what the gateway passes on and SDKs parse; [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details is not used |
 | Coordinates | Pixels `[x0, y0, x1, y1]`, origin top left, with the page size; `kv` field boxes are relative, 0 to 999 | A box can be drawn straight on the image |
 | Confidence | 0 to 1 per line; not comparable between engines | Engines compute it differently; `apple-vision` has three levels only |
+| Model version | The first 12 hex digits of the SHA-256 of the weights file; for `apple-vision` the macOS version | No table of releases to keep up, and weights of your own never show as an official release |
 
 ### Asynchronous work and retries
 
 | Topic | Standard or mainstream | Here |
 | :--- | :--- | :--- |
 | Long-running work | `202` with a status URL, or an operation resource ([AIP-151](https://google.aip.dev/151)) | `202` with `Location`; the resource carries its own `status`, plus SSE |
-| Polling interval | The service suggests one (Azure advises at least 1 second) | None suggested |
+| Polling interval | The service suggests one (Azure advises at least 1 second) | `Retry-After: 2` on a `GET` of an unfinished job |
 | Idempotency key | `Idempotency-Key` of the [IETF draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) | The same header name |
 | Same key, same payload | The original result | The original job, with `Idempotent-Replayed: true` |
 | Same key, different payload | `422` | `422` |
@@ -98,7 +100,7 @@ The draft is not an RFC.
 | Completion notifications (Textract SNS) | SSE | No webhooks: the server would have to call out |
 | A handwriting flag (Azure `isHandwritten`, Textract `TextType`, Document AI `styleInfo`) | None | Gap |
 | Page selection (the `pages` kind of parameter in Vision, Document AI, Azure, Mistral) | None | Gap |
-| Choosing a version (Azure `api-version`, Document AI processor version, Vision `model`) | Path `/v1`, model versions fixed by the deployment | The answer does not carry the weights version: a gap |
+| Choosing a version (Azure `api-version`, Document AI processor version, Vision `model`) | Path `/v1`, model versions fixed by the deployment | No choosing; results carry `model_versions`, which tells what read them |
 
 ## Limits and failures
 
@@ -106,7 +108,7 @@ The values are in [Configuration](configuration.md#settingsenv), and what each g
 
 | Situation | Behaviour |
 | :--- | :--- |
-| Queue full, no memory for the body, too many unfinished documents | `429`. The service sends `Retry-After`; through the gateway it is renamed ([API](api.md#errors)) |
+| Queue full, no memory for the body, too many unfinished documents | `429`. The service sends `Retry-After`; on Chat Completions the gateway renames it ([API](api.md#errors)), on the Documents API it arrives as sent |
 | Something wrong with the request or the file | `400`, `413`, `415`, `422`; do not retry |
 | Model weights missing, a worker being replaced | `503` |
 | The third reading is unavailable, one image | The dual read is returned, disputed lines keep their marks, `decoder` says why |
@@ -146,10 +148,8 @@ None of these is done.
 
 | Decision | Suggestion | What it needs |
 | :--- | :--- | :--- |
-| Model version in the answer | Carry the weights version, so a result can be traced to what read it | Versions are already pinned in the download script; the response fields and docs change |
 | Versioning and deprecation policy | Within `/v1` only add fields, never change meaning; announce removal with `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) and `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) | Decide first how long an old version is kept |
 | Page selection in the Documents API | A `pages` field | Page splitting and the idempotency fingerprint change together |
-| Polling interval | `Retry-After` on a `GET` of an unfinished job | A small change |
 | Stable error codes | A fixed string in `error.code` | First check that the gateway passes it on |
 | Handwriting flag | Mark each line handwritten or printed | A classifier and evaluation data |
 | An evaluation set of real paperwork | Set the bar for release on your own documents | Samples with invented personal data, and their ground truth |

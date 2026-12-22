@@ -29,6 +29,7 @@
 | O9 | 忙不過來時明確拒絕 | 佇列與請求內文記憶體有上限，滿了回 `429`；文件另有件數上限 | `tests/test_queueing.py`、`services/ocr/tests/test_memory_limits.py` |
 | O10 | 壞檔案只影響它自己那一件 | 依內容認格式、限像素、PDF 在沙箱行程解析、逾時或記憶體超量就換掉工作行程 | `tests/test_pdf_sandbox.py`、`services/ocr/tests/test_image_formats.py` |
 | O11 | 現成的 OpenAI 客戶端能直接用 | Chat Completions，金鑰與路由交給 LiteLLM | CI 的 install 工作 |
+| O12 | 事後查得出結果是哪一版權重讀的 | 結果帶 [`model_versions`](api.md#模型版本)，值取自載入的檔案 | `services/ocr/tests/test_model_versions.py` |
 
 ## API 設計
 
@@ -70,13 +71,14 @@ stateDiagram-v2
 | 錯誤 | OpenAI 的 `{"error": {…}}`，呼叫端依狀態碼判斷 | 閘道只轉得出這個格式，SDK 也只認這個；沒有採用 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details |
 | 座標 | 像素 `[x0, y0, x1, y1]`，左上原點，附頁面寬高；`kv` 的欄位框是 0 到 999 的相對座標 | 直接能在影像上畫框 |
 | 信心值 | 每行 0 到 1；不同引擎不能互比 | 各引擎的算法不同，`apple-vision` 只有三檔 |
+| 模型版本 | 權重檔 SHA-256 的前 12 碼；`apple-vision` 是 macOS 版本 | 不用維護版本對照表，換成自己的權重也不會被報成官方版本 |
 
 ### 非同步與重送
 
 | 項目 | 標準或主流 | 本專案 |
 | :--- | :--- | :--- |
 | 長工作 | 回 `202` 加狀態網址，或回一個 operation 資源（[AIP-151](https://google.aip.dev/151)） | `202` 加 `Location`，資源本身帶 `status`，另有 SSE |
-| 輪詢間隔 | 服務給建議值（Azure 建議至少 1 秒） | 沒有給 |
+| 輪詢間隔 | 服務給建議值（Azure 建議至少 1 秒） | 工作還沒結束的 `GET` 回 `Retry-After: 2` |
 | 冪等鍵 | [IETF 草案](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)的 `Idempotency-Key` | 同名標頭 |
 | 同鍵、同內容 | 回原本的結果 | 回原工作，加 `Idempotent-Replayed: true` |
 | 同鍵、不同內容 | `422` | `422` |
@@ -98,7 +100,7 @@ stateDiagram-v2
 | 完成通知（Textract 的 SNS） | SSE | 不做 webhook：伺服器要能對外連線 |
 | 手寫旗標（Azure 的 `isHandwritten`、Textract 的 `TextType`、Document AI 的 `styleInfo`） | 沒有 | 缺口 |
 | 選頁（Vision、Document AI、Azure、Mistral 的 `pages` 類參數） | 沒有 | 缺口 |
-| 指定版本（Azure 的 `api-version`、Document AI 的 processor version、Vision 的 `model`） | 路徑 `/v1`，模型版本由部署固定 | 回應不帶權重版本，是缺口 |
+| 指定版本（Azure 的 `api-version`、Document AI 的 processor version、Vision 的 `model`） | 路徑 `/v1`，模型版本由部署固定 | 不能指定；結果帶 `model_versions`，查得出是哪一版讀的 |
 
 ## 上限與失敗
 
@@ -106,7 +108,7 @@ stateDiagram-v2
 
 | 情況 | 行為 |
 | :--- | :--- |
-| 佇列滿、放不下請求內文、未完成文件太多 | `429`。服務帶 `Retry-After`，經閘道會改名（[API](api.md#錯誤)） |
+| 佇列滿、放不下請求內文、未完成文件太多 | `429`。服務帶 `Retry-After`；Chat Completions 經閘道會改名（[API](api.md#錯誤)），文件 API 原樣到達 |
 | 請求或檔案有問題 | `400`、`413`、`415`、`422`，不要重試 |
 | 缺模型權重、工作行程被換掉 | `503` |
 | 第三讀不能用，單張影像 | 照回雙讀結果，爭議行保留標記，`decoder` 寫明原因 |
@@ -146,10 +148,8 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 
 | 決定 | 建議 | 需要什麼 |
 | :--- | :--- | :--- |
-| 回應帶模型版本 | 結果加權重版本，事後查得出是哪一版讀的 | 版本已在下載腳本固定；要改回應欄位與文件 |
 | 版本與淘汰政策 | `/v1` 內只加欄位、不改意義；淘汰時送 `Deprecation`（[RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)）與 `Sunset`（[RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)） | 先決定舊版支援多久 |
 | 文件 API 選頁 | 加 `pages` | 拆頁與冪等指紋要一起改 |
-| 輪詢間隔 | 進行中的 `GET` 回 `Retry-After` | 小改動 |
 | 固定的錯誤代碼 | `error.code` 給不變的字串 | 先確認閘道轉不轉得出來 |
 | 手寫旗標 | 每行標手寫或印刷 | 分類器與評測資料 |
 | 真實單據評測集 | 上線門檻用自己的文件量 | 虛構個資的樣本與標準答案 |

@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from pipeline.detector import cpu_session, infer, split_wide
+from pipeline.versions import version_of
 from recognizers.base import LineRead, banned_indices, frames_to_text
 
 BACKENDS = ("onnx", "torch")
@@ -67,6 +68,7 @@ class SikaDeerFlashReader:
         self.table = [""] + list(read_json(folder, "charset.json"))
         self.backend, self.height, self.max_ratio, self.batch = backend, height, max_ratio, batch
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
+        self.version = version_of(folder / ("onnx/flash.int8.onnx" if backend == "onnx" else "model.safetensors"))
         if backend == "onnx":
             # one thread per call and several calls at once scales better than splitting one small line
             self.session = cpu_session(folder / "onnx" / "flash.int8.onnx", 1)

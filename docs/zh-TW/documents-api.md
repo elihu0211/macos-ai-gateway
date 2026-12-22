@@ -74,7 +74,7 @@ curl -sN http://127.0.0.1:4000/v1/documents/$ID/events -H "Authorization: Bearer
 
 斷線後直接重連，已完成的頁會先重播一次。沒有事件時每 15 秒送一行 `: keepalive`。
 
-也可以輪詢 `GET /v1/documents/{id}`。工作狀態是 `queued`、`processing`、`completed`、`failed`；任一頁失敗整份就是 `failed`，其他頁的結果仍可取。金鑰有 RPM 上限時，輪詢會計入並回 `429`，用 SSE 只算一次。
+也可以輪詢 `GET /v1/documents/{id}`。工作還沒結束時回應帶 `Retry-After`（秒，目前是 2），照它的間隔再問；結束後不帶。這個標頭經閘道原樣到達（以本專案鎖定的 LiteLLM 1.113.7 接替身服務實測，2026-12）。工作狀態是 `queued`、`processing`、`completed`、`failed`；任一頁失敗整份就是 `failed`，其他頁的結果仍可取。金鑰有 RPM 上限時，輪詢會計入並回 `429`，用 SSE 只算一次。
 
 ## 4. 取結果
 
@@ -97,6 +97,8 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 | `decoder` | `hybrid-ocr` 的爭議行怎麼處理：`used`（送了解碼器）、`not-needed`、`off`（設定關閉）、`absent`（沒有完整版權重） |
 | `parse_status` | 結構化 `task` 的解析結果，`invalid` 表示 `text` 不是合法結構 |
 | `review` | 這一頁要人工看的處數 |
+
+[`model_versions`](api.md#模型版本) 逐頁記：讀到一半時服務更新過的文件，各頁的版本可能不同。沒讀成的頁沒有這個欄位。
 
 ### 待覆核
 

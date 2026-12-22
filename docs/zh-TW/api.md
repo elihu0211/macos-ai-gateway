@@ -75,6 +75,7 @@
     {"text": "Weight 230 kg, checked", "confidence": 0.5, "bbox": [37, 142, 544, 199]},
     {"text": "覆核完成", "confidence": 0.5, "bbox": [641, 143, 819, 191]}
   ],
+  "model_versions": {"apple_vision": "macOS 27.3, revision 3"},
   "engine": "apple-vision",
   "width": 900,
   "height": 240,
@@ -85,6 +86,7 @@
 | 欄位 | 內容 | 出現在 |
 | :--- | :--- | :--- |
 | `text`、`engine`、`width`、`height`、`seconds` | 全文、引擎、影像尺寸、耗時 | 全部 |
+| `model_versions` | 讀這一頁的模型與版本，見[模型版本](#模型版本) | 全部 |
 | `lines[].text`、`confidence`、`bbox` | 單行文字、信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
 | `lines[].polygon`、`vertical` | 四點多邊形、是否直書 | `pp-ocr`、`hybrid-ocr` |
 | `lines[].chars` | 有 `char_boxes` 時：該行每個字一筆 `{text, confidence, polygon}`，依閱讀順序，座標是原圖的。`chars` 與該行最終的 `text` 逐字對應，不論文字來自哪個讀取器。位置由 PP-OCRv6 讀法中各字的位置沿行的多邊形切出：仲裁或解碼器換掉的字取被換掉那個字的位置，PP-OCRv6 漏掉的字與相鄰的字平分那一段（其 `confidence` 是該行的） | `pp-ocr`、`hybrid-ocr` |
@@ -100,6 +102,32 @@
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
 `⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：雙讀爭議為 `⟦PP-OCRv6|Flash⟧`，解碼器與雙讀都不同時為 `⟦雙讀結果|解碼器⟧`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。
+
+### 模型版本
+
+`model_versions` 記下讀這一頁的模型，事後查得出是哪一版權重讀的：
+
+```json
+"model_versions": {"pp_ocrv6_det": "sha256:eb13b44b25bb", "pp_ocrv6_rec": "sha256:9c09abf0957f",
+                   "orientation": "sha256:af9a0a4f317f", "sikadeer_flash": "sha256:145af5f643f9"}
+```
+
+| 鍵 | 模型 | 出現在 |
+| :--- | :--- | :--- |
+| `pp_ocrv6_det`、`pp_ocrv6_rec` | PP-OCRv6 行偵測、行辨識 | `pp-ocr`、`hybrid-ocr` |
+| `sikadeer_flash` | SikaDeer-Flash-OCR | `hybrid-ocr` |
+| `sikadeer_full` | 完整版 SikaDeer-OCR | 整頁由完整版讀的請求，以及 `decoder` 為 `used` 的 `hybrid-ocr` |
+| `orientation` | 頁面方向 | `apple-vision` 以外，方向模型有裝且啟用時 |
+| `layout`、`table` | 版面、表格 | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
+| `apple_vision` | Apple Vision | `apple-vision` |
+
+整頁由完整版讀的請求（`sikadeer-ocr`、`kv` 等）只有 `sikadeer_full` 與 `orientation`。
+
+- `sha256:` 之後是權重檔 SHA-256 的前 12 碼，服務載入模型時算的。[`fetch.sh`](../../services/ocr/fetch.sh) 下載的檔案，對得上腳本裡寫的雜湊；更早的版本用 `git log -S 9c09abf0957f -- services/ocr/fetch.sh` 這樣找。完整版是手動下載的，用 `shasum -a 256 models/sikadeer-ocr/model.safetensors` 對照。
+- 換成自己微調的權重時，回的是那個檔案自己的雜湊，不會顯示成官方版本。
+- `apple_vision` 沒有可下載的權重，值是 macOS 版本與 Vision 的 revision。
+- `null` 代表用了這個模型但查不出版本。
+- 版本相同只代表權重相同；程式版本或 `ocr_config.yaml` 不同，結果仍可能不同。
 
 ### 閱讀順序
 
@@ -132,7 +160,7 @@
 
 直接呼叫服務時，未知模型回 404，請求格式錯誤回 422。
 
-服務在 429 帶 `Retry-After`，但閘道會改名為 `llm_provider-retry-after`，SDK 不認得，呼叫端因此用自己的退避節奏（查證於 2026-12）。經 Cloudflare Tunnel 時，超過 125 秒的請求以 524 結束。
+服務在 429 帶 `Retry-After`，但 Chat Completions 經閘道時會改名為 `llm_provider-retry-after`，SDK 不認得，呼叫端因此用自己的退避節奏（查證於 2026-12）。[文件 API](documents-api.md) 走 pass-through 路由，`Retry-After` 原樣到達。經 Cloudflare Tunnel 時，超過 125 秒的請求以 524 結束。
 
 原因與解法見[故障排除](troubleshooting.md#呼叫時的狀態碼)。
 

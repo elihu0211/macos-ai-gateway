@@ -15,6 +15,8 @@ import torch
 from sikadeer_ocr import load, read
 from sikadeer_ocr.infer import llm_read
 
+from pipeline.versions import version_of
+
 DEVICES = ("auto", "cpu", "mps")
 
 
@@ -31,6 +33,7 @@ class SikaDeerFullReader:
             torch.set_num_threads(threads)
         # on the Apple GPU BF16 needs less memory and time than FP32; on the CPU it is the other way round
         self.dtype = torch.bfloat16 if device == "mps" else torch.float32
+        self.version = version_of(folder / "model.safetensors")  # every weight of the release is in this one file
         self.model, self.charset = load(str(folder), device=device, dtype=self.dtype)
 
     @contextlib.contextmanager

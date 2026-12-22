@@ -74,7 +74,7 @@ curl -sN http://127.0.0.1:4000/v1/documents/$ID/events -H "Authorization: Bearer
 
 Reconnect after a drop; finished pages are replayed first. A `: keepalive` line is sent every 15 seconds when nothing happens.
 
-You may poll `GET /v1/documents/{id}` instead. A job is `queued`, `processing`, `completed` or `failed`; one failed page makes the job `failed`, and the other pages can still be fetched. On a key with an RPM limit, polling counts towards it and answers `429`; the event stream counts once.
+You may poll `GET /v1/documents/{id}` instead. While the job is unfinished the answer carries `Retry-After` (seconds, 2 for now): ask again after that long. A finished job has none. The header passes the gateway unchanged (checked 2026-12 with the pinned LiteLLM 1.113.7 in front of a stand-in service). A job is `queued`, `processing`, `completed` or `failed`; one failed page makes the job `failed`, and the other pages can still be fetched. On a key with an RPM limit, polling counts towards it and answers `429`; the event stream counts once.
 
 ## 4. Fetch the result
 
@@ -97,6 +97,8 @@ Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`,
 | `decoder` | What happened to the disputed lines of `hybrid-ocr`: `used` (sent to the decoder), `not-needed`, `off` (by configuration), `absent` (no full weights) |
 | `parse_status` | For structured tasks; `invalid` means `text` is not a valid structure |
 | `review` | Places on this page a person should look at |
+
+[`model_versions`](api.md#model-versions) is recorded per page: a document whose reading an update of the service fell into may have pages of different versions. A page that was not read has none.
 
 ### Places to check
 

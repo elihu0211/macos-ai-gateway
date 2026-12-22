@@ -119,9 +119,12 @@ def decoder_unused(crops):
 
 
 def settled(result, readings, decoder, banned=""):
-    """decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
+    """readings: for each disputed line, the decoder's text and the version of its weights; None when it did not read.
+    decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
     if readings:
-        result = apply_third_readings(result, readings, banned)
+        texts, versions = zip(*readings)
+        result = apply_third_readings(result, list(texts), banned)
+        result["model_versions"] = {**result.get("model_versions", {}), "sikadeer_full": versions[0]}
     result = attach(finalise(result))
     result.update(escalated=len(readings or []), decoder=decoder)
     return result
