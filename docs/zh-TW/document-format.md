@@ -1,8 +1,8 @@
-# 通用文件格式 `document.v1`（提案）
+# 通用文件格式 `document.v1`
 
 [English](../en/document-format.md) · **繁體中文**
 
-給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**這是提案，尚未實作**；現在的欄位見 [API](api.md)、[文件 API](documents-api.md) 與[去識別化 API](redact-api.md)。
+給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**目前實作到哪裡：** 兩個服務的 `POST /v1/ocr` 與 `POST /v1/redact` 直接回這個結構（單張影像；`redact` 也收 PDF）。閘道還沒開這兩條路徑，其他部分仍是提案。
 
 ## 目標
 
@@ -12,12 +12,22 @@
 
 ## 怎麼要求
 
-| 端點 | 寫法 |
-| :--- | :--- |
-| `POST /v1/chat/completions` | `response_format` 設 `json_object`，另加 `schema: "document.v1"`（OpenAI SDK 放 `extra_body`）。結果是 `choices[0].message.content` 裡的 JSON 字串 |
-| `GET /v1/documents/{id}/result` | `format=document.v1` |
+| 端點 | 服務 | 狀態 |
+| :--- | :--- | :--- |
+| `POST /v1/ocr` | OCR，`127.0.0.1:8001` | 已實作 |
+| `POST /v1/redact` | 去識別化，`127.0.0.1:8002` | 已實作 |
+| 閘道 `:4000` 的同名路徑 | 要決定金鑰的模型限制與速率限制怎麼套 | 提案 |
+| `GET /v1/documents/{id}/result?format=document.v1` | 文件 API | 提案 |
 
-JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
+請求是一個 JSON 物件，影像放 `file`（base64 data URI），其餘欄位和 [OCR](api.md#請求) 與[去識別化](redact-api.md#請求)的請求相同：
+
+```json
+{"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
+```
+
+可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑。
+
+回應本體就是下面的物件。`/v1/chat/completions` 不變。錯誤目前沿用現有格式，下面的固定代碼還沒做。
 
 ## 結構
 
@@ -26,6 +36,7 @@ JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
   "schema": "document.v1",
   "id": "doc_5785a2f700069d093cfe87c0",
   "status": "completed",
+  "model": "hybrid-ocr",
   "source": {"media_type": "application/pdf", "sha256": "9f2c…", "page_count": 1},
   "pages": [{
     "page": 1, "status": "ok", "width": 1654, "height": 2339, "rotation": 0,
@@ -43,7 +54,7 @@ JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
     "error": null
   }],
   "review": [{
-    "page": 1, "line_id": "p1-l1", "reason": "readers_disagree", "span": [5, 8],
+    "page": 1, "line_id": "p1-l1", "reason": "readers_disagree",
     "alternatives": [{"text": "230", "source": "pp_ocrv6"}, {"text": "280", "source": "sikadeer_flash"}]
   }],
   "redactions": [],
@@ -57,6 +68,7 @@ JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
 | 欄位 | 內容 |
 | :--- | :--- |
 | `schema` | 固定 `document.v1` |
+| `model` | 讀取的引擎，或 `redact` |
 | `id` | 文件工作的 ID；單張影像是 `null` |
 | `status` | `completed` 或 `failed`。任一頁失敗是 `failed`，其他頁照常給 |
 | `source` | 原始檔的格式、SHA-256 與頁數 |
@@ -92,7 +104,7 @@ JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
 
 ### 爭議與覆核
 
-`text` 不帶標記，讀起來就是一般文字。爭議行的文字取 `alternatives` 的第一個讀法（`pp_ocrv6`），該行 `review` 為 `true`，`review[]` 列出所有讀法；`span` 是爭議片段在該行 `text` 裡的字元範圍 `[起, 迄)`。
+`text` 不帶標記，讀起來就是一般文字。爭議行的文字取仲裁選的讀法，該行 `review` 為 `true`，`review[]` 列出每個讀取器的整行讀法。
 
 **這改變了沒把握的字怎麼被看到。** 現在的 `⟦甲|乙⟧` 留在文字裡，只讀 `text` 的呼叫端也看得到（[OCR 規格書](ocr-spec.md#需求) O2）；`document.v1` 要看 `review` 才知道。因此：
 
@@ -157,5 +169,4 @@ JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
 
 | 問題 | 影響 |
 | :--- | :--- |
-| 爭議行的 `text` 取 `pp_ocrv6` 的讀法是否合適 | 解碼器讀過的行，可能以解碼器的讀法較好，需要用[實測](ocr-evaluation.md)資料比較 |
-| 是否另給帶標記的文字 | 保留現在「只讀文字也看得到爭議」的性質，代價是多一個欄位 |
+| 是否另給帶標記的文字 | 保留現在「只讀文字也看得到爭議」的性質，代價是多一個欄位。`markdown` 目前仍帶標記 |

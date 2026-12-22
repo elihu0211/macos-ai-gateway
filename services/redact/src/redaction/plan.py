@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib
 import math
+import re
 import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -31,6 +32,11 @@ VISUAL = (*REGION_KINDS, *COLOR_KINDS, *VISION_KINDS)
 
 
 FILLS = ("black", "background")  # solid black, or made to look like the paper around it
+COLOUR = re.compile(r"#[0-9a-fA-F]{6}")  # or one solid colour of the caller's own
+
+
+def is_fill(value: str) -> bool:
+    return value in FILLS or COLOUR.fullmatch(value) is not None
 
 
 class NoVision(RuntimeError):
@@ -44,7 +50,7 @@ class Options:
     mask_review: bool = False  # paint every line a hybrid-ocr reading left marked for review
     pad: int = 4  # pixels added around every box
     slack: float = 0.2  # a hit is also widened along its text by this share of the height of its characters
-    fill: str = "black"  # how a box is erased, see FILLS
+    fill: str = "black"  # how a box is erased: one of FILLS, or #RRGGBB
 
 
 @dataclass(frozen=True)

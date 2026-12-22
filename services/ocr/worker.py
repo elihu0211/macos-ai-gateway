@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import jobs
+from aigw import document
 from aigw.memory import MB
 from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from aigw.settings import Ocr, load, performance_cores
@@ -239,7 +240,21 @@ class ChatRequest(BaseModel):
     char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
-async def read_request(request: Request, place: Place) -> ChatRequest:
+class OcrRequest(BaseModel):
+    """POST /v1/ocr: the fields of a chat request, with the image as `file`."""
+    file: str
+    model: str = "pp-ocr"
+    task: Literal["text", "markdown", "json", "kv"] = "text"
+    banned_chars: str = Field("", max_length=MAX_BANNED)
+    char_boxes: bool = False
+
+    def chat(self) -> ChatRequest:
+        part = {"type": "image_url", "image_url": {"url": self.file}}
+        return ChatRequest.model_validate({**self.model_dump(exclude={"file"}), "response_format": {"type": "json_object"},
+                                           "messages": [{"role": "user", "content": [part]}]})
+
+
+async def read_request[Body: BaseModel](request: Request, place: Place, kind: type[Body]) -> Body:
     """Read the body with a size limit, then parse it off the event loop."""
     chunks, size = [], 0
     async for chunk in request.stream():
@@ -253,7 +268,7 @@ async def read_request(request: Request, place: Place) -> ChatRequest:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
     place.size = size
     try:
-        return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
+        return await asyncio.to_thread(kind.model_validate_json, b"".join(chunks))
     except ValidationError as error:
         first = error.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
@@ -358,7 +373,17 @@ def list_models():
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     async with bodies.admit(request) as place:
-        return await answer(await read_request(request, place), request)
+        return await answer(await read_request(request, place, ChatRequest), request)
+
+
+@app.post("/v1/ocr")
+async def ocr_document(request: Request):
+    """The same reading as the chat endpoint, answered as a document.v1 object instead of a string inside a message."""
+    async with bodies.admit(request) as place:
+        body = await read_request(request, place, OcrRequest)
+        reply = await answer(body.chat(), request)
+        result = json.loads(reply["choices"][0]["message"]["content"])
+        return await asyncio.to_thread(document.ocr, result, body.file, body.task)
 
 
 async def answer(body: ChatRequest, request: Request):

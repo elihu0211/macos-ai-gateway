@@ -24,7 +24,7 @@ Same shape as OCR: `POST /v1/chat/completions` with exactly one image or PDF as 
 | `ocr_model` | `pp-ocr` (default), `hybrid-ocr`, `apple-vision` | Who reads the page. `apple-vision` has no character boxes, so it paints the whole line; it cannot find seals or pictures. A request with neither `entities` nor `visual` is refused |
 | `mask_review` | `true` or `false` (default) | `hybrid-ocr` only: also paint every line it left marked for review |
 | `pad` | 0 to 64, default 4 | Pixels added around every box |
-| `fill` | `black` (default) or `background` | How a box is erased. `background` samples the paper around it and fills the box with that colour, or, where the paper is patterned or shaded, carries the pattern across it (OpenCV inpainting), so that the field looks unfilled. See [Fill](#fill) |
+| `fill` | `black` (default), `#RRGGBB` or `background` | How a box is erased. `#RRGGBB` paints one colour of your choice, such as `#FFFFFF`; in a colour close to the paper or the text, a reviewer cannot tell where. `background` samples the paper around the box so that the field looks never filled in. See [fill](#fill) |
 | `dry_run` | `true` or `false` (default) | Find only: `image` and `pdf` are `null` |
 | `dpi` | 72 to 300, default 200 (`REDACT_PDF_DPI`) | PDF only: the resolution its pages are rendered and read at |
 | `stream` | Not supported | `true` returns 400 |
@@ -70,7 +70,8 @@ One object can be found twice, as an `image` and as a `barcodes`: it is painted 
 
 | Value | The box becomes | Use it when |
 | :--- | :--- | :--- |
-| `black` | Solid black | A person will look at the page: black shows where something was taken out |
+| `black` | Solid black | A person will look at the page: black shows where something was taken out. Google DLP's default is black too |
+| `#RRGGBB` | One colour of your choice | To match a document's style, or to tell purposes apart by colour |
 | `background` | The paper around it | The page goes to OCR or another reader next, and a black box would be taken for a table cell or a stain |
 
 `background` samples a margin of 8 pixels around each box, leaving out every box being erased and every stroke of ink in the margin, such as the line of a table, so that nothing that is being erased and nothing next to it is carried in. Flat paper is filled with its own colour. Patterned or shaded paper is filled by Telea inpainting, which carries the pattern across the box. A box of more than 200,000 pixels is filled flat. It takes about a tenth of a second for a page.
@@ -114,7 +115,7 @@ A standard `chat.completion`. `choices[0].message.content` is a JSON string:
 | `width`, `height` | The size of the image; `null` for a PDF |
 | `pages` | PDF only, otherwise `null`: for each page its `page` number, `width` and `height` in pixels at `dpi`, `review` and `truncated` |
 | `dpi` | PDF only: the resolution the pages were rendered at |
-| `fill` | The fill that was used: `black` or `background` |
+| `fill` | The fill that was used: `black`, `#RRGGBB` or `background` |
 | `review` | Lines `hybrid-ocr` left marked for review: they may be misread exactly where the data is. For a PDF, the total |
 | `truncated` | The reading ran too long, so lines may be missing. For a PDF, true when any page did |
 

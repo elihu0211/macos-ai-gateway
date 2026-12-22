@@ -74,7 +74,7 @@ def main() -> int:
     parser.add_argument("--ocr-model", default="pp-ocr", help="pp-ocr, hybrid-ocr or apple-vision (paints whole lines)")
     parser.add_argument("--mask-review", action="store_true", help="hybrid-ocr: paint lines it left marked for review")
     parser.add_argument("--pad", type=int, default=4, help="pixels added around every box")
-    parser.add_argument("--fill", default="black", help="black, or background: make the boxes look like the paper")
+    parser.add_argument("--fill", default="black", help="black, #RRGGBB, or background: make the boxes look like the paper")
     parser.add_argument("--dpi", type=int, help="PDF only: the resolution its pages are read at (72 to 300)")
     parser.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     args = parser.parse_args()
