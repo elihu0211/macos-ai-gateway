@@ -15,6 +15,65 @@
 | `DELETE /v1/documents/{id}` | 取消並刪除檔案與結果，回傳刪除紀錄 |
 | `GET /v1/documents/{id}/deletion-record` | 不在了的文件的[簽章刪除紀錄](#刪除紀錄) |
 
+## 從頭跑一次
+
+用 repo 附的 `samples/hello.png` 走完上傳到刪除。前提：照[快速上手](getting-started.md)建好環境；指令都在 repo 根目錄執行。
+
+**1. 啟動服務**，兩個終端機各跑一個：
+
+```bash
+services/ocr/run.sh
+```
+
+```bash
+gateway/run.sh
+```
+
+**2. 開第三個終端機，建一把金鑰**（要做什麼見[下一節](#1-讓金鑰可以用文件-api)），把印出的值放進環境變數。以下指令都在同一個終端機執行：
+
+```bash
+scripts/documents-key.sh new my-app alice
+```
+
+```bash
+export OCR_API_KEY=sk-換成剛印出的金鑰
+```
+
+**3. 上傳**，記下工作 ID：
+
+```bash
+ID=$(curl -sS http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KEY" -F file=@samples/hello.png -F model=pp-ocr | plutil -extract id raw -o - -) && echo "$ID"
+```
+
+**4. 等到做完**。印出 `completed` 或 `failed` 就停；印出別的或出錯，多半是金鑰或服務的問題，見[錯誤](#錯誤)：
+
+```bash
+while :; do
+  STATUS=$(curl -sS http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY" | plutil -extract status raw -o - -)
+  echo "$STATUS"
+  case "$STATUS" in queued | processing) sleep 2 ;; *) break ;; esac
+done
+```
+
+**5. 取結果**：
+
+```bash
+curl -sS "http://127.0.0.1:4000/v1/documents/$ID/result?format=text" -H "Authorization: Bearer $OCR_API_KEY"
+```
+
+`format=json`（不加 `format` 時的預設）的形狀如下，內容是示意、只列部分欄位：
+
+```json
+{"id": "doc_…", "object": "document.result", "status": "completed", "model": "pp-ocr", "task": "text",
+ "error": null, "pages": [{"page": 1, "status": "completed", "text": "Delivery note No.2026-1219\n…"}], "review": []}
+```
+
+**6. 刪除**。不刪的話，結果在 24 小時後自動刪除：
+
+```bash
+curl -sS -X DELETE http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY"
+```
+
 ## 1. 讓金鑰可以用文件 API
 
 一般的虛擬金鑰不能用文件 API，要在金鑰的 `allowed_routes` 列出文件路徑。在伺服器上建一把新的（金鑰只印一次）：
