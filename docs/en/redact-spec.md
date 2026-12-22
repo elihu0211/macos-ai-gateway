@@ -261,25 +261,59 @@ Erasing took 0.14 s for twelve boxes on a full A4 page at 200 dpi, plus the read
 
 Not yet checked: handwriting, whether a handwritten name or a signature is read and found at all; `hybrid-ocr` (its models are gated and were not on that machine), faces in a real photograph, and a PDF of the full 20 pages. A PDF through the gateway is checked by CI's install job, which passed on `main` on 2026-12-22.
 
-### Recall has not been measured
+### Recall
 
-The checks above show that features work, not how good detection is: there is no labelled evaluation set, so how much of each kind is missed is unknown. [Presidio's evaluation](https://presidio.dataprivacystack.org/evaluation/) measures precision, recall and F-beta, holds that recall matters more than precision for personal data, and suggests β = 2. To measure here:
+The checks above show that features work, not how good detection is. [Presidio's evaluation](https://presidio.dataprivacystack.org/evaluation/) measures precision, recall and F-beta, holds that recall matters more than precision for personal data, and suggests β = 2. `services/redact/evaluate.py` measures that way on generated pages (`score` needs the OCR and de-identification services running):
 
-- Make Traditional Chinese pages laid out like real paperwork, filled with invented personal data, and label the kind and place of every value.
-- Run the whole pipeline, OCR included, with `dry_run`; a value counts as found only when a box covers all of it.
-- Look at recall and F2 per kind; a change of rules or models must not lower recall.
+```bash
+uv run --locked --project services/redact python services/redact/evaluate.py generate --out var/redact-eval
+uv run --locked --project services/redact python services/redact/evaluate.py score var/redact-eval/labels.jsonl
+```
 
-The thresholds are set after the first measurement.
+The pages are Traditional Chinese with invented data: `label: value` lines, tables and sentences without labels, each clean, scanned and low-resolution, 36 pages and 432 values in all. The whole pipeline, OCR included, runs with `dry_run`, and a value counts as found only when boxes cover 99 % or more of its ink.
+
+Results on a development Mac on 2026-12-22:
+
+| Kind | Values | Recall (`pp-ocr`) | F2 (`pp-ocr`) | Recall (`apple-vision`) |
+| :--- | ---: | ---: | ---: | ---: |
+| `card` | 36 | 100 % | 1.00 | 100 % |
+| `email` | 36 | 100 % | 1.00 | 97.2 % |
+| `phone` | 36 | 100 % | 1.00 | 100 % |
+| `tw_id` | 36 | 100 % | 1.00 | 91.7 % |
+| `arc` | 36 | 83.3 % | 0.86 | 83.3 % |
+| `account` | 36 | 77.8 % | 0.81 | 77.8 % |
+| `passport` | 36 | 72.2 % | 0.76 | 72.2 % |
+| `health_card` | 36 | 66.7 % | 0.71 | 66.7 % |
+| `address` | 72 | 50.0 % | 0.56 | 50.0 % |
+| `name` | 72 | 33.3 % | 0.38 | 31.9 % |
+| All | 432 | 72.2 % | 0.76 | 71.1 % |
+
+The total depends on how many hard cases were put in; what matters is the split by case (`pp-ocr`):
+
+| Case | Found |
+| :--- | ---: |
+| A label the rules know stands before the value (`label: value` or table) | 240 / 240 |
+| No label, but a fixed format or check digit: national ID, new-style resident certificate, phone, e-mail, card, address with a road | 66 / 66 |
+| No label where the rule needs one: account, old-style resident certificate, passport, health card | 6 / 42, those six by chance matching the format of a card or a phone number |
+| A name after another label: 負責人, 承辦人, 代表人, 駕駛人, 簽收人 | 0 / 24 |
+| A name inside a sentence | 0 / 24 |
+| An address without a road (township, village, number) | 0 / 36 |
+
+No box was painted needlessly: every box is on personal data, and none of the 216 fields that should stay (company name, business number, amount, date, order number, weight) was touched. `apple-vision` missed five values more than `pp-ocr` with the same rules on the same pages: the difference is the reading.
+
+The numbers show where the rules fall short, but they are **not the recall on real paperwork**: the pages are printed type, mildly degraded, without handwriting, seals over text, photographs or complicated layouts. To measure your own documents, write `labels.jsonl` in the format at the top of `evaluate.py`. A change of rules or models must not lower recall; a threshold waits for an evaluation set of real pages.
 
 ## Open decisions
 
 | Decision | What it needs |
 | :--- | :--- |
-| Names without a label | A licence call on GPL models, or a model under a permissive licence, and an evaluation set of Traditional Chinese pages to hold either to |
-| Handwritten signatures and photos | A detector under a permissive licence, and the same evaluation set |
+| Names without a label | A licence call on GPL models, or a model under a permissive licence, held to the [recall](#recall) measurement |
+| Names after other labels (負責人, 承辦人 and so on) | The labels added to the name rule in `rules.toml`, checking that what is not a name after them, such as a company, is not painted |
+| Addresses without a road | Address detection for township and village plus house number |
+| Handwritten signatures and photos | A detector under a permissive licence, and evaluation pages with handwriting and photographs |
 | Allow list, deny list, custom patterns | A request field and a place to keep them |
 | Documents longer than the page limit | The asynchronous [Documents API](documents-api.md) does not de-identify yet |
-| An evaluation set and a bar for detection | Labelled pages of invented data, see [recall](#recall-has-not-been-measured) |
+| An evaluation set of real paperwork and a bar for detection | Labelled pages close to the real documents in layout and handwriting; only generated pages are measured so far, see [recall](#recall) |
 | Likelihood scores and a threshold | A score per rule and a threshold in the request |
 | The rules version in the answer | A hash of the built-in and added rules files, so a reviewer knows which were used |
 

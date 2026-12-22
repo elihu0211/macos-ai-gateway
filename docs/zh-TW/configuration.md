@@ -140,6 +140,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `scripts/client-cert.sh sign` | 簽發呼叫端的[用戶端憑證](deploy-server.md#用戶端憑證mtls選用) |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
+| `services/redact/evaluate.py` | 量去識別化的[召回率](redact-spec.md#召回率)：`generate` 產生虛構個資的頁面，`score` 逐類計分 |
 | `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6、方向、版面、表格與 SikaDeer-Flash 模型並核對雜湊；`setup.sh` 會呼叫 |
 | `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
 | `services/ocr/client.py` | 呼叫範例：`client.py <模型> <影像或 PDF> [task]` |

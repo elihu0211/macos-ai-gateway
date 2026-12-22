@@ -23,6 +23,7 @@
     "services/redact/jobs.py",
     "services/redact/worker.py",
     "services/redact/smoke.py",
+    "services/redact/evaluate.py",
     "services/redact/examples"
   ],
   "executionEnvironments": [
