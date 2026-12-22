@@ -194,7 +194,8 @@ Why the OCR pipeline is split this way is in the [dual-read architecture](../../
 
 - **Admission first.** A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
 - **Three pools.** Quick work, dual reads and the full model queue separately, so slow decoding does not hold up printed pages. If `full` is busy or its process dies, `hybrid-ocr` returns the dual read with its marks instead of an error.
-- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or an out-of-memory kill takes down one job; that process is replaced and the HTTP service keeps answering.
+- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or too much memory takes down one job; that process is replaced and the HTTP service keeps answering.
+- **Megabytes have limits too.** Queues count jobs, but a 1.9 KB PDF can take a process to 700 MB, and 119 waiting requests may be 32 MB each. So the service reads the memory of a working process 10 times a second and replaces one that goes over its limit, and it sets memory aside for a body before reading it. It reads `phys_footprint`, which counts GPU memory; the resident size does not. `RLIMIT_AS` stopped only one of the two kinds of PDF tried (checked 2026-12).
 - **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
 - **Merging.** Disputed lines that are waiting together go to the decoder in one call, up to `OCR_BATCH_LINES`; crops of the same size share a batch.
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
@@ -219,7 +220,7 @@ The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). A `redact` process peaked at 1.9 GB on a page of 50 megapixels. The [default limits](configuration.md#ocr-service) are at least twice these peaks; `full` has none, because on `mps` it has not been measured. Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 

@@ -38,6 +38,9 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
+| `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
+| `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120 | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
+| `OCR_FULL_MAX_MEMORY_MB` | 0, no limit | The same for the full model. It peaked at 6.4 GB on the CPU and has not been measured on `mps`, so [measure](operations.md#tune-concurrency) before you set it |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, PP-OCRv6 writes no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
@@ -55,6 +58,8 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_OCR_URL` | `http://127.0.0.1:8001` | The OCR service that reads the pages |
 | `REDACT_OCR_TIMEOUT` | 300 | Seconds to wait for one reading |
 | `REDACT_MAX_BODY_MB` | 32 | Largest request |
+| `REDACT_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. 0 is no limit |
+| `REDACT_MAX_MEMORY_MB` | 4096 | Memory one worker may take while it works; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `REDACT_MAX_MEGAPIXELS` | 50 | Largest image, and largest PDF page at the resolution used |
 | `REDACT_MAX_PAGES` | 20 | Most pages in one PDF |
 | `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |

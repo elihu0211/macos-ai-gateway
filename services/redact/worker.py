@@ -20,7 +20,8 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal, Protocol, TypedDict
 
 import redaction
-from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.memory import MB
+from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -48,6 +49,8 @@ def performance_cores() -> int:
 WORKERS = setting("REDACT_WORKERS", min(4, max(1, performance_cores() // 2)))
 QUEUE = setting("REDACT_QUEUE", 32)
 JOB_TIMEOUT = setting("REDACT_JOB_TIMEOUT", 900)
+# MB one worker may take before it is replaced; 0 is no limit. A page of 50 megapixels peaked at 1.9 GB (2026-12).
+MEMORY = setting("REDACT_MAX_MEMORY_MB", 4096)
 MAX_BODY = setting("REDACT_MAX_BODY_MB", 32) * 1024 * 1024
 
 class Runner(Protocol):
@@ -82,6 +85,8 @@ class State(TypedDict):
 
 
 state = State(lane=Lane(WORKERS, QUEUE), pool=Unstarted())
+# the queue counts requests; this counts their bytes, before they are read
+bodies = Bodies(MAX_BODY, setting("REDACT_BODY_BUDGET_MB", 2048) * MB)
 
 
 class Part(BaseModel):
@@ -110,7 +115,7 @@ class ChatRequest(BaseModel):
     dry_run: bool = False  # only find: no image in the answer
 
 
-async def read_request(request: Request) -> ChatRequest:
+async def read_request(request: Request, place: Place) -> ChatRequest:
     """Read the body with a size limit, then parse it off the event loop."""
     chunks: list[bytes] = []
     size = 0
@@ -123,6 +128,7 @@ async def read_request(request: Request) -> ChatRequest:
             chunks.clear()
     if size > MAX_BODY:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
+    place.size = size
     try:
         return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
     except ValidationError as error:
@@ -164,7 +170,8 @@ def plan_of(body: ChatRequest) -> jobs.Job:
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     state["lane"] = Lane(WORKERS, QUEUE)
-    state["pool"] = WorkerPool(WORKERS, jobs.warm, timeout=JOB_TIMEOUT, record=state["lane"].record)
+    state["pool"] = WorkerPool(WORKERS, jobs.warm, timeout=JOB_TIMEOUT, record=state["lane"].record,
+                               memory_limit=MEMORY * MB)
     yield
     await state["pool"].close()
 
@@ -218,7 +225,7 @@ def abandoned(_: Request, __: Abandoned) -> JSONResponse:
 async def health() -> JSONResponse:
     pool = state["pool"].state()
     body: dict[str, Any] = {"status": "failed" if pool == "failed" else "ok", "workers": pool, "lane": state["lane"].stats(),
-            "ocr": jobs.OCR_URL}
+            "bodies": bodies.stats(), "ocr": jobs.OCR_URL}
     return JSONResponse(body, status_code=503 if pool == "failed" else 200)
 
 
@@ -229,7 +236,11 @@ def list_models() -> dict[str, Any]:
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> dict[str, Any]:
-    body = await read_request(request)
+    async with bodies.admit(request) as place:
+        return await answer(await read_request(request, place), request)
+
+
+async def answer(body: ChatRequest, request: Request) -> dict[str, Any]:
     if body.model.removeprefix("openai/") != MODEL:
         raise HTTPException(404, f"unknown model {body.model}; available: {MODEL}")
     if body.stream:

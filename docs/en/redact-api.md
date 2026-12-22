@@ -153,7 +153,7 @@ The OpenAI error shape; branch on the status.
 | 400 | Bad request: unknown `entities`, `visual` or `fill` name, seals with `apple-vision`, no image or two, an undecodable image, a PDF that is damaged or needs a password | Fix it; do not retry |
 | 413 | Request, image or PDF page over the limit, or a PDF with too many pages | Send less: split the document |
 | 422 | A field of the wrong type | Fix it |
-| 429 | Queue full | Back off and retry |
+| 429 | Queue full, or no memory left for the request body | Back off and retry |
 | 502 | The OCR service gave no usable reading, or one that does not belong to this image | Retry; tell the operator if it persists |
 | 503 | The OCR service or Apple Vision could not do its part, or a worker was replaced | Retry later |
 
