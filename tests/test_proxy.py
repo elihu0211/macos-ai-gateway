@@ -156,6 +156,11 @@ class Proxy(Repository):
         self.env.update(PROXY_HOSTNAME="localhost", PROXY_PORT=str(self.port), GATEWAY_PORT=str(behind.server_port))
         self.root = self.folder / "Library/Application Support/Caddy/pki/authorities/local/root.crt"
 
+    def trusting_the_proxy(self) -> ssl.SSLContext:
+        context = ssl.create_default_context(cafile=str(self.root))
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        return context
+
     def start(self, **extra: str) -> None:
         log = (self.folder / "caddy.log").open("w")
         self.addCleanup(log.close)
@@ -166,7 +171,7 @@ class Proxy(Repository):
         for _ in range(200):
             self.assertIsNone(proxy.poll(), (self.folder / "caddy.log").read_text()[-2000:])
             try:
-                context = ssl.create_default_context(cafile=str(self.root))
+                context = self.trusting_the_proxy()
                 with socket.create_connection(("localhost", self.port), 1) as raw:
                     context.wrap_socket(raw, server_hostname="localhost").close()
                 return
@@ -175,7 +180,7 @@ class Proxy(Repository):
         self.fail((self.folder / "caddy.log").read_text()[-2000:])
 
     def get(self, certificate: str | None = None) -> bytes:
-        context = ssl.create_default_context(cafile=str(self.root))
+        context = self.trusting_the_proxy()
         if certificate:
             context.load_cert_chain(self.folder / f"{certificate}.pem", self.folder / f"{certificate}.key")
         with urllib.request.urlopen(f"{self.url}/health/liveliness", context=context, timeout=10) as reply:
