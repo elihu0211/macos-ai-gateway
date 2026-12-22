@@ -121,6 +121,7 @@ See the [Documents API](documents-api.md).
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
 | `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
+| `scripts/ca-fingerprint.sh` | Prints the SHA-256 fingerprint of Caddy's root certificate, to compare when you [hand it out](deploy-server.md#hand-out-the-root-certificate) |
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
 | `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table and SikaDeer-Flash models at pinned revisions and checks their hashes; `setup.sh` calls it |

@@ -215,7 +215,7 @@ Callers use `https://<name>.local/v1` and recognise this server by Caddy's root 
 1. Read the fingerprint on the server:
 
 ```bash
-openssl x509 -in "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" -noout -fingerprint -sha256
+cd ~/macos-ai-gateway && scripts/ca-fingerprint.sh
 ```
 
 2. Give `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` to the caller in any way you like. `root.key` in the same folder is the private key: never hand it out.
@@ -226,7 +226,7 @@ openssl x509 -in "$HOME/Library/Application Support/Caddy/pki/authorities/local/
 openssl x509 -in root.crt -noout -fingerprint -sha256
 ```
 
-5. Give the file to the **program**, not to the system's trust store: `ca_file="root.crt"` in the [Python client](../../clients/python/README.md), `SSL_CERT_FILE=root.crt` for the OpenAI SDK.
+5. Give the file to the **program**, not to the system's trust store: `ca_file="root.crt"` in the [Python client](../../clients/python/README.md), `--ca-file root.crt` with the examples `documents.py` and `redact.py`, `SSL_CERT_FILE=root.crt` for the OpenAI SDK.
 
 A program that trusts only this root cannot be fooled by a corporate firewall that inspects TLS: the connection fails and nothing leaks. Ask their IT to exclude this host from decryption. In the system's trust store that protection is gone, because the company's own root is there too; and whoever obtains `root.key` could pose as any website to that computer.
 

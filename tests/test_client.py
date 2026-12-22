@@ -236,6 +236,20 @@ def authority(folder: pathlib.Path, name: str) -> tuple[pathlib.Path, pathlib.Pa
     return folder / f"{name}-root.pem", both
 
 
+def serve(case: type[unittest.TestCase], certificate: pathlib.Path) -> str:
+    """The address of a Gateway behind that certificate, up until the tests of `case` are done."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    server.handle_error = lambda request, client_address: None  # a refused handshake is what is tested
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(certificate)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    case.addClassCleanup(server.server_close)
+    case.addClassCleanup(server.shutdown)
+    return f"https://127.0.0.1:{server.server_port}"
+
+
 class Tls(unittest.TestCase):
     """The gateway behind its own authority, and a firewall that answers in its place with a certificate of the
     company's authority. SSL_CERT_FILE stands for the certificates the computer trusts."""
@@ -246,20 +260,7 @@ class Tls(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.root, ours = authority(pathlib.Path(folder.name), "gateway")
         cls.company, theirs = authority(pathlib.Path(folder.name), "company")
-        cls.gateway, cls.firewall = cls.serve(ours), cls.serve(theirs)
-
-    @classmethod
-    def serve(cls, certificate: pathlib.Path) -> str:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
-        server.handle_error = lambda request, client_address: None  # a refused handshake is what is tested
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(certificate)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        cls.addClassCleanup(server.server_close)
-        cls.addClassCleanup(server.shutdown)
-        return f"https://127.0.0.1:{server.server_port}"
+        cls.gateway, cls.firewall = serve(cls, ours), serve(cls, theirs)
 
     def setUp(self):
         Gateway.script, Gateway.seen = [(200, completion(), {})], []

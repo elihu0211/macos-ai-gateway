@@ -121,6 +121,7 @@
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
+| `scripts/ca-fingerprint.sh` | 印出 Caddy 根憑證的 SHA-256 指紋，[交付根憑證](deploy-server.md#交付根憑證)時核對用 |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
 | `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6、方向、版面、表格與 SikaDeer-Flash 模型並核對雜湊；`setup.sh` 會呼叫 |
