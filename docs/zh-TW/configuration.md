@@ -86,6 +86,15 @@
 | `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
 | `REDACT_RULES_FILE` | 無 | 一個 TOML 檔，裡面的規則加在內建規則之後（格式看 `services/redact/src/redaction/rules.toml`）。服務啟動時讀取；用不了的規則會讓服務停下來，並說出是哪個檔案的哪一條 |
 
+### PDF 解析
+
+OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](security.md)裡解析。
+
+| 名稱 | 預設值 | 作用 |
+| :--- | :--- | :--- |
+| `PDF_TIMEOUT` | 30 | 解析行程處理一頁最多幾秒；超過就結束它，該頁回 503 |
+| `PDF_MAX_MEMORY_MB` | 1536 | 解析行程可用的記憶體，另計於工作行程之外；超過的處理同上。0 表示不限 |
+
 ### 文件 API
 
 見[文件 API](documents-api.md)。

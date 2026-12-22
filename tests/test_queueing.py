@@ -57,6 +57,10 @@ def reject(_):
     raise Rejected(413, "too large")
 
 
+def lose_a_helper(_):
+    raise WorkerFailed("a process the job started was ended")
+
+
 class LaneTest(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_beyond_running_and_waiting_places(self):
         lane = Lane(slots=1, queue=1)
@@ -272,6 +276,13 @@ class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SECRET", told + "".join(log.output))
         self.assertRegex(log.output[0], r"ValueError at .*test_queueing\.py:\d+ fail")
         self.assertEqual(await pool.run(sleep, 0.1), 0.1)
+
+    async def test_a_job_that_lost_a_process_of_its_own_says_so_and_keeps_its_worker(self):
+        pool = await self.pool()
+        first = await pool.run(pid_of, None)
+        with self.assertRaisesRegex(WorkerFailed, "a process the job started"):
+            await pool.run(lose_a_helper, None)
+        self.assertEqual(await pool.run(pid_of, None), first)
 
     async def test_rejection_reaches_the_caller_intact(self):
         pool = await self.pool()

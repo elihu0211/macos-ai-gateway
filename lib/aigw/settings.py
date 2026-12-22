@@ -146,8 +146,16 @@ class Redact:
     redact_rules_file: Path | None  # read by services/redact/src/redaction/detect.py, which has no use for the rest
 
 
-GROUPS: tuple[type[Gateway | Ocr | Redact], ...] = (Gateway, Ocr, Redact)
-Group = TypeVar("Group", bound=Gateway | Ocr | Redact)
+@dataclass(frozen=True)
+class Pdf:
+    """The process each PDF is parsed in (lib/aigw/pdf.py), in the OCR service and in de-identification."""
+
+    pdf_timeout: Positive
+    pdf_max_memory_mb: Count
+
+
+GROUPS: tuple[type[Gateway | Ocr | Redact | Pdf], ...] = (Gateway, Ocr, Redact, Pdf)
+Group = TypeVar("Group", bound=Gateway | Ocr | Redact | Pdf)
 
 
 def resolve(environ: Mapping[str, str]) -> dict[str, str]:

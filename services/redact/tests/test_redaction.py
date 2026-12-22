@@ -303,8 +303,8 @@ second = "0123456789"
         code = "import redaction; print(' '.join(redaction.ENTITIES))"
 
         def start(path):
-            env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), str(ROOT / "clients" / "python" / "src")]),
-                   "REDACT_RULES_FILE": str(path)}
+            paths = [ROOT / "lib", SRC, ROOT / "clients" / "python" / "src"]
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, paths)), "REDACT_RULES_FILE": str(path)}
             return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
 
         good = start(rules_file(self.directory.name, PLATE))
