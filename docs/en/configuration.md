@@ -106,6 +106,7 @@ See the [Documents API](documents-api.md).
 | `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | Unfinished jobs of one caller |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | Unfinished jobs of everybody |
 | `DOCUMENTS_TTL_HOURS` | 24 | Hours a finished job is kept |
+| `DOCUMENTS_RECORD_DAYS` | 1825 | Days a [deletion record](documents-api.md#deletion-records) is kept |
 | `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | Job database and uploads; the service excludes it from Time Machine backups when it starts |
 | `DOCUMENTS_GATEWAY_URL` | `GATEWAY_URL` | The gateway the service asks about keys |
 

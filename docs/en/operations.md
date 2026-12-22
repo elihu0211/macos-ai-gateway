@@ -264,3 +264,5 @@ This removes the services only; the database, Keychain items, weights and backup
 ```bash
 scripts/service.sh uninstall --documents
 ```
+
+This also deletes the [deletion records](documents-api.md#deletion-records) and their signing key, and the documents removed by it get no record. To keep the records, first copy `documents.db*` and `record-key*` out of the documents folder.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Callable
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 
 from documents.identity import Caller, Gateway
+from documents.records import Signer, SigningError
 from documents.render import media_type
 from documents.results import as_json, as_markdown, as_text, document
 from documents.scheduler import Scheduler
@@ -28,6 +30,7 @@ Model = Literal["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision"]
 Task = Literal["text", "markdown", "json", "kv"]
 Status = Literal["queued", "processing", "completed", "failed"]
 HEARTBEAT = 15.0
+log = logging.getLogger("uvicorn.error")
 
 
 @dataclass
@@ -41,6 +44,7 @@ class Documents:
     max_active: int  # unfinished jobs of one caller
     max_queued: int  # unfinished jobs of everybody
     unavailable: Callable[[str, str], str | None]  # (model, task) -> why it cannot run now
+    signer: Signer  # signs the records of deletions
     # (model, task) -> the full model reads the page itself, so the job waits in its lane
     full_model: Callable[[str, str], bool] = lambda model, task: model == "sikadeer-ocr" or task != "text"
 
@@ -93,10 +97,17 @@ class DocumentResult(BaseModel):
     review: list[ReviewLine]
 
 
+class DeletionRecord(BaseModel):
+    statement: str = Field(description="The signed text, itself JSON: parse it after checking the signature")
+    signature: str = Field(description="SSH signature over the statement, namespace deletion-record")
+    key_id: str = Field(description="Fingerprint of the public key that verifies it")
+
+
 class Deleted(BaseModel):
     id: str
     object: Literal["document"]
     deleted: bool
+    record: DeletionRecord | None = Field(description="Null when it could not be signed now; fetch it later")
 
 
 class ErrorDetail(BaseModel):
@@ -111,10 +122,11 @@ class Error(BaseModel):
 def errors(*codes: int) -> dict:
     meaning = {400: "The request or the file has a problem", 401: "Invalid API key",
                403: "The key may not do this", 404: "No such document for this caller",
-               409: "Not finished yet, or nothing could be read", 413: "Too large", 415: "Not a PDF or a supported image",
+               409: "Not finished yet, nothing could be read, or not deleted yet", 413: "Too large",
+               415: "Not a PDF or a supported image",
                422: "Invalid field, or an Idempotency-Key reused for a different request",
                429: "Too many unfinished documents", 500: "The file could not be deleted yet",
-               503: "Model or gateway not available"}
+               503: "Model or gateway not available, or the record could not be signed"}
     return {code: {"model": Error, "description": meaning[code]} for code in codes}
 
 
@@ -141,6 +153,11 @@ def find(documents: Documents, document_id: str, caller: Caller) -> dict:
 
 def view(documents: Documents, job: dict) -> dict:
     return document(job, documents.store.page_states(job["id"]))
+
+
+def signed(documents: Documents, statement: str) -> dict:
+    return {"statement": statement, "signature": documents.signer.sign(statement),
+            "key_id": documents.signer.key_id}
 
 
 def save(source: BinaryIO, folder: Path, limit: int) -> tuple[Path, int, str, str]:
@@ -201,7 +218,8 @@ async def create_document(
             lane = "full" if documents.full_model(model, task) else "dual" if model == "hybrid-ocr" else "fast"
             name = "".join(c for c in os.path.basename(file.filename or "") if c.isprintable())[:255] or "upload"
             job, created = store.create(caller.owner, upload, lane=lane, model=model, task=task, dpi=dpi,
-                                        filename=name, media_type=kind, size=size, fingerprint=fingerprint,
+                                        filename=name, media_type=kind, size=size, sha256=sha,
+                                        fingerprint=fingerprint,
                                         idempotency_key=idempotency_key)
     except IdempotencyConflict:
         raise HTTPException(422, "this Idempotency-Key was used for a different request") from None
@@ -291,7 +309,8 @@ async def document_result(document_id: str, format: Literal["json", "text", "mar
                responses=errors(401, 403, 404, 500, 503))
 async def delete_document(document_id: str, caller: Caller = Depends(current_caller),
                           documents: Documents = Depends(service)):
-    """Stops the remaining pages and removes the file and every result. Confirmed only when the file is gone."""
+    """Stops the remaining pages and removes the file and every result. Confirmed only when the file is gone,
+    and then answered with the signed record of it."""
     try:
         found = documents.store.delete(document_id, caller.owner)
     except NotDeleted:
@@ -301,7 +320,30 @@ async def delete_document(document_id: str, caller: Caller = Depends(current_cal
     if not found:
         raise HTTPException(404, "no such document")
     documents.scheduler.cancel(document_id)
-    return {"id": document_id, "object": "document", "deleted": True}
+    record, statement = None, documents.store.record(document_id, caller.owner)
+    if statement:
+        try:
+            record = await asyncio.to_thread(signed, documents, statement)
+        except SigningError as error:  # the deletion happened all the same
+            log.error("the record of document %s could not be signed: %s", document_id, error)
+    return {"id": document_id, "object": "document", "deleted": True, "record": record}
+
+
+@router.get("/{document_id}/deletion-record", response_model=DeletionRecord, summary="Signed record of a deletion",
+            responses=errors(401, 403, 404, 409, 503))
+async def deletion_record(document_id: str, caller: Caller = Depends(current_caller),
+                          documents: Documents = Depends(service)):
+    """What was done to a document that is gone, deleted by a caller or expired, signed by this server."""
+    statement = documents.store.record(document_id, caller.owner)
+    if statement is None:
+        if documents.store.pending_deletion(document_id, caller.owner):
+            raise HTTPException(409, "the document has not been deleted; there is no record yet")
+        raise HTTPException(404, "no such document")
+    try:
+        return await asyncio.to_thread(signed, documents, statement)
+    except SigningError as error:
+        log.error("the record of document %s could not be signed: %s", document_id, error)
+        raise HTTPException(503, "the record could not be signed, retry later") from None
 
 
 class DocumentsRouteOnly:

@@ -124,6 +124,7 @@ class Ocr:
     documents_max_active_jobs: Count
     documents_max_queued_jobs: Count
     documents_ttl_hours: Count
+    documents_record_days: Positive
     documents_gateway_url: Url
 
 
