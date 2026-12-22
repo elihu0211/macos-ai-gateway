@@ -6,7 +6,7 @@
 
 ## settings.env
 
-本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。這裡的值優先於同名環境變數。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 則執行 `install`。
+本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。這裡的值優先於同名環境變數。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 或改 `AUTO_UPDATE` 則執行 `install`。
 
 ### 閘道與存取
 
@@ -19,7 +19,8 @@
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
 | `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 或 32 | Caddy 接受的最大請求 |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
-| `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查 |
+| `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
+| `AUTO_UPDATE` | 未設 | `true` 時每天 04:30 部署最新的已簽署版本標籤，見[自動更新](operations.md#自動更新) |
 | `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
@@ -95,6 +96,7 @@
 | `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
 | `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
+| `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
@@ -134,5 +136,6 @@
 | `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控；開啟 GPU 時 `coreml/` 放編譯好的模型（約 2.5 GB，可以刪除） |
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
+| `~/Library/Application Support/macos-ai-gateway/allowed_signers` | 誰能簽[自動更新](operations.md#自動更新)的版本；你自己建立 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
 | `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，[交給呼叫端程式](deploy-server.md#交付根憑證)的根憑證 |

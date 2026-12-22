@@ -156,13 +156,14 @@ flowchart TB
       G["gateway"]
       S["one per service<br/>ocr, redact"]
       B["backup<br/>daily 03:30"]
+      U["update, optional<br/>daily 04:30"]
     end
     DB[("PostgreSQL<br/>brew services")]
     K["Login Keychain<br/>four secrets"]
     F["models/, logs/, backups/"]
     H["GPU (Metal)<br/>Neural Engine"]
   end
-  R -->|"update.sh: pulled when you run it"| srv
+  R -->|"update.sh pulls: run by you or the update job"| srv
   C -->|"HTTPS"| P
   P --> G
   A -->|"port 4000 /ui"| G
@@ -296,13 +297,14 @@ Secrets are in the user's login Keychain, so the services run as LaunchAgents in
 
 ### git is the source of truth, without a GitOps controller
 
-Code, configuration, lockfiles and service definitions are in git; machine differences live only in `settings.env`. A person runs `update.sh` on the server. The update counts as good only after each service passes a real inference, and rolls back otherwise.
+Code, configuration, lockfiles and service definitions are in git; machine differences live only in `settings.env`. A person runs `update.sh` on the server, or turns on the optional [automatic updates](operations.md#automatic-updates). The update counts as good only after each service passes a real inference, and rolls back otherwise.
 
 | Approach | Used | Why |
 | :--- | :--- | :--- |
-| A person runs `update.sh` to pull | Yes | Reversible and traceable on one machine, nothing extra to run |
+| A person runs `update.sh` to pull | Yes, the default | Reversible and traceable on one machine, nothing extra to run |
+| Scheduled pulls of signed version tags | Optional, off by default | Being able to push is not enough: code reaches the server only with a signing key, and the list of trusted keys is on the server, where a push cannot change it |
 | Controllers such as Argo CD or Flux | No | They reconcile Kubernetes clusters |
-| Scheduled automatic pulls | No | Anything pushed to a public repository would run on the server |
+| Scheduled pulls of the newest commit | No | Anything pushed to a public repository would run on the server |
 
 ### TLS is a separate piece
 
@@ -329,4 +331,5 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | Database | A dedicated non-superuser role; model credentials encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
 | Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
+| Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

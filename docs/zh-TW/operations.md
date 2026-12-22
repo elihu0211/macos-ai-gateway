@@ -49,18 +49,107 @@ flowchart LR
 
 只部署 [CI](development.md#ci-做什麼) 的 `ci` 工作通過的提交：剛推送的版本要等 CI 跑完，沒過就停在原版本。查詢走 GitHub 的公開 API，不需要 token；GitHub 連不上而必須更新時，在 `settings.env` 設 `REQUIRE_CI=false`，更新完移除。
 
-更新由人執行，不設排程：這台機器持有金鑰與文件，新版本何時上線由管理者決定。
+預設由人執行：這台機器持有金鑰與文件，新版本何時上線由管理者決定。要在夜間自動套用，見[自動更新](#自動更新)。
 
 冒煙測試讓每個引擎實際辨識一次，起得來但認不出字的版本一樣會退回。資料表遷移無法倒退。退回舊版後閘道異常，就用更新前那份備份[還原](#還原資料庫)。
 
-套用期間服務會中斷，挑離峰時間執行。
+套用期間服務會中斷，挑離峰時間執行。同時只能跑一個更新。
+
+## 自動更新
+
+選用，預設關閉。開啟後，伺服器每天 04:30 看最新的版本標籤（`v1.2.3` 這種格式），以下三項都成立才部署，否則停在原版本並記下原因：
+
+- 標籤有 SSH 簽章，且簽署的金鑰列在伺服器的 `allowed_signers`。這份清單不在倉庫裡，能推送的人改不到它。
+- 標籤指向 `main` 上的提交，且那裡的 CI 通過（PR 上的 `ci` 只跑 `lint`，不算）。`REQUIRE_CI=false` 在這裡不算數。
+- 該提交是目前版本的後代。
+
+只推到 `main` 而沒有標籤的提交不會自動部署。備份、冒煙測試、失敗退回與服務中斷都和 `update.sh` 相同。
+
+### 開啟
+
+1. 在開發機產生一把只用來簽版本的金鑰，設定密碼。能用這把私鑰的人就能在伺服器上執行程式：不要放到伺服器或 GitHub，也不要沿用推送用的金鑰。
+
+```bash
+ssh-keygen -t ed25519 -C "macos-ai-gateway release" -f ~/.ssh/aigw_release
+```
+
+2. 在伺服器上把公鑰（開發機的 `~/.ssh/aigw_release.pub`）加進清單，一行一把：
+
+```bash
+echo 'release namespaces="git" ssh-ed25519 公鑰內容' >> "$HOME/Library/Application Support/macos-ai-gateway/allowed_signers"
+```
+
+3. 開啟，並重裝服務（會中斷片刻）：
+
+```bash
+echo 'AUTO_UPDATE=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+```
+
+```bash
+scripts/service.sh install
+```
+
+不想等到半夜，可以手動執行同一套檢查與部署：
+
+```bash
+scripts/update.sh --release
+```
+
+要關閉，刪掉 `AUTO_UPDATE` 那一行，再執行一次 `scripts/service.sh install`。
+
+### 發布版本
+
+在開發機的專案目錄做。第一次先指定簽署金鑰：
+
+```bash
+git config gpg.format ssh && git config user.signingKey ~/.ssh/aigw_release
+```
+
+PR 合併且 `main` 上的 CI 通過後，在 `main` 最新的提交上簽標籤並推送：
+
+```bash
+git switch main && git pull --ff-only
+```
+
+```bash
+git tag -s v1.0.0 -m "v1.0.0"
+```
+
+```bash
+git push origin v1.0.0
+```
+
+伺服器只看版本號最大的那個標籤；`v1.0.0-rc1`、`client-v0.1.0` 這類名稱不算。`v*` 標籤推上去後不能改也不能刪，弄錯就用下一個版本號重發。
+
+### 看結果
+
+`scripts/service.sh status` 的 `last automatic update` 是最近一次的結果，完整過程在 `~/Library/Logs/macos-ai-gateway/update.log`。失敗時沒有通知，要自己看。
+
+| 訊息 | 意思 | 怎麼辦 |
+| :--- | :--- | :--- |
+| `updated to`、`already up to date`、`no release yet` | 正常 | 不用處理 |
+| `not signed by anyone in …` | 最新標籤沒有可信的簽章，沒有部署 | 查是誰推的標籤；自己忘了簽就用下一個版本號重發 |
+| `did not land on origin/main itself` | 標籤打在分支的提交上，完整的 CI 沒跑過它 | 在 `main` 的提交上用下一個版本號重發 |
+| `CI has not passed`、`cannot read the CI result` | 沒有部署，隔天再試 | 等 CI 跑完，或修好後發新版本 |
+| `rolled back to` | 套用失敗，已退回原版本 | 看 `update.log`，修好後發新版本 |
+| `it failed before and is not tried again` | 同一個標籤失敗過，不再重試 | 同上；問題出在機器本身時，排除後刪掉 `var/release-attempt` 再執行 `scripts/update.sh --release` |
+| `being applied`、`cut off while applying it` | 套用中，或套用途中斷電、登出 | 不在執行中的話，照訊息裡的指令完成 |
+
+### 撤換簽署金鑰
+
+清單每次執行都重新讀取，改完不必重啟。
+
+- **例行更換：** 在 `allowed_signers` 加上新公鑰，用新金鑰簽下一個版本，部署完成後刪掉舊的那行。
+- **金鑰外洩：** 立刻刪掉那一行，再從 `update.log` 的 `Good "git" signature` 核對每次部署的版本是不是你簽的。在新金鑰簽出下一個版本之前，狀態會顯示 `not signed by anyone in …`。
+
+不要用 `valid-before` 讓舊金鑰到期：比對的是標籤上的日期，拿到金鑰的人可以倒填（查證於 2026-12）。
 
 ## 改設定
 
 | 改什麼 | 在哪改 |
 | :--- | :--- |
 | 這台機器的併發、監聽位址等 | `~/Library/Application Support/macos-ai-gateway/settings.env`，再 `scripts/service.sh restart` |
-| 模型清單、紀錄保留天數等所有機器共用的 | 開發端改、提交、推送，伺服器 `scripts/update.sh` |
+| 模型清單、紀錄保留天數等所有機器共用的 | 開發端改、提交、推送，伺服器 `scripts/update.sh`（或等[自動更新](#自動更新)） |
 | 金鑰、使用者、預算 | 管理介面 |
 
 不要直接改伺服器上的版控檔案，`update.sh` 會拒絕執行。可用的變數見[設定](configuration.md#settingsenv)。

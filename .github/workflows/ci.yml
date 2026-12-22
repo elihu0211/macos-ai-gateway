@@ -89,6 +89,53 @@ jobs:
         run: scripts/service.sh install
       - name: Health and smoke tests
         run: scripts/healthcheck.sh
+      # Only a real launchd shows that the update job survives the service.sh install it runs itself. The
+      # release is an empty commit, signed here and served from this disk. GitHub has never seen it, so a
+      # stand-in for curl answers for its CI.
+      - name: The update job deploys a signed release
+        run: |
+          cd "$RUNNER_TEMP"
+          ssh-keygen -q -t ed25519 -N "" -f release
+          git clone -q --bare "$GITHUB_WORKSPACE" origin.git
+          git clone -q origin.git author
+          cd author
+          git config user.name ci
+          git config user.email ci@example.com
+          git config gpg.format ssh
+          git config user.signingKey "$RUNNER_TEMP/release"
+          git commit -q --allow-empty -m "a release for the update job"
+          git tag -s -m v1.0.0 v1.0.0
+          git push -q origin HEAD v1.0.0
+
+          cd "$GITHUB_WORKSPACE"
+          git config "url.$RUNNER_TEMP/origin.git.insteadOf" "$(git config remote.origin.url)"
+          cat >gateway/.venv/bin/curl <<'SH'
+          #!/bin/bash
+          case "$*" in
+          *//api.github.com/*) echo '{"check_runs": [{"conclusion": "success"}]}' ;;
+          *) exec /usr/bin/curl "$@" ;;
+          esac
+          SH
+          chmod +x gateway/.venv/bin/curl
+          settings="$HOME/Library/Application Support/macos-ai-gateway"
+          mkdir -p "$settings"
+          echo "release namespaces=\"git\" $(cat "$RUNNER_TEMP/release.pub")" >"$settings/allowed_signers"
+          echo "AUTO_UPDATE=true" >>"$settings/settings.env"
+
+          scripts/service.sh install
+          job="gui/$(id -u)/local.macos-ai-gateway.update"
+          launchctl kickstart "$job"
+          for _ in $(seq 120); do
+            ! grep -qE '^(ok|failed) ' var/release-result 2>/dev/null || break
+            launchctl print "$job" >/dev/null || break # it was unloaded, so nothing more will come
+            sleep 5
+          done
+          rm gateway/.venv/bin/curl
+          cat "$HOME/Library/Logs/macos-ai-gateway/update.log"
+          scripts/service.sh status
+          grep -q '^ok .* v1\.0\.0: updated to ' var/release-result
+          [ "$(git rev-parse HEAD)" = "$(git -C "$RUNNER_TEMP/author" rev-parse HEAD)" ]
+          launchctl print "$job" >/dev/null # still loaded, for the next night
       - name: A virtual key calls chat and documents through the gateway
         run: |
           OCR_API_KEY="$(scripts/documents-key.sh new ci)"
