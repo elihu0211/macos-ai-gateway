@@ -17,7 +17,7 @@ import hashlib
 import math
 import shutil
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +31,26 @@ Shape = tuple[int, ...]
 
 def volume(shape: Sequence[int]) -> int:
     return math.prod(shape)
+
+
+def smallest(shapes: Iterable[Shape], declared: Sequence[object], shape: Sequence[int],
+             waste: float | None = None) -> Shape | None:
+    """The smallest of `shapes` that holds `shape`, or None when there is none, or when it is more than `waste` times
+    as large. A fixed dimension of `declared` has to be equal, a free one only has to be at least as large. Of two that
+    are as large, the one with sides like the input's: a portrait page goes to the portrait shape, in every process."""
+    holds = [s for s in shapes if all(b >= a if isinstance(d, str) else b == a for a, b, d in zip(shape, s, declared))]
+    if not holds:
+        return None
+    best = min(holds, key=lambda s: (volume(s), max(b / a for a, b in zip(shape, s))))
+    return best if waste is None or volume(best) <= waste * volume(shape) else None
+
+
+def best_frames(probabilities: np.ndarray, banned: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
+    """The class that wins each frame and its probability. probabilities (..., frames, classes) is written into: a
+    banned class is zeroed, so that it never wins."""
+    probabilities[..., banned] = 0
+    best = probabilities.argmax(-1)
+    return best, np.take_along_axis(probabilities, best[..., None], -1)[..., 0]
 
 
 class FixedShapes:
@@ -85,14 +105,37 @@ class FixedShapes:
         return session
 
     def fit(self, shape: Sequence[int], waste: float | None = None) -> Shape | None:
-        """The smallest shape that holds `shape`, or None when there is none, or when it is more than `waste` times
-        as large. A fixed dimension has to be equal, a free one only has to be at least as large."""
-        holds = [s for s in self.sessions
-                 if all(b >= a if isinstance(d, str) else b == a for a, b, d in zip(shape, s, self.declared))]
-        if not holds:
-            return None
-        best = min(holds, key=volume)
-        return best if waste is None or volume(best) <= waste * volume(shape) else None
+        """The smallest built shape that holds `shape`, see `smallest`."""
+        return smallest(self.sessions, self.declared, shape, waste)
+
+    def read(self, lines: np.ndarray, banned: Sequence[int]) -> tuple[np.ndarray, np.ndarray] | None:
+        """Reader A's (lines, 3, height, canvas) batch: the winning class of every frame of the canvas and its
+        probability, or None when no shape is wide enough."""
+        return self.read_together([(lines, banned)])[0] if self.fit((1, *lines.shape[1:])) else None
+
+    def read_together(self, requests: Sequence[tuple[np.ndarray, Sequence[int]]]) -> list[tuple[np.ndarray, np.ndarray]]:
+        """`read` for several requests whose canvases take the same shape, in as few runs as their lines fill.
+        A shape may hold fewer lines than a request has; then they take several runs."""
+        bucket = self.fit((1, *requests[0][0].shape[1:]))
+        if bucket is None:
+            raise ValueError(f"no shape holds a canvas {requests[0][0].shape[3]} wide")
+        batch, width = bucket[0], bucket[3]
+        rows = [(owner, row) for owner, (lines, _) in enumerate(requests) for row in range(len(lines))]
+        results: list[tuple[list[np.ndarray], list[np.ndarray]]] = [([], []) for _ in requests]
+        for start in range(0, len(rows), batch):
+            part = rows[start:start + batch]
+            padded = np.zeros(bucket, np.float32)
+            for slot, (owner, row) in enumerate(part):
+                line = requests[owner][0][row]
+                padded[slot, :, :, :line.shape[2]] = line
+            out = self.run(padded)
+            for slot, (owner, row) in enumerate(part):
+                lines, banned = requests[owner]
+                # the frames of the padding are cut off: as many stay as the canvas of this request gives
+                best, score = best_frames(out[slot, :math.ceil(out.shape[1] * lines.shape[3] / width)], banned)
+                results[owner][0].append(best)
+                results[owner][1].append(score)
+        return [(np.stack(best), np.stack(score)) for best, score in results]
 
     def run(self, tensor: np.ndarray) -> np.ndarray:
         """The first output. A tensor of one of the shapes goes to its GPU session, anything else to the CPU."""

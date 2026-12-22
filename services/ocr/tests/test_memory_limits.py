@@ -102,11 +102,10 @@ class Pools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(limits, [worker.MEMORY[name] * MB for name in ("fast", "dual", "full")])
         self.assertEqual(worker.MEMORY["full"], 0)
 
-    def test_the_default_limits_double_with_coreml_and_a_setting_is_kept(self):
-        self.assertEqual(worker.memory_limits(load(Ocr, {}), False), {"fast": 4096, "dual": 5120, "full": 0})
-        self.assertEqual(worker.memory_limits(load(Ocr, {}), True), {"fast": 8192, "dual": 10240, "full": 0})
+    def test_every_limit_has_a_default_and_a_setting_is_kept(self):
+        self.assertEqual(worker.memory_limits(load(Ocr, {})), {"fast": 4096, "dual": 5120, "full": 0})
         chosen = load(Ocr, {"OCR_FAST_MAX_MEMORY_MB": "6000", "OCR_DUAL_MAX_MEMORY_MB": "0"})
-        self.assertEqual(worker.memory_limits(chosen, True), {"fast": 6000, "dual": 0, "full": 0})
+        self.assertEqual(worker.memory_limits(chosen), {"fast": 6000, "dual": 0, "full": 0})
 
 
 if __name__ == "__main__":

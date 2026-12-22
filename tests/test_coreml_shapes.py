@@ -1,6 +1,7 @@
 """The GPU sessions of the detector and of reader A: which shape holds an input, how it is padded and cut, and that
 anything that goes wrong ends on the CPU. No model and no CoreML provider is needed: the sessions are fakes."""
 import dataclasses
+import functools
 import pathlib
 import sys
 import tempfile
@@ -70,6 +71,13 @@ class Fit(unittest.TestCase):
         self.assertEqual(self.gpu.fit((8, 3, 48, 200), waste=4.0), (8, 3, 48, 320))
         self.assertIsNone(self.gpu.fit((8, 3, 48, 64), waste=4.0))
 
+    def test_of_two_as_large_the_one_shaped_like_the_input_is_taken_whatever_their_order(self):
+        both = [(1, 3, 1536, 2048), (1, 3, 2048, 1536)]
+        for order in (both, both[::-1]):
+            fit = functools.partial(fixed_shapes.smallest, order, ["n", 3, "h", "w"])
+            self.assertEqual(fit((1, 3, 1184, 832)), (1, 3, 2048, 1536))
+            self.assertEqual(fit((1, 3, 832, 1184)), (1, 3, 1536, 2048))
+
     def test_a_shape_of_the_wrong_rank_is_left_out(self):
         gpu = shapes(Session(FREE), [(8, 3, 48), (8, 3, 48, 320)])
         self.assertEqual(list(gpu.sessions), [(8, 3, 48, 320)])
@@ -136,16 +144,68 @@ class Gpu:
         return self.output(tensor)
 
 
+class Read(unittest.TestCase):
+    """Reader A's lines on the GPU: padded to the shape, cut back to the canvas, the winner of every frame."""
+
+    def setUp(self):
+        self.given = []
+
+        def output(tensor):  # class 1 where a line has ink, class 2 elsewhere; 8 pixels a frame
+            self.given.append(tensor.copy())
+            out = np.zeros((tensor.shape[0], tensor.shape[3] // 8, 3), np.float32)
+            out[:, :, 1] = tensor[:, 0, 0, ::8]
+            out[:, :, 2] = 0.25
+            return out
+
+        self.gpu = shapes(Session(FREE), [(2, 3, 48, 640), (2, 3, 48, 1280)],
+                          lambda self, model, shape, folder: Session(FREE, output))
+
+    def test_lines_are_padded_to_the_shape_and_the_frames_are_cut_to_the_canvas(self):
+        read = self.gpu.read(np.full((1, 3, 48, 400), 0.5, np.float32), [])
+        assert read is not None
+        best, score = read
+        self.assertEqual(self.given[0].shape, (2, 3, 48, 640))
+        self.assertTrue((self.given[0][0, :, :, :400] == 0.5).all())
+        self.assertEqual(float(self.given[0][1].max()) + float(self.given[0][:, :, :, 400:].max()), 0.0)  # zero
+        self.assertEqual(best.shape, (1, 50))  # 400 pixels, 8 to a frame
+        self.assertTrue((best == 1).all())
+        self.assertTrue((score == 0.5).all())
+
+    def test_more_lines_than_the_shape_holds_take_several_runs(self):
+        read = self.gpu.read(np.full((5, 3, 48, 640), 0.5, np.float32), [])
+        assert read is not None
+        self.assertEqual(len(self.given), 3)
+        self.assertEqual(read[0].shape, (5, 80))
+
+    def test_a_banned_class_never_wins(self):
+        read = self.gpu.read(np.full((1, 3, 48, 320), 0.5, np.float32), [1])
+        assert read is not None
+        self.assertTrue((read[0] == 2).all())
+        self.assertTrue((read[1] == 0.25).all())
+
+    def test_requests_of_one_width_share_runs_and_keep_their_own_lines(self):
+        first = np.full((1, 3, 48, 640), 0.5, np.float32)
+        second = np.full((2, 3, 48, 560), 0.75, np.float32)
+        (a, b) = self.gpu.read_together([(first, []), (second, [1])])
+        self.assertEqual(len(self.given), 2)  # three lines in runs of two, not one run each and one more
+        self.assertEqual((a[0].shape, b[0].shape), ((1, 80), (2, 70)))
+        self.assertTrue((a[0] == 1).all() and (a[1] == 0.5).all())
+        self.assertTrue((b[0] == 2).all())  # banned in this request only
+
+    def test_no_shape_wide_enough_is_left_to_the_caller(self):
+        self.assertIsNone(self.gpu.read(np.zeros((1, 3, 48, 2000), np.float32), []))
+
+
 class ReaderA(unittest.TestCase):
-    def reader(self, gpu):
+    def reader(self, gpu, cpu=None):
         with tempfile.TemporaryDirectory() as folder:
             pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
-            with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=Session(FREE)), \
+            with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=cpu or Session(FREE)), \
                     mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=gpu):
                 return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
 
     def test_the_gpu_reads_two_lines_a_call_at_the_width_those_two_need(self):
-        widest = []
+        asked, widest = [], []
 
         def answer(tensor):  # the class of every frame is 1, "a", as long as the canvas
             widest.append(tensor.shape[3])
@@ -153,30 +213,24 @@ class ReaderA(unittest.TestCase):
             frames[:, 0, 1] = 1.0
             return frames
 
-        gpu = Gpu([(2, 3, 48, 320), (2, 3, 48, 640), (2, 3, 48, 960)], answer)
-        lines = [np.full((48, width, 3), 255, np.uint8) for width in (900, 100, 600, 200, 500)]
-        read = self.reader(gpu).read(lines)
+        gpu = shapes(Session(FREE), [(2, 3, 48, 320), (2, 3, 48, 640), (2, 3, 48, 960)],
+                     lambda self, model, shape, folder: Session(FREE, answer))
+        reader = self.reader(gpu)
+        with mock.patch.object(gpu, "read", side_effect=lambda t, b: asked.append(t.shape) or
+                               fixed_shapes.FixedShapes.read(gpu, t, b)):
+            lines = [np.full((48, width, 3), 255, np.uint8) for width in (900, 100, 600, 200, 500)]
+            read = reader.read(lines)
+        self.assertEqual([(shape[0], shape[3]) for shape in asked], [(2, 320), (2, 600), (1, 900)])
         self.assertEqual(widest, [320, 640, 960])  # 100 and 200, 500 and 600, 900 alone
         self.assertEqual([r.text for r in read], ["a"] * 5)
 
-    def test_a_batch_is_padded_to_the_shape_and_the_frames_are_cut(self):
-        gpu = Gpu([(2, 3, 48, 640)], lambda tensor: np.ones((2, tensor.shape[3] // 8, 3), np.float32))  # 8 pixels a frame
-        batch = np.full((2, 3, 48, 400), 0.5, np.float32)
-        frames = self.reader(gpu).probabilities(batch)
-        given = gpu.given[0]
-        self.assertEqual(given.shape, (2, 3, 48, 640))
-        self.assertTrue((given[:2, :, :, :400] == 0.5).all())
-        self.assertEqual(float(given[:, :, :, 400:].max()), 0.0)  # padding is zero
-        self.assertEqual(frames.shape, (2, 50, 3))  # 400 pixels, 8 to a frame
-
-    def test_a_canvas_no_shape_holds_goes_to_the_cpu(self):
+    def test_what_the_gpu_does_not_read_goes_to_the_cpu(self):
         cpu = Session(FREE, lambda x: np.ones((len(x), 5, 3), np.float32))
-        with tempfile.TemporaryDirectory() as folder:
-            pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
-            with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=cpu), \
-                    mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=Gpu([(2, 3, 48, 320)])):
-                reader = ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
-        self.assertEqual(reader.probabilities(np.zeros((1, 3, 48, 2000), np.float32)).shape, (1, 5, 3))
+        gpu = shapes(Session(FREE), [(2, 3, 48, 320)])
+        best, score = self.reader(gpu, cpu).frames(np.zeros((1, 3, 48, 2000), np.float32), [0])
+        self.assertEqual((best.shape, score.shape), ((1, 5), (1, 5)))
+        self.assertTrue((best == 1).all())  # class 0 is banned here
+        self.assertEqual(len(cpu.fed), 1)
 
 
 class Detector_(unittest.TestCase):

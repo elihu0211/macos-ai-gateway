@@ -10,8 +10,9 @@ import cv2
 import numpy as np
 
 from config import Coreml
-from pipeline.fixed_shapes import on_gpu
 from pipeline.detector import cpu_session, infer, read_yaml, split_wide
+from pipeline.fixed_shapes import best_frames
+from pipeline.inference import on_gpu
 from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
 
 
@@ -43,16 +44,13 @@ class PPOCRv6Reader:
             self.requested[banned] = sorted({*self.banned, *banned_indices(self.table, banned)})
         return self.requested[banned]
 
-    def probabilities(self, tensor: np.ndarray) -> np.ndarray:
-        """Per frame class probabilities of a (lines, 3, height, canvas) batch, as many frames as the canvas gives."""
-        lines, canvas = tensor.shape[0], tensor.shape[3]
-        bucket = self.gpu.fit((self.gpu_batch, *tensor.shape[1:])) if self.gpu and lines <= self.gpu_batch else None
-        if self.gpu and bucket:
-            padded = np.zeros(bucket, np.float32)
-            padded[:lines, :, :, :canvas] = tensor
-            out = self.gpu.run(padded)
-            return out[:lines, :math.ceil(out.shape[1] * canvas / bucket[3])]
-        return infer(self.session, {self.session.get_inputs()[0].name: tensor})[0]
+    def frames(self, tensor: np.ndarray, banned: list[int]) -> tuple[np.ndarray, np.ndarray]:
+        """The winning class of every frame of a (lines, 3, height, canvas) batch and its probability, (lines, frames)
+        each, as many frames as the canvas gives. The classes in `banned` never win."""
+        read = self.gpu.read(tensor, banned) if self.gpu else None
+        if read is not None:
+            return read
+        return best_frames(infer(self.session, {self.session.get_inputs()[0].name: tensor})[0], banned)
 
     def read(self, lines: Sequence[np.ndarray], banned: str = "") -> list[LineRead]:
         """Horizontal RGB line images -> one reading each. Lines of similar width share a batch.
@@ -70,12 +68,10 @@ class PPOCRv6Reader:
             for row, k in enumerate(part):
                 resized = cv2.resize(pieces[k][1][:, :, ::-1], (widths[k], self.height))  # the model expects BGR
                 tensor[row, :, :, :widths[k]] = (resized.astype(np.float32) / 255 - 0.5).transpose(2, 0, 1) / 0.5
-            probabilities = self.probabilities(tensor)
-            probabilities[:, :, self.classes(banned)] = 0  # these classes never win
+            best, score = self.frames(tensor, self.classes(banned))
             for row, k in enumerate(part):
-                frames = probabilities[row][:math.ceil(probabilities.shape[1] * widths[k] / canvas)]
-                best = frames.argmax(1)
-                read[k] = frames_to_text(best.tolist(), frames[np.arange(len(best)), best].tolist(), self.table)
+                end = math.ceil(best.shape[1] * widths[k] / canvas)
+                read[k] = frames_to_text(best[row, :end].tolist(), score[row, :end].tolist(), self.table)
         out = [LineRead() for _ in lines]
         spans: list[list[tuple[float, float]]] = [[] for _ in lines]
         offsets = [0] * len(lines)  # pixels of the line already laid out

@@ -37,6 +37,7 @@ from documents.scheduler import Scheduler
 from documents.store import Store
 from pipeline.arbiter import apply_third_readings, finalise
 from pipeline.chars import attach
+from pipeline.inference import InferenceProcess
 from recognizers.base import ReadOptions
 
 
@@ -56,18 +57,17 @@ BATCH_LINES = settings.ocr_batch_lines
 JOB_TIMEOUT = settings.ocr_job_timeout
 
 
-def memory_limits(chosen, coreml):
+def memory_limits(chosen):
     """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
 
-    At least twice the measured peak (docs/en/architecture.md, "Memory"). With CoreML on, a fast process was measured
-    at 3.8 GB, and a dual one, which loads the same reader, has not been measured: what nobody has chosen doubles."""
-    times = 2 if coreml else 1
+    At least twice the measured peak (docs/en/architecture.md, "Memory"). CoreML does not change it: the GPU sessions
+    are in the inference process, which builds fixed shapes only and has no limit."""
     fast, dual = chosen.ocr_fast_max_memory_mb, chosen.ocr_dual_max_memory_mb
-    return {"fast": 4096 * times if fast is None else fast, "dual": 5120 * times if dual is None else dual,
+    return {"fast": 4096 if fast is None else fast, "dual": 5120 if dual is None else dual,
             "full": chosen.ocr_full_max_memory_mb}
 
 
-MEMORY = memory_limits(settings, config.coreml.enabled)
+MEMORY = memory_limits(settings)
 MAX_BODY = settings.ocr_max_body_mb * MB
 MAX_DOCUMENT = settings.documents_max_mb * MB
 
@@ -259,6 +259,9 @@ async def read_request(request: Request, place: Place) -> ChatRequest:
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     state["lanes"] = {name: Lane(WORKERS[name], QUEUES[name]) for name in WORKERS}
+    # one process holds the GPU sessions, so that they are built once and not in every worker; the workers started
+    # below find it through their environment
+    state["inference"] = InferenceProcess(config) if config.coreml.enabled and jobs.present("ppocr") else None
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
     state["pools"] = {
         name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
@@ -278,6 +281,8 @@ async def lifespan(application: FastAPI):
     await scheduler.stop()
     for pool in state["pools"].values():
         await pool.close()
+    if state["inference"]:
+        state["inference"].close()
     store.close()
 
 
@@ -339,6 +344,8 @@ async def health():
             "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
             "documents": {"unfinished": app.state.documents.store.active()}}
+    if state["inference"]:  # while it is down the workers read on their CPU, so the service stays up
+        body["inference"] = "running" if state["inference"].alive() else "down"
     return JSONResponse(body, status_code=503 if failed else 200)
 
 

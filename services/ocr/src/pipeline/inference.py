@@ -1,0 +1,385 @@
+"""One process owns the CoreML sessions, and the worker processes send it what they have prepared.
+
+Core ML keeps GPU memory for every session a process builds, gigabytes of it, so a session of every shape in every
+worker does not fit a small Mac. The workers keep the decoding, the pre- and post-processing and their CPU sessions;
+this process builds each shape once. Line requests that are already waiting for a width are read in the same runs;
+nothing waits for more of them to arrive.
+
+The arrays go through shared memory, one segment for each worker: a page is 38 MB of floats, which takes over 100 ms
+to pass through a socket. The messages beside them are small and go through a Unix socket that only processes with the
+key of the service can open. Whatever goes wrong here, a worker reads the input with its CPU session.
+"""
+from __future__ import annotations
+
+import collections
+import multiprocessing
+import os
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import Sequence
+from multiprocessing import shared_memory
+from multiprocessing.connection import Client, Connection, Listener
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import onnxruntime
+
+from config import Config, Coreml
+from pipeline import fixed_shapes
+from pipeline.fixed_shapes import FixedShapes, Shape, smallest
+
+SOCKET = "OCR_INFERENCE_SOCKET"  # set by a service that runs an inference process; its workers inherit it
+READY_WAIT = 600  # a first start compiles every shape, minutes on a cold cache
+REPLY_WAIT = 120  # a run takes under a second; this one is not coming back
+MERGE_LINES = 32  # lines of waiting requests that are read together
+
+
+def key() -> bytes:
+    """The key of the socket. Processes spawned by the service inherit it, and nothing else knows it."""
+    return bytes(multiprocessing.current_process().authkey)
+
+
+# the inference process
+
+
+class _Request:
+    """One call of a worker: `op` is run (a tensor of a built shape) or read (lines, with the classes banned)."""
+
+    def __init__(self, op: str, kind: str, array: np.ndarray, extra: tuple[Any, ...], peer: "_Peer") -> None:
+        self.op, self.kind, self.array, self.extra, self.peer = op, kind, array, extra, peer
+
+
+class _Peer:
+    """A connected worker and the segment its arrays are in."""
+
+    def __init__(self, connection: Connection) -> None:
+        self.connection = connection
+        self.segment: shared_memory.SharedMemory | None = None
+
+    def view(self, name: str, shape: Shape) -> np.ndarray:
+        if self.segment is None or self.segment.name != name:
+            self.close()
+            # the worker unlinks the name once it knows we have it, and keeps track of it until then
+            self.segment = shared_memory.SharedMemory(name, track=False)
+        return np.ndarray(shape, np.float32, buffer=self.segment.buf)
+
+    def reply(self, arrays: Sequence[np.ndarray]) -> None:
+        """Put the answer where the input was, which has been read by now."""
+        assert self.segment is not None
+        places, offset = [], 0
+        for array in arrays:
+            np.ndarray(array.shape, array.dtype, buffer=self.segment.buf, offset=offset)[...] = array
+            places.append((array.shape, array.dtype.str, offset))
+            offset += array.nbytes
+        self.send(("ok", places))
+
+    def send(self, message: object) -> None:
+        try:
+            self.connection.send(message)
+        except OSError:  # the worker is gone
+            pass
+
+    def close(self) -> None:
+        if self.segment is not None:
+            try:
+                self.segment.close()
+            except BufferError:  # a view is still alive; it goes with the process
+                pass
+            self.segment = None
+
+
+class _Server:
+    def __init__(self, gpu: dict[str, FixedShapes]) -> None:
+        self.gpu = gpu
+        self.requests: collections.deque[_Request] = collections.deque()
+        self.arrived = threading.Condition()
+        self.ready = threading.Event()
+        self.busy_since: float | None = None
+        self.reads = self.merged = 0
+
+    def accept(self, listener: Listener) -> None:
+        while True:
+            try:
+                connection = listener.accept()
+            except (OSError, EOFError, multiprocessing.AuthenticationError):
+                continue
+            threading.Thread(target=self.receive, args=(_Peer(connection),), daemon=True).start()
+
+    def receive(self, peer: _Peer) -> None:
+        """One thread for each worker. A worker waits for its answer, so it has one request here at a time."""
+        self.ready.wait()
+        try:
+            peer.connection.send(("ready", {kind: sorted(gpu.sessions) for kind, gpu in self.gpu.items()}))
+            while True:
+                op, kind, name, shape, *extra = peer.connection.recv()
+                with self.arrived:  # no name is kept for the view: the segment can then be closed
+                    self.requests.append(_Request(op, kind, peer.view(name, shape), tuple(extra), peer))
+                    self.arrived.notify()
+        except (EOFError, OSError):
+            pass
+        finally:
+            peer.close()
+
+    def bucket(self, request: _Request) -> Shape | None:
+        return self.gpu[request.kind].fit((1, *request.array.shape[1:]))
+
+    def take(self) -> list[_Request]:
+        """The next request, and for lines the waiting ones that the same shape reads."""
+        with self.arrived:
+            while not self.requests:
+                self.arrived.wait()
+            group = [self.requests.popleft()]
+            if group[0].op == "read":
+                bucket, lines = self.bucket(group[0]), len(group[0].array)
+                for request in list(self.requests):
+                    if (request.op == "read" and lines + len(request.array) <= MERGE_LINES
+                            and self.bucket(request) == bucket):
+                        self.requests.remove(request)
+                        group.append(request)
+                        lines += len(request.array)
+            return group
+
+    def answer(self, group: list[_Request]) -> None:
+        gpu = self.gpu[group[0].kind]
+        if group[0].op == "run":
+            group[0].peer.reply([gpu.run(group[0].array)])
+            return
+        results = gpu.read_together([(request.array, request.extra[0]) for request in group])
+        for request, (best, score) in zip(group, results):
+            request.peer.reply([best.astype(np.int32), score.astype(np.float32)])
+        before = self.reads
+        self.reads += len(group)
+        self.merged += len(group) - 1
+        if before // 500 != self.reads // 500:
+            print(f"inference: {self.reads} requests for lines, {self.merged} of them read with another", flush=True)
+
+    def work(self) -> None:
+        while True:
+            group = self.take()
+            self.busy_since = time.monotonic()
+            try:
+                self.answer(group)
+            except Exception as error:  # the workers read it on the CPU
+                print(f"inference: {group[0].kind} failed: {error}", flush=True)
+                for peer in [request.peer for request in group]:
+                    peer.send(("error", str(error)))
+            self.busy_since = None
+            del group  # the views into the segments, so that they can be closed
+
+    def watch(self, limit: float) -> None:
+        """A Core ML call that never returns would stop every worker: exit, and the service starts a new process."""
+        while True:
+            time.sleep(5)
+            started = self.busy_since
+            if started is not None and time.monotonic() - started > limit:
+                print(f"inference: a run has taken over {limit:.0f} s, giving up", flush=True)
+                os._exit(1)
+
+
+def build(config: Config) -> dict[str, FixedShapes]:
+    """The GPU sessions of the detector and of reader A, one for each shape."""
+    from pipeline.detector import cpu_session  # the detector imports this module
+
+    options, ppocr = config.coreml, config.models.ppocr
+    wanted: dict[str, tuple[int, list[Shape]]] = {
+        "det": (config.cpu.det_threads, [(1, 3, h, w) for h, w in options.det_shapes]),
+        "rec": (config.cpu.reader_a_threads,
+                [(options.rec_batch, 3, config.recognizer.a_height, w) for w in options.rec_widths]),
+    }
+    built = {}
+    for kind, (threads, shapes) in wanted.items():
+        model = ppocr / kind / "inference.onnx"
+        gpu = fixed_shapes.on_gpu(model, cpu_session(model, threads), shapes, options)
+        if gpu:
+            built[kind] = gpu
+    return built
+
+
+def serve(address: str, config: Config) -> None:
+    """The inference process."""
+    parent = multiprocessing.parent_process()
+    if parent is not None:  # it must not outlive a service that was killed
+        threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
+    Path(address).unlink(missing_ok=True)  # left by the process this one replaces
+    server = _Server({})
+    with Listener(address, family="AF_UNIX", backlog=64, authkey=key()) as listener:
+        # workers may connect while the shapes are compiled; they are answered when that is done
+        threading.Thread(target=server.accept, args=(listener,), daemon=True).start()
+        server.gpu = build(config)
+        server.ready.set()
+        threading.Thread(target=server.watch, args=(REPLY_WAIT,), daemon=True).start()
+        server.work()
+
+
+class InferenceProcess:
+    """Starts the inference process, starts it again when it dies, and stops it with the service."""
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.folder = tempfile.mkdtemp(prefix="ocr-")  # only this user can enter it
+        self.address = os.path.join(self.folder, "inference")
+        os.environ[SOCKET] = self.address
+        self.closing = threading.Event()
+        self.process = self._start()
+        threading.Thread(target=self._keep, daemon=True).start()
+
+    def _start(self) -> Any:
+        process = multiprocessing.get_context("spawn").Process(target=serve, args=(self.address, self.config),
+                                                                daemon=True)
+        process.start()
+        return process
+
+    def _keep(self) -> None:
+        delay = 1.0
+        while not self.closing.is_set():
+            started = time.monotonic()
+            self.process.join()
+            if self.closing.is_set():
+                return
+            # one that dies as soon as it starts is not started again and again without a pause
+            delay = 1.0 if time.monotonic() - started > 300 else min(60.0, delay * 2)
+            print(f"inference process exited ({self.process.exitcode}), starting another in {delay:.0f} s", flush=True)
+            if self.closing.wait(delay):
+                return
+            self.process = self._start()
+
+    def alive(self) -> bool:
+        return self.process.is_alive()
+
+    def close(self) -> None:
+        self.closing.set()
+        self.process.kill()
+        self.process.join(10)
+        os.environ.pop(SOCKET, None)
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+# the workers
+
+
+class Link:
+    """The connection of one worker process to the inference process, and its shared memory."""
+
+    def __init__(self, address: str) -> None:
+        self.address = address
+        self.lock = threading.Lock()
+        self.connection: Connection | None = None
+        self.shapes: dict[str, list[Shape]] | None = None
+        self.segment: shared_memory.SharedMemory | None = None
+        self.named = False  # does the segment still have a name?
+
+    def built(self, wait: float = 0) -> dict[str, list[Shape]] | None:
+        """The shapes the inference process has built, or None while it is not there. Waits up to `wait` seconds."""
+        if self.shapes is not None:
+            return self.shapes
+        deadline = time.monotonic() + wait
+        try:
+            while self.connection is None:
+                try:
+                    self.connection = Client(self.address, family="AF_UNIX", authkey=key())
+                except (FileNotFoundError, ConnectionRefusedError):  # not listening yet
+                    if time.monotonic() >= deadline:
+                        return None
+                    time.sleep(0.1)
+            if not self.connection.poll(max(0.0, deadline - time.monotonic())):
+                return None
+            _, self.shapes = self.connection.recv()
+        except (EOFError, OSError, multiprocessing.AuthenticationError) as error:
+            self._drop(error)
+        return self.shapes
+
+    def call(self, op: str, kind: str, array: np.ndarray, *extra: object) -> list[np.ndarray] | None:
+        """Send float32 `array`; the arrays of the answer, or None when there is none."""
+        with self.lock:
+            if self.built() is None:
+                return None
+            assert self.connection is not None
+            try:
+                segment = self._segment(array.nbytes)
+                np.ndarray(array.shape, np.float32, buffer=segment.buf)[...] = array
+                self.connection.send((op, kind, segment.name, array.shape, *extra))
+                if not self.connection.poll(REPLY_WAIT):
+                    raise TimeoutError(f"no answer in {REPLY_WAIT} s")
+                status, value = self.connection.recv()
+                self._unname()  # both ends hold it now: nothing is left behind, whichever of them is killed
+                if status != "ok":
+                    print(f"inference: {kind} {array.shape} goes to the CPU: {value}", flush=True)
+                    return None
+                return [np.ndarray(shape, dtype, buffer=segment.buf, offset=offset).copy()
+                        for shape, dtype, offset in value]
+            except (EOFError, OSError, TimeoutError) as error:
+                self._drop(error)
+                return None
+
+    def _segment(self, size: int) -> shared_memory.SharedMemory:
+        if self.segment is None or self.segment.size < size:
+            self._release()
+            self.segment = shared_memory.SharedMemory(create=True, size=size)
+            self.named = True
+        return self.segment
+
+    def _unname(self) -> None:
+        if self.named and self.segment is not None:
+            self.segment.unlink()
+            self.named = False
+
+    def _release(self) -> None:
+        if self.segment is not None:
+            self._unname()
+            try:
+                self.segment.close()
+            except BufferError:
+                pass
+            self.segment = None
+
+    def _drop(self, error: BaseException) -> None:
+        print(f"inference: lost ({type(error).__name__}: {error}), the CPU reads until it is back", flush=True)
+        if self.connection is not None:
+            self.connection.close()
+        self.connection = self.shapes = None
+        self._release()  # a new process could not open a segment without a name
+
+
+class Remote:
+    """What a worker holds in place of its own `FixedShapes`, with the same `fit`, `run` and `read`."""
+
+    def __init__(self, link: Link, kind: str, cpu: onnxruntime.InferenceSession) -> None:
+        self.link, self.kind, self.cpu = link, kind, cpu
+        self.name = cpu.get_inputs()[0].name
+        self.declared = tuple(cpu.get_inputs()[0].shape)
+
+    def fit(self, shape: Sequence[int], waste: float | None = None) -> Shape | None:
+        shapes = self.link.built()
+        return smallest(shapes.get(self.kind, []), self.declared, shape, waste) if shapes else None
+
+    def run(self, tensor: np.ndarray) -> np.ndarray:
+        answer = self.link.call("run", self.kind, tensor)
+        if answer is None:
+            return np.asarray(self.cpu.run(None, {self.name: tensor})[0])
+        return answer[0]
+
+    def read(self, lines: np.ndarray, banned: Sequence[int]) -> tuple[np.ndarray, np.ndarray] | None:
+        if not self.fit((1, *lines.shape[1:])):
+            return None
+        answer = self.link.call("read", self.kind, lines, np.asarray(banned, np.int32))
+        return None if answer is None else (answer[0], answer[1])
+
+
+_links: dict[str, Link] = {}
+
+
+def on_gpu(model: Path, cpu: onnxruntime.InferenceSession, shapes: Sequence[Shape],
+           options: Coreml) -> FixedShapes | Remote | None:
+    """What does this model's work on the GPU: in a service, its inference process (`Remote`); in a script or a tool
+    that has none, sessions of its own. None where the CPU does all of it, see `fixed_shapes.on_gpu`."""
+    address = os.environ.get(SOCKET)
+    if not address:
+        return fixed_shapes.on_gpu(model, cpu, shapes, options)
+    if not options.enabled or not shapes:
+        return None
+    link = _links.setdefault(address, Link(address))
+    link.built(READY_WAIT)  # the pool reports itself ready when the GPU is
+    return Remote(link, model.parent.name, cpu)  # the models are in det/ and rec/
