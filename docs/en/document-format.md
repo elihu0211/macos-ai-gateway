@@ -1,8 +1,8 @@
-# Common document format `document.v1` (proposal)
+# Common document format `document.v1`
 
 **English** · [繁體中文](../zh-TW/document-format.md)
 
-For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **This is a proposal and is not implemented**; for today's fields see the [API](api.md), the [Documents API](documents-api.md) and the [De-identification API](redact-api.md).
+For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **What is built:** `POST /v1/ocr` and `POST /v1/redact` of the two services answer with this structure (one image; `redact` also takes a PDF). The gateway does not offer these paths yet, and the rest is still a proposal.
 
 ## Goals
 
@@ -12,12 +12,22 @@ For whoever decides on or builds the response format: one result structure for O
 
 ## How to ask for it
 
-| Endpoint | How |
-| :--- | :--- |
-| `POST /v1/chat/completions` | `response_format` of `json_object`, plus `schema: "document.v1"` (in `extra_body` with the OpenAI SDK). The result is the JSON string in `choices[0].message.content` |
-| `GET /v1/documents/{id}/result` | `format=document.v1` |
+| Endpoint | Service | State |
+| :--- | :--- | :--- |
+| `POST /v1/ocr` | OCR, `127.0.0.1:8001` | Built |
+| `POST /v1/redact` | De-identification, `127.0.0.1:8002` | Built |
+| The same paths on the gateway, `:4000` | How a key's model and rate limits apply has to be decided | Proposal |
+| `GET /v1/documents/{id}/result?format=document.v1` | Documents API | Proposal |
 
-The JSON Schema goes in `docs/openapi/`, for callers to generate types from.
+The request is one JSON object with the image in `file` (a base64 data URI); the other fields are those of the [OCR](api.md#request) and [de-identification](redact-api.md#request) requests:
+
+```json
+{"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
+```
+
+A collection to import into Postman is in [`docs/postman/`](../postman/local.postman_collection.json); it uses invented data and needs both services running.
+
+The response body is the object below. `/v1/chat/completions` is unchanged. Errors keep today's format; the fixed codes below are not built.
 
 ## Structure
 
@@ -26,6 +36,7 @@ The JSON Schema goes in `docs/openapi/`, for callers to generate types from.
   "schema": "document.v1",
   "id": "doc_5785a2f700069d093cfe87c0",
   "status": "completed",
+  "model": "hybrid-ocr",
   "source": {"media_type": "application/pdf", "sha256": "9f2c…", "page_count": 1},
   "pages": [{
     "page": 1, "status": "ok", "width": 1654, "height": 2339, "rotation": 0,
@@ -43,7 +54,7 @@ The JSON Schema goes in `docs/openapi/`, for callers to generate types from.
     "error": null
   }],
   "review": [{
-    "page": 1, "line_id": "p1-l1", "reason": "readers_disagree", "span": [5, 8],
+    "page": 1, "line_id": "p1-l1", "reason": "readers_disagree",
     "alternatives": [{"text": "230", "source": "pp_ocrv6"}, {"text": "280", "source": "sikadeer_flash"}]
   }],
   "redactions": [],
@@ -57,6 +68,7 @@ The JSON Schema goes in `docs/openapi/`, for callers to generate types from.
 | Field | Content |
 | :--- | :--- |
 | `schema` | Always `document.v1` |
+| `model` | The engine that read, or `redact` |
 | `id` | The document job's ID; `null` for a single image |
 | `status` | `completed` or `failed`. One failed page makes it `failed`; the other pages are still given |
 | `source` | Type, SHA-256 and page count of the original file |
@@ -92,7 +104,7 @@ The JSON Schema goes in `docs/openapi/`, for callers to generate types from.
 
 ### Disputes and review
 
-`text` has no marks and reads as ordinary text. A disputed line takes the first of its `alternatives` (`pp_ocrv6`), has `review` set to `true`, and `review[]` lists every reading; `span` is the range of characters `[start, end)` of the line's `text` in dispute.
+`text` has no marks and reads as ordinary text. A disputed line takes the reading the arbiter chose, has `review` set to `true`, and `review[]` lists each reader's reading of the whole line.
 
 **This changes how an unsure character shows.** Today's `⟦a|b⟧` stays in the text, so a caller that reads only `text` sees it (O2 in the [OCR specification](ocr-spec.md#requirements)); with `document.v1` it takes a look at `review`. So:
 
@@ -157,5 +169,4 @@ Not taken:
 
 | Question | Effect |
 | :--- | :--- |
-| Is `pp_ocrv6`'s reading the right `text` for a disputed line | For lines the decoder read, its reading may be better; to be compared on the [evaluation](ocr-evaluation.md) data |
-| Also give the text with its marks | Keeps today's property that reading the text alone shows disputes, at the cost of one more field |
+| Also give the text with its marks | Keeps today's property that reading the text alone shows disputes, at the cost of one more field. `markdown` still has the marks |

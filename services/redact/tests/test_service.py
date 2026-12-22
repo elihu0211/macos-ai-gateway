@@ -24,6 +24,7 @@ import aigw_client  # noqa: E402
 import jobs  # noqa: E402
 import redaction  # noqa: E402
 import worker  # noqa: E402
+from aigw import document  # noqa: E402
 from aigw.queueing import Lane, Overloaded, Rejected  # noqa: E402
 from fastapi import HTTPException, Request  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -83,6 +84,46 @@ class FakeOcr:
 def page(*lines, width=400, height=100, regions=(), review=0):
     return {"text": "\n".join(item["text"] for item in lines), "lines": list(lines), "width": width,
             "height": height, "engine": "pp-ocr", "seconds": 0.1, "review": review, "regions": list(regions)}
+
+
+class Structured(unittest.TestCase):
+    """What POST /v1/redact and POST /v1/ocr answer."""
+
+    def test_a_redaction_gives_places_and_the_file_but_no_text(self):
+        result = {"image": "data:image/png;base64,AAAA", "pdf": None, "width": 400, "height": 100, "pages": None,
+                  "findings": [{"type": "tw_id", "source": "text", "box": [1, 2, 3, 4]}], "review": 1,
+                  "truncated": False}
+        out = document.redacted(result, data_uri())
+        self.assertEqual(out["redactions"], [{"page": 1, "type": "tw_id", "source": "text", "bbox": [1, 2, 3, 4]}])
+        self.assertEqual((out["output"]["media_type"], out["pages"][0]["text"], out["pages"][0]["lines"]),
+                         ("image/png", None, []))
+        self.assertEqual(out["warnings"], [{"page": 1, "code": "unsettled_lines"}])
+        self.assertEqual(out["source"]["media_type"], "image/png")
+
+    def test_a_disputed_line_is_listed_and_the_text_has_no_marks(self):
+        read = {"text": "重 ⟦230|280⟧", "width": 100, "height": 50, "engine": "hybrid-ocr", "lines": [
+            {"text": "重 230", "marked": "重 ⟦230|280⟧", "status": "review", "confidence": 0.4, "bbox": [0, 0, 10, 10],
+             "readings": {"pp_ocrv6": {"text": "重 230"}, "sikadeer_flash": {"text": "重 280"}}}],
+                "regions": [{"type": "text", "bbox": [0, 0, 20, 20]}]}
+        out = document.ocr(read, data_uri(), "text")
+        self.assertEqual(out["pages"][0]["text"], "重 230")
+        self.assertEqual(out["pages"][0]["blocks"][0]["line_ids"], ["p1-l1"])
+        self.assertEqual([a["text"] for a in out["review"][0]["alternatives"]], ["重 230", "重 280"])
+
+    def test_the_full_models_marks_become_review_entries(self):
+        read = {"text": '{"fields": [{"key": "重量", "value": "⟦230|?⟧", "bbox": [0, 0, 999, 999]}]}',
+                "width": 100, "height": 50, "engine": "sikadeer-ocr", "stop": "cap"}
+        out = document.ocr(read, data_uri(), "kv")
+        self.assertEqual(out["pages"][0]["fields"],
+                         [{"key": "重量", "value": "230", "bbox": [0, 0, 100, 50], "review": True}])
+        self.assertEqual(out["warnings"], [{"page": 1, "code": "truncated"}])
+
+    def test_fill_takes_a_colour(self):
+        self.assertTrue(redaction.is_fill("#FF8800"))
+        self.assertFalse(redaction.is_fill("red"))
+        self.assertEqual(worker.RedactRequest(file="x", fill="#ffffff").chat().fill, "#ffffff")
+        painted = redaction.paint(Image.new("RGB", (20, 20), "black"), [(2, 2, 10, 10)], "#ff8800")
+        self.assertEqual(painted.getpixel((5, 5)), (255, 136, 0))
 
 
 class Asked:
