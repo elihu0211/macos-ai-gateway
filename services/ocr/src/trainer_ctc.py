@@ -26,7 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[3] / "lib")]
 from config import load_config  # noqa: E402
 from pipeline.arbiter import align, normal  # noqa: E402
 

@@ -11,8 +11,6 @@ Neither pages nor findings are logged.
 """
 import asyncio
 import json
-import os
-import subprocess
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
@@ -22,6 +20,7 @@ from typing import Any, Literal, Protocol, TypedDict
 import redaction
 from aigw.memory import MB
 from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
+from aigw.settings import Redact, load, performance_cores
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -30,28 +29,16 @@ from pydantic import BaseModel, ValidationError
 import jobs
 
 MODEL = "redact"
-OCR_MODELS = ("pp-ocr", "hybrid-ocr", "apple-vision")
 
 
-def setting(name: str, default: int) -> int:
-    return int(os.environ.get(name) or default)
-
-
-def performance_cores() -> int:
-    try:
-        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
-        return int(out.stdout)
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        return os.cpu_count() or 4
-
-
+settings = load(Redact)
 # a worker waits for the OCR service while it holds a page, so there are more of them than cores would need
-WORKERS = setting("REDACT_WORKERS", min(4, max(1, performance_cores() // 2)))
-QUEUE = setting("REDACT_QUEUE", 32)
-JOB_TIMEOUT = setting("REDACT_JOB_TIMEOUT", 900)
-# MB one worker may take before it is replaced; 0 is no limit. A page of 50 megapixels peaked at 1.9 GB (2026-12).
-MEMORY = setting("REDACT_MAX_MEMORY_MB", 4096)
-MAX_BODY = setting("REDACT_MAX_BODY_MB", 32) * 1024 * 1024
+WORKERS = settings.redact_workers or min(4, max(1, performance_cores() // 2))
+QUEUE = settings.redact_queue
+JOB_TIMEOUT = settings.redact_job_timeout
+# MB one worker may take before it is replaced; 0 is no limit
+MEMORY = settings.redact_max_memory_mb
+MAX_BODY = settings.redact_max_body_mb * MB
 
 class Runner(Protocol):
     """What the service needs of its pool of worker processes: aigw.queueing.WorkerPool is one."""
@@ -86,7 +73,7 @@ class State(TypedDict):
 
 state = State(lane=Lane(WORKERS, QUEUE), pool=Unstarted())
 # the queue counts requests; this counts their bytes, before they are read
-bodies = Bodies(MAX_BODY, setting("REDACT_BODY_BUDGET_MB", 2048) * MB)
+bodies = Bodies(MAX_BODY, settings.redact_body_budget_mb * MB)
 
 
 class Part(BaseModel):

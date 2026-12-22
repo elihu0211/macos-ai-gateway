@@ -1,6 +1,7 @@
 # Publishing the API through Cloudflare Tunnel instead of Caddy (no extra software but cloudflared).
 # Copy, set the hostname, and pass it to cloudflared. Also set in settings.env:
 #   TRUST_LOCAL_PROXY=true
+# `service` below is the gateway at its default address: change it with GATEWAY_PORT.
 #
 # Only the calling paths are published. The Admin UI and management routes stay off the internet:
 # reach them over an SSH tunnel.

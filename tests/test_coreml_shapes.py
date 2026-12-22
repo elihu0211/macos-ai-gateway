@@ -1,5 +1,6 @@
 """The GPU sessions of the detector and of reader A: which shape holds an input, how it is padded and cut, and that
 anything that goes wrong ends on the CPU. No model and no CoreML provider is needed: the sessions are fakes."""
+import dataclasses
 import pathlib
 import sys
 import tempfile
@@ -10,11 +11,14 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src")]
 
-from config import Coreml, Detector, load_config  # noqa: E402
+from config import load_config  # noqa: E402
 from pipeline import detector, fixed_shapes  # noqa: E402
 from recognizers import ppocr_v6_reader  # noqa: E402
+
+SHIPPED = load_config()
 
 
 class Session:
@@ -100,19 +104,20 @@ class Switch(unittest.TestCase):
     model = pathlib.Path("inference.onnx")
 
     def test_off_means_the_cpu(self):
-        self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], Coreml(enabled=False)))
+        off = dataclasses.replace(SHIPPED.coreml, enabled=False)
+        self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], off))
 
     def test_no_provider_means_the_cpu(self):
+        on = dataclasses.replace(SHIPPED.coreml, enabled=True)
         with mock.patch.object(fixed_shapes.onnxruntime, "get_available_providers", return_value=["CPUExecutionProvider"]):
-            self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], Coreml(enabled=True)))
+            self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], on))
 
     def test_the_defaults_and_the_environment(self):
         options = load_config().coreml
         self.assertFalse(options.enabled)  # a process takes about 21 GB with it on
-        self.assertFalse(Coreml().enabled)
         self.assertEqual((options.rec_widths, options.rec_batch), ([320, 480, 640, 960, 1280, 1920], 2))
         self.assertEqual(options.det_shapes, [])  # each shape costs memory in every process
-        for value, enabled in (("0", False), ("off", False), ("1", True), ("on", True)):
+        for value, enabled in (("", False), ("false", False), ("true", True)):
             with mock.patch.dict("os.environ", {"OCR_COREML": value}):
                 self.assertEqual(load_config().coreml.enabled, enabled, value)
 
@@ -137,7 +142,7 @@ class ReaderA(unittest.TestCase):
             pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
             with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=Session(FREE)), \
                     mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=gpu):
-                return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=Coreml())
+                return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
 
     def test_the_gpu_reads_two_lines_a_call_at_the_width_those_two_need(self):
         widest = []
@@ -170,7 +175,7 @@ class ReaderA(unittest.TestCase):
             pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
             with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=cpu), \
                     mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=Gpu([(2, 3, 48, 320)])):
-                reader = ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=Coreml())
+                reader = ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
         self.assertEqual(reader.probabilities(np.zeros((1, 3, 48, 2000), np.float32)).shape, (1, 5, 3))
 
 
@@ -182,7 +187,7 @@ class Detector_(unittest.TestCase):
             cpu = Session(["n", 3, "h", "w"], lambda x: np.full((1, 1, x.shape[2], x.shape[3]), 0.25, np.float32))
             with mock.patch.object(detector, "cpu_session", return_value=cpu), \
                     mock.patch.object(detector, "on_gpu", return_value=gpu):
-                return detector.TextDetector(pathlib.Path(folder), Detector(), 1, Coreml())
+                return detector.TextDetector(pathlib.Path(folder), SHIPPED.detector, 1, SHIPPED.coreml)
 
     def test_a_page_is_padded_with_zero_and_the_map_is_cut_to_the_page(self):
         gpu = Gpu([(1, 3, 128, 128)], lambda tensor: np.full((1, 1, 128, 128), 0.5, np.float32))

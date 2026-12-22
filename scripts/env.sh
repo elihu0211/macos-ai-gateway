@@ -10,11 +10,23 @@ if [ -f "$SETTINGS_FILE" ]; then
   . "$SETTINGS_FILE"
   set +a
 fi
-LOG_DIR="${LOG_DIR:-$HOME/Library/Logs/macos-ai-gateway}"
-BACKUP_DIR="${BACKUP_DIR:-$HOME/Library/Application Support/macos-ai-gateway/backups}"
-export DOCUMENTS_DIR="${DOCUMENTS_DIR:-$HOME/Library/Application Support/macos-ai-gateway/documents}"
-PGPORT="${PGPORT:-5432}"
-export PGPORT
+# A gateway that listens on one address of this Mac does not answer on loopback
+case "${GATEWAY_HOST:-}" in
+"" | 0.0.0.0 | 127.0.0.1 | localhost) ;;
+*) export GATEWAY_LOCAL_HOST="${GATEWAY_LOCAL_HOST:-$GATEWAY_HOST}" ;;
+esac
+# Everything not set by now gets its default. Defaults are not exported: the Python services read the same file
+# (lib/aigw/settings.py), and update.sh must not hand the defaults of the old version to the scripts of the new one.
+load_defaults() {
+  local line name
+  while IFS= read -r line; do
+    case "$line" in [A-Z]*=*) ;; *) continue ;; esac
+    name="${line%%=*}"
+    [ -n "${!name:-}" ] || eval "$line"
+  done <"$ROOT/config/defaults.env"
+}
+load_defaults
+export PGPORT # for psql and pg_isready
 export PRISMA_BINARY_CACHE_DIR="$ROOT/var/prisma"
 # launchd passes a very short PATH: add uv, node, psql and friends
 export PATH="$ROOT/gateway/.venv/bin:/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/bin:$HOME/.local/bin:$PATH"
@@ -25,6 +37,12 @@ services() {
   for file in "$ROOT"/services/*/service.env; do basename "$(dirname "$file")"; done
 }
 port_of() { (. "$ROOT/services/$1/service.env" && echo "$PORT"); }
+
+# Stop here when a setting has a value that cannot be used, before anything is started or deleted because of it
+check_settings() {
+  SETTINGS_FILE="$SETTINGS_FILE" PYTHONPATH="$ROOT/lib" "$ROOT/gateway/.venv/bin/python" -m aigw.settings ||
+    die "correct it in $SETTINGS_FILE (names and defaults: config/defaults.env)"
+}
 
 # KEYCHAIN_PREFIX lets tests use a separate set of items and leave the real ones alone
 kc_name() { printf '%s%s' "${KEYCHAIN_PREFIX:-}" "$1"; }

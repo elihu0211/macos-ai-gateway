@@ -87,6 +87,7 @@ install)
     ;;
   esac
   [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
+  check_settings
   mkdir -p "$AGENT_DIR" "$LOG_DIR"
   # start from nothing, so that a removed service or a disabled proxy leaves no job behind
   remove_all
@@ -112,6 +113,8 @@ uninstall)
   fi
   ;;
 restart)
+  # launchd would start a service that refuses its settings again and again
+  check_settings
   for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
   ;;
 status)
@@ -129,7 +132,7 @@ status)
     echo
   done
   printf 'gateway readiness: '
-  curl -s -m 5 http://127.0.0.1:4000/health/readiness || printf 'no answer'
+  curl -s -m 5 "$GATEWAY_URL/health/readiness" || printf 'no answer'
   echo
   ;;
 *)

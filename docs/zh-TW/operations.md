@@ -109,7 +109,7 @@ scripts/service.sh restart
 
 ## 備份
 
-每天 03:30 自動備份到 `~/Library/Application Support/macos-ai-gateway/backups/`，保留最近 14 份。手動：
+每天 03:30 自動備份到 `~/Library/Application Support/macos-ai-gateway/backups/`，保留最近 14 份（`BACKUP_KEEP`）。手動：
 
 ```bash
 scripts/backup.sh

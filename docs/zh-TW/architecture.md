@@ -105,6 +105,7 @@ flowchart TB
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
 ```text
+config/           所有設定與預設值，腳本與服務都讀這一份
 gateway/          LiteLLM 設定與啟動腳本
 services/<name>/  一個模型服務一個資料夾：程式、相依、埠號、冒煙測試
 lib/aigw/         各服務共用的排隊元件
@@ -258,7 +259,7 @@ flowchart TB
   end
   subgraph opt["Apple GPU：選用，預設關閉"]
     direction LR
-    REC["PP-OCRv6 辨識<br/>Core ML，一次 2 行、6 種寬度<br/>OCR_COREML=1"] ~~~ DET["PP-OCRv6 偵測<br/>Core ML<br/>coreml.det_shapes 有列才用"]
+    REC["PP-OCRv6 辨識<br/>Core ML，一次 2 行、6 種寬度<br/>OCR_COREML=true"] ~~~ DET["PP-OCRv6 偵測<br/>Core ML<br/>coreml.det_shapes 有列才用"]
   end
   subgraph cpu["CPU"]
     direction LR
@@ -276,9 +277,9 @@ flowchart TB
 
 偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，Apple Vision 指定 CPU 運算裝置（改指定 GPU 或 Neural Engine，在 60 張產生的頁面上速度與文字都沒有變，查證於 2026-12）。完整版用 PyTorch 在 GPU 上執行（`full.device: auto`）：爭議行每行約 0.24 秒，CPU 是 0.7 秒（查證於 2026-12）。它在 GPU 上的記憶體還沒量過；`full.device: cpu` 可以關掉。
 
-PP-OCRv6 辨識（讀取器 A）也可以透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行，**預設關閉**，`OCR_COREML=1` 開啟。一次讀 2 行，補到 6 種寬度中容得下它們的最小一種；`fast` 行程的記憶體從 1.8 GB 變成 3.8 GB（讀完 80 頁後的 `footprint`，2026-12）。**開啟時要把 `OCR_FAST_WORKERS` 減半**：在一台忙碌的 M4 Pro 上，2 個 GPU 行程兩輪分別比 4 個 CPU 行程快 4.9 與 2.6 倍，記憶體峰值相近（9.5 GB 對 9.3 GB）；沒有在空閒的機器上量過。`dual` 行程也會載入讀取器 A，開啟時的用量沒量過。偵測留在 CPU，要在 `coreml.det_shapes` 列出形狀才會上 GPU：整頁大小的一個形狀就要約 2.7 GB。
+PP-OCRv6 辨識（讀取器 A）也可以透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行，**預設關閉**，`OCR_COREML=true` 開啟。一次讀 2 行，補到 6 種寬度中容得下它們的最小一種；`fast` 行程的記憶體從 1.8 GB 變成 3.8 GB（讀完 80 頁後的 `footprint`，2026-12）。**開啟時要把 `OCR_FAST_WORKERS` 減半**：在一台忙碌的 M4 Pro 上，2 個 GPU 行程兩輪分別比 4 個 CPU 行程快 4.9 與 2.6 倍，記憶體峰值相近（9.5 GB 對 9.3 GB）；沒有在空閒的機器上量過。`dual` 行程也會載入讀取器 A，開啟時的用量沒量過。偵測留在 CPU，要在 `coreml.det_shapes` 列出形狀才會上 GPU：整頁大小的一個形狀就要約 2.7 GB。
 
-Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度時，ONNX Runtime 會把 Resize 等節點留在 CPU，而且每個新形狀 Core ML 都要重新最佳化。所以上 GPU 的模型固定在一份短清單的形狀上，每個形狀一個 session（見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml) 的 `coreml`）。Core ML 替每個形狀各留一份 GPU 緩衝區，所以形狀越多、批次越大，記憶體越多：一次 8 行、6 種寬度再加 12 種偵測形狀時，一個行程要 21 GB。整頁或一批文字行補到容得下它的最小形狀，補的部分在輸出時切掉。頁面比所有形狀都大（或超過容得下它的最小形狀的 4 倍）、某個 session 建不起來、執行失敗、`OCR_COREML=0`、ONNX Runtime 沒有這個 provider，都交給 CPU session，偵測器與每個讀取器都留著它。服務因此不依賴 GPU。
+Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度時，ONNX Runtime 會把 Resize 等節點留在 CPU，而且每個新形狀 Core ML 都要重新最佳化。所以上 GPU 的模型固定在一份短清單的形狀上，每個形狀一個 session（見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml) 的 `coreml`）。Core ML 替每個形狀各留一份 GPU 緩衝區，所以形狀越多、批次越大，記憶體越多：一次 8 行、6 種寬度再加 12 種偵測形狀時，一個行程要 21 GB。整頁或一批文字行補到容得下它的最小形狀，補的部分在輸出時切掉。頁面比所有形狀都大（或超過容得下它的最小形狀的 4 倍）、某個 session 建不起來、執行失敗、`OCR_COREML=false`、ONNX Runtime 沒有這個 provider，都交給 CPU session，偵測器與每個讀取器都留著它。服務因此不依賴 GPU。
 
 在 M4 Pro 上、另有一個壓力測試同時在跑時查證（2026-12）：整頁偵測 24 到 300 毫秒，CPU 是 106 到 1216 毫秒；一次 8 行讀完 64 行 0.55 秒，CPU 是 6.4 秒，一次 2 行時每行的時間相近。GPU 算出的和 CPU 一樣：同一份補過的輸入，兩邊的文字與信心值相同。補邊確實改變模型看到的東西，所以偵測器拿什麼來補很重要：它補 0，也就是平均色。重複頁面最後一列與最後一行，在繪製出來的頁面上框移動得比較少，但手機翻拍的高窄收據會有超過一半的輸入被照片的深色邊緣填滿，兩張這樣的頁面在 54 個框中各少了 2 個與 4 個，而且沒有任何錯誤。補 0、偵測在 GPU、讀取在 CPU 時，80 張產生的頁面（每種品質 13,451 字）在乾淨、掃描、翻拍、影印四種品質上分別錯 6、9、7、1,240 字，全部在 CPU 上則是 8、7、5、1,297 字。只有讀取器 A 在 GPU 時（預設的 `coreml` 設定），同樣的 80 頁錯 16、19、116、1,297 字，CPU 是 20、22、119、1,309 字；4,709 行中有 202 行的信心值差超過 0.05，會影響 `hybrid-ocr` 把哪些行送第三讀。寬度少於 6 種時補邊更多，偏移的行也更多。沒有查過真實的掃描或照片。
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Back up the database, keep the latest 14, and trim oversized service logs.
+# Back up the database, keep the latest BACKUP_KEEP, and rotate logs larger than LOG_MAX_MB.
 source "$(dirname "$0")/env.sh"
 umask 077
 
@@ -14,11 +14,13 @@ PGPASSWORD="${rest%%@*}" pg_dump -h "${address%:*}" -p "${address##*:}" -U litel
 mv "$file.partial" "$file"
 echo "backed up to $file"
 
-ls -1t "$BACKUP_DIR"/litellm-*.dump | tail -n +15 | while read -r old; do rm -- "$old"; done
+# after the backup, which no mistake in a setting should prevent, and before anything is deleted because of one
+check_settings
+ls -1t "$BACKUP_DIR"/litellm-*.dump | tail -n +$((BACKUP_KEEP + 1)) | while read -r old; do rm -- "$old"; done
 
 for log in "$LOG_DIR"/*.log; do
   [ -f "$log" ] || continue
-  if [ "$(stat -f %z "$log")" -gt $((20 * 1024 * 1024)) ]; then
+  if [ "$(stat -f %z "$log")" -gt $((LOG_MAX_MB * 1024 * 1024)) ]; then
     cp "$log" "$log.1"
     : >"$log"
   fi

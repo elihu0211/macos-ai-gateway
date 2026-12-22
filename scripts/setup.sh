@@ -58,7 +58,7 @@ cat <<MSG
 Done.
   Run in the foreground, one terminal each: services/ocr/run.sh, services/redact/run.sh and gateway/run.sh
   Run as background services:               scripts/service.sh install
-  Admin UI:       http://127.0.0.1:4000/ui  (user admin)
+  Admin UI:       $GATEWAY_URL/ui  (user $UI_USERNAME)
   Read password:  security find-generic-password -a "\$USER" -s $(kc_name LITELLM_UI_PASSWORD) -w
   Store $(kc_name LITELLM_SALT_KEY) in your password manager too: without it, credentials in the database cannot be decrypted.
 MSG

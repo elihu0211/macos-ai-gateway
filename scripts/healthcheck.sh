@@ -30,7 +30,7 @@ advise() {
 }
 
 for _ in $(seq "${HEALTH_TRIES:-90}"); do
-  if curl -sf -m 5 http://127.0.0.1:4000/health/readiness >/dev/null && services_up; then
+  if curl -sf -m 5 "$GATEWAY_URL/health/readiness" >/dev/null && services_up; then
     smoke || die "a smoke test failed, see $LOG_DIR"
     advise
     echo "healthy"
