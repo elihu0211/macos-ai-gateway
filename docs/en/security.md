@@ -16,7 +16,7 @@ For security teams, legal and audit staff, and architects. Each question gets it
 | [8. Recorded content](#8-does-litellm-record-files-or-results) | Mostly | Images and results reach neither the database nor the logs; error messages do |
 | [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the proxy has no rate limit |
 | [10. Memory](#10-does-memory-run-out-when-many-people-upload-large-files) | Partly | Not with ordinary scans; it may when every limit is reached at once |
-| [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes, except two columns | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
+| [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
 | [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Yes | Scripts never run; a PDF is parsed in a sandboxed process, and too much time or memory costs one job |
 
 ## Transport
@@ -165,7 +165,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 
 Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which model runs on the CPU or the GPU is in the [architecture](architecture.md).
 
-- **The `text` output of a two-column page mixes the columns**, because lines are ordered by row. Not fixed yet. `markdown` and `json` follow the layout blocks, but two columns have not been measured.
+- The `text` of a page set in columns is read column by column; the [API reference](api.md#reading-order) says how that is told and where it fails. `markdown` and `json` follow the layout blocks, but pages in columns have not been measured.
 - The error rates come from generated pages and public documents. **No real scans have been measured.**
 - This project does not use a vision language model on MLX. The small ones are about as large as the full model used here, and no public scores for Traditional Chinese were found.
 
@@ -194,7 +194,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | Order | Item | Questions | Effort |
 | :--- | :--- | :--- | :--- |
 | 1 | A dedicated service account, tested | 7 | Medium |
-| 2 | Reading order of two columns; one measurement with real documents | 11 | Medium |
+| 2 | Measure recognition and the order of columns once with real documents | 11 | Medium |
 | 3 | Deletion records | 5 | Medium |
 | 4 | Mutual TLS (optional) | 1 | Medium |
 | 5 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
