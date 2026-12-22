@@ -54,9 +54,20 @@ QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "ful
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
 BATCH_LINES = settings.ocr_batch_lines
 JOB_TIMEOUT = settings.ocr_job_timeout
-# MB one process may take, its models included, before it is replaced; 0 is no limit
-MEMORY = {"fast": settings.ocr_fast_max_memory_mb, "dual": settings.ocr_dual_max_memory_mb,
-          "full": settings.ocr_full_max_memory_mb}
+
+
+def memory_limits(chosen, coreml):
+    """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
+
+    At least twice the measured peak (docs/en/architecture.md, "Memory"). With CoreML on, a fast process was measured
+    at 3.8 GB, and a dual one, which loads the same reader, has not been measured: what nobody has chosen doubles."""
+    times = 2 if coreml else 1
+    fast, dual = chosen.ocr_fast_max_memory_mb, chosen.ocr_dual_max_memory_mb
+    return {"fast": 4096 * times if fast is None else fast, "dual": 5120 * times if dual is None else dual,
+            "full": chosen.ocr_full_max_memory_mb}
+
+
+MEMORY = memory_limits(settings, config.coreml.enabled)
 MAX_BODY = settings.ocr_max_body_mb * MB
 MAX_DOCUMENT = settings.documents_max_mb * MB
 

@@ -55,7 +55,7 @@
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
-| `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
+| `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120；開啟 `OCR_COREML` 時加倍 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
 | `OCR_FULL_MAX_MEMORY_MB` | 0，不限 | 同上，用於完整版。它在 CPU 上峰值 6.4 GB，在 `mps` 上沒量過，設定前先[量測](operations.md#調整併發) |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_COREML` | `coreml.enabled`，關 | `true` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以把 `OCR_FAST_WORKERS` 減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |

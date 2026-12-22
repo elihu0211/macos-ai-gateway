@@ -287,7 +287,7 @@ Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度�
 
 ### 記憶體：按峰值配
 
-併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。以上是 `coreml:` 關閉、完整版在 CPU 上的數字。`redact` 程序處理 5000 萬像素的頁面時峰值 1.9 GB。[預設上限](configuration.md#ocr-服務)至少是這些峰值的兩倍；`full` 沒有上限，因為在 `mps` 上沒量過。`coreml:` 開啟時每個 `fast` 行程約多 2 GB，會接近它的預設上限，所以要一併調高 `OCR_FAST_MAX_MEMORY_MB`；`dual` 行程載入同一個辨識模型，開啟時沒量過。要用 `footprint` 量，常駐記憶體看不到 GPU 配置。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
+併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。以上是 `coreml:` 關閉、完整版在 CPU 上的數字。`redact` 程序處理 5000 萬像素的頁面時峰值 1.9 GB。[預設上限](configuration.md#ocr-服務)至少是這些峰值的兩倍；`full` 沒有上限，因為在 `mps` 上沒量過。`coreml:` 開啟時每個 `fast` 行程約多 2 GB，所以 `fast` 與 `dual` 的預設上限會加倍；`dual` 行程載入同一個辨識模型，開啟時沒量過。要用 `footprint` 量，常駐記憶體看不到 GPU 配置。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
 
 ### 原生、不用容器
 

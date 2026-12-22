@@ -94,8 +94,8 @@ class Ocr:
     ocr_queue_full: Count
     ocr_batch_lines: Count
     ocr_job_timeout: Positive
-    ocr_fast_max_memory_mb: Count
-    ocr_dual_max_memory_mb: Count
+    ocr_fast_max_memory_mb: Count | None  # None: services/ocr/worker.py decides, it depends on the GPU
+    ocr_dual_max_memory_mb: Count | None
     ocr_full_max_memory_mb: Count
     ocr_max_body_mb: Positive
     ocr_body_budget_mb: Count
