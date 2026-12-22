@@ -80,8 +80,10 @@ class Advice(Scripts):
         path.write_text(text)
         path.chmod(0o755)
 
-    def check(self, filevault, backup, sleep):
-        for name, body in (("curl", ""), ("fdesetup", f"exit {filevault}"), ("tmutil", f"echo '[{backup}]  x'"),
+    def check(self, filevault, backup, sleep, open_to="nobody"):
+        # open_to: the connection that PostgreSQL takes without a password
+        takes = f'[ "$PGPASSFILE" = /dev/null ] && [ -z "${{PGPASSWORD:-}}" ] && case "$*" in *{open_to}*) exit 0 ;; esac; exit 2'
+        for name, body in (("curl", ""), ("psql", takes), ("fdesetup", f"exit {filevault}"), ("tmutil", f"echo '[{backup}]  x'"),
                            ("pmset", f"echo ' displaysleep 10'; echo ' sleep                {sleep} (sleep prevented by x)'")):
             self.write(self.tmp / "gateway/.venv/bin" / name, f"#!/bin/bash\n{body}\n")
         return self.run_script(self.tmp / "scripts/healthcheck.sh")
@@ -94,6 +96,13 @@ class Advice(Scripts):
         self.assertEqual((code, output.count("warning:")), (0, 3), output)
         for word in ("FileVault", "tmutil addexclusion", "sleep"):
             self.assertIn(word, output)
+
+    def test_a_database_that_asks_no_password_is_named(self):
+        # as the superuser over TCP, as the gateway over TCP, and as the gateway over the socket
+        for open_to in ('"-h 127.0.0.1 -U "*" -d postgres "', '"-h 127.0.0.1 -U litellm "', '"-w -U litellm "'):
+            code, output = self.check(0, "Excluded", 0, open_to)
+            self.assertEqual((code, output.count("warning:")), (0, 1), f"{open_to}: {output}")
+            self.assertIn("without a password", output)
 
 
 if __name__ == "__main__":

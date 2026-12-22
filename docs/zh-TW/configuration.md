@@ -120,7 +120,7 @@
 | `scripts/service.sh restart` | 重啟運行中的工作 |
 | `scripts/service.sh uninstall` | 移除 LaunchAgent；加 `--documents` 連同文件 API 的上傳檔與結果一起刪除 |
 | `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
-| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
+| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine、機器會睡眠或 PostgreSQL 不驗密碼時提出警告（不算失敗） |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |

@@ -88,7 +88,10 @@ jobs:
       - name: launchd services
         run: scripts/service.sh install
       - name: Health and smoke tests
-        run: scripts/healthcheck.sh
+        run: |
+          scripts/healthcheck.sh 2>&1 | tee "$RUNNER_TEMP/health.txt"
+          # Homebrew's PostgreSQL asks no password, and the health check has to say so
+          grep "without a password" "$RUNNER_TEMP/health.txt"
       # Only a real launchd shows that the update job survives the service.sh install it runs itself. The
       # release is an empty commit, signed here and served from this disk. GitHub has never seen it, so a
       # stand-in for curl answers for its CI.

@@ -99,7 +99,7 @@ Neither is done. Ask your legal department whether a contract, the Personal Data
 - **Separate accounts keep operators out:** run the services under a macOS account of their own, whose password operators do not have, and give them no `sudo`. For administration, [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account). The whole set-up with a dedicated account has not been tested.
 - **The Secure Enclave cannot hold the master key.** It only keeps P-256 keys it made itself, and LiteLLM needs the key in plain text to work.
 - **There is no private key for decryption**, because there is no encryption above TLS. The private key to guard is Caddy's root key: whoever has it can pose as any website to programs that trust the root.
-- **Check how PostgreSQL authenticates local connections.** Homebrew's default asks for no password, so other accounts on the same Mac can connect.
+- **Make PostgreSQL ask for a password.** Homebrew's default asks for none, so other accounts on the same Mac can read and change the database. `healthcheck.sh` warns when it does; [step 4 of the deployment](deploy-server.md#4-install-the-tools) says how to change it.
 
 ### 8. Does LiteLLM record files or results
 
@@ -189,7 +189,7 @@ Checking the structure does not catch every decompression bomb; limiting resourc
 
 | Order | Item | Questions | Effort |
 | :--- | :--- | :--- | :--- |
-| 1 | Check how PostgreSQL authenticates local connections; a dedicated service account, tested | 7 | Medium |
+| 1 | A dedicated service account, tested | 7 | Medium |
 | 2 | Render PDFs in a sandboxed process of their own | 12 | Large |
 | 3 | Reading order of two columns; one measurement with real documents | 11 | Medium |
 | 4 | Deletion records | 5 | Medium |
