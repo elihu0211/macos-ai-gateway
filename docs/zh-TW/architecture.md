@@ -258,11 +258,11 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 | :--- | :--- |
 | 網路 | 閘道與服務只聽 `127.0.0.1`；TLS 由 Caddy 或 Cloudflare Tunnel 提供 |
 | 誰看得到明文 | 經 Caddy 只有這台 Mac；經 Cloudflare Tunnel 還有 Cloudflare。TLS 以外沒有另一層內容加密，OCR 必須讀到影像 |
-| 管理面 | Caddy 只讓 `PROXY_ADMIN_RANGES`（預設本機）開管理介面與管理路由；範例 tunnel 設定只公開呼叫路徑；API 文件預設關閉（`API_DOCS=true` 才開） |
+| 管理面 | Caddy 只讓 `PROXY_ADMIN_RANGES`（預設本機）開管理介面與管理路由；範例 tunnel 設定只公開呼叫路徑；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
 | 身分 | 呼叫端用虛擬金鑰；主金鑰只做管理 |
 | 文件 API | 閘道轉送到服務；閘道只免驗 `POST /v1/documents`，服務對每個請求向閘道確認金鑰、授權與模型，工作依使用者隔離；這條轉送路由到不了服務的其他端點 |
 | 密鑰 | 存 Keychain，不寫進檔案或行程參數 |
-| 資料庫 | 專用的非超級使用者角色；模型憑證以 salt key 加密 |
+| 資料庫 | 專用的非超級使用者角色；存進去的憑證以 salt key 加密 |
 | 內容 | 輸入與結果不寫紀錄；用量紀錄留 90 天 |
 | 輸入 | 只收 data URI、不抓網址；請求上限 32 MB、影像上限 5000 萬像素 |
 | 供應鏈 | 版本與雜湊鎖定；權重固定 revision，因為它帶有載入時執行的程式碼 |

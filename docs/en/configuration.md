@@ -120,7 +120,7 @@ See the [Documents API](documents-api.md).
 | Name | Created by | Purpose |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | Admin API |
-| `LITELLM_SALT_KEY` | `setup.sh` | Encrypts model credentials in the database; back it up separately |
+| `LITELLM_SALT_KEY` | `setup.sh` | Encrypts the credentials in the database; back it up separately |
 | `LITELLM_UI_PASSWORD` | `setup.sh` | Bootstrap account password |
 | `LITELLM_DATABASE_URL` | `setup.sh` | Database connection string |
 | `HF_TOKEN` | You | Only for downloading the weights |

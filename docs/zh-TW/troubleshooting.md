@@ -16,6 +16,7 @@
 | `error: PROXY_HOSTNAME is set but caddy is missing` | 沒裝 Caddy | `brew install caddy` |
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
+| 在管理介面加模型出現 `Set 'STORE_MODEL_IN_DB='True'`，或以前加的模型不見了 | 模型只從 `gateway/config.yaml` 載入 | 不要照訊息設環境變數；[在開發端改這個檔案](operations.md#改設定)，再更新伺服器 |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
 
 ## 從其他機器呼叫

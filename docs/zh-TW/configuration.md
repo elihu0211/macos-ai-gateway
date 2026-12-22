@@ -120,7 +120,7 @@
 | 名稱 | 誰建立 | 用途 |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | 管理 API |
-| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的模型憑證；另外備份 |
+| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的憑證；另外備份 |
 | `LITELLM_UI_PASSWORD` | `setup.sh` | 初始帳號密碼 |
 | `LITELLM_DATABASE_URL` | `setup.sh` | 資料庫連線字串 |
 | `HF_TOKEN` | 你自己 | 只有下載權重時用 |

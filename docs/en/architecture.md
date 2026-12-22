@@ -257,11 +257,11 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | :--- | :--- |
 | Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
 | Who sees plain text | Through Caddy only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
-| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true` |
+| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |
-| Database | A dedicated non-superuser role; model credentials encrypted with the salt key |
+| Database | A dedicated non-superuser role; credentials stored in it are encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
 | Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

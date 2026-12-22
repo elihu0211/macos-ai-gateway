@@ -16,6 +16,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `error: PROXY_HOSTNAME is set but caddy is missing` | Caddy not installed | `brew install caddy` |
 | The gateway keeps restarting | It cannot reach the database at start | Start PostgreSQL; launchd retries |
 | `/ui` returns 404 | A LiteLLM version without the Admin UI | Run `scripts/setup.sh` again with the locked versions |
+| Adding a model in the Admin UI says `Set 'STORE_MODEL_IN_DB='True'`, or models added there are gone | Models are loaded from `gateway/config.yaml` only | Do not set the variable; [change that file](operations.md#change-settings) on a development machine, then update the server |
 | Services are gone after a reboot | Nobody has logged in | See [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot) |
 
 ## Calls from other machines
