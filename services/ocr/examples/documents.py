@@ -5,7 +5,7 @@
     python3 services/ocr/examples/documents.py scan.pdf --format markdown
 
 Running it again after an interruption picks up the same document (Idempotency-Key). Over the bundled
-Caddy, set SSL_CERT_FILE to its root certificate.
+Caddy, give its root certificate with --ca-file: it is then the only one trusted.
 """
 from __future__ import annotations  # also runs on the Python 3.9 that ships with macOS
 
@@ -14,6 +14,7 @@ import hashlib
 import http.client
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -23,8 +24,9 @@ from pathlib import Path
 
 
 class Client:
-    def __init__(self, base: str, key: str):
+    def __init__(self, base: str, key: str, ca_file: str | None = None):
         self.base, self.key = base.rstrip("/"), key
+        self.context = ssl.create_default_context(cafile=ca_file) if ca_file else None
 
     def open(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
         """An open response. A 429 is waited out as long as the server asks."""
@@ -32,11 +34,15 @@ class Client:
                                          headers={"Authorization": f"Bearer {self.key}", **(headers or {})})
         while True:
             try:
-                return urllib.request.urlopen(request, timeout=300)
+                return urllib.request.urlopen(request, timeout=300, context=self.context)
             except urllib.error.HTTPError as error:
                 if error.code != 429:
                     sys.exit(f"HTTP {error.code}: {error.read().decode(errors='replace')}")
                 time.sleep(int(error.headers.get("Retry-After") or 10))
+            except urllib.error.URLError as error:
+                if isinstance(error.reason, ssl.SSLCertVerificationError):
+                    sys.exit(f"nothing sent, the certificate did not verify: {error.reason.verify_message}")
+                raise
 
     def json(self, *args, **kwargs) -> dict:
         with self.open(*args, **kwargs) as reply:
@@ -85,15 +91,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", type=Path)
     parser.add_argument("--base", default=os.environ.get("OCR_BASE_URL", "http://127.0.0.1:4000"))
+    parser.add_argument("--ca-file", help="the only root certificate to trust, such as the one of the bundled Caddy")
     parser.add_argument("--model", default="hybrid-ocr", choices=["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision"])
     parser.add_argument("--task", default="text", choices=["text", "markdown", "json", "kv"])
     parser.add_argument("--dpi", default=200, type=int, help="resolution PDF pages are rendered at")
     parser.add_argument("--format", default="text", choices=["text", "markdown", "json"])
     parser.add_argument("--keep", action="store_true", help="do not delete the document afterwards")
     args = parser.parse_args()
+    if args.ca_file and not args.base.lower().startswith("https://"):
+        parser.error("--ca-file needs an https:// address")
     key = os.environ.get("OCR_API_KEY") or sys.exit("set OCR_API_KEY")
 
-    client = Client(args.base.rstrip("/").removesuffix("/v1"), key)  # client.py wants /v1
+    client = Client(args.base.rstrip("/").removesuffix("/v1"), key, args.ca_file)  # client.py wants /v1
     document = client.upload(args.file, {"model": args.model, "task": args.task, "dpi": str(args.dpi)})
     document_id = document["id"]
     print(document_id, file=sys.stderr)
