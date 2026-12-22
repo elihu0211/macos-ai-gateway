@@ -17,6 +17,9 @@
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
+| 設了 `OCR_COREML=1` 時，第一次啟動要一兩分鐘，這段時間送出的請求可能逾時 | Core ML 要把讀取器 A 的 6 個形狀編譯一次，macOS 快取是冷的時每個 6 到 12 秒；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試。一個請求最多等 300 秒，冒煙測試的也一樣，`HEALTH_TRIES` 改變不了：行程池還在載入時 `/health` 就已經回應。編譯好的形狀留在 `var/coreml`，再試一次會比較快，之後的啟動直接讀它 |
+| 設了 `OCR_COREML=1` 後機器大量 swap，或工作行程被終止 | 每個 `fast` 行程約多 2 GB，在 `coreml:` 多列形狀或加大批次會更多（用 `footprint` 看；常駐記憶體看不到 GPU 記憶體） | 在 `settings.env` 把 `OCR_FAST_WORKERS` 減半，仍不夠就移除 `OCR_COREML`，再執行 `scripts/service.sh restart` |
+| `ocr.log` 出現 `CoreML: … stays on the CPU` 或 `no CoreML provider` | 某個形狀編譯失敗，或這版 ONNX Runtime 沒有 Core ML provider | 那部分改由 CPU 做，結果有效只是慢；刪掉 `var/coreml` 重啟可重建，設 `OCR_COREML=0` 則不再嘗試 |
 
 ## 從其他機器呼叫
 

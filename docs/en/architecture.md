@@ -79,10 +79,16 @@ flowchart TB
   C --> E
   E --> gw
   A --> gw
+  subgraph rd["De-identification service, port 8002, loopback only"]
+    R2["finds personal data and paints it out<br/>rules, OpenCV, Apple Vision"]
+  end
   gw --> sv
+  gw --> rd
+  rd -->|"asks for a reading"| sv
   gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style rd fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
 Only the gateway faces callers. Services are protected by listening on loopback; only the [Documents API](documents-api.md) also confirms keys with the gateway itself.
@@ -107,6 +113,30 @@ scripts/          setup, services, update, backup, TLS proxy
 deploy/           Caddy and Cloudflare Tunnel configuration
 ```
 
+## Packages
+
+Direct dependencies and system components. Exact versions are in each service's `uv.lock` and are not copied here; the models and weights are in the [OCR design document](../../services/ocr/docs/ARCHITECTURE.md) (in Chinese).
+
+| Package | Used by | What for | Licence |
+| :--- | :--- | :--- | :--- |
+| LiteLLM Proxy (`litellm[proxy,extra-proxy]`) | gateway | keys, routing, usage, admin UI | MIT; its `enterprise/` part is licensed separately |
+| Prisma Client Python | gateway | LiteLLM's PostgreSQL client | Apache-2.0 |
+| FastAPI, Uvicorn, Pydantic | OCR, de-identification | HTTP interface and parameter checks | MIT, BSD-3-Clause, MIT |
+| NumPy, OpenCV (`opencv-python-headless`) | OCR, de-identification | tensors, image preparation, contours, erasing | BSD-3-Clause and others, Apache-2.0 |
+| Pillow | OCR, de-identification | image decoding and encoding | MIT-CMU |
+| pypdfium2 | OCR, de-identification | PDF to pictures and back | BSD-3-Clause, Apache-2.0 |
+| PyObjC (Vision, Quartz) | OCR, de-identification | calls Apple Vision | MIT |
+| ONNX Runtime | OCR | runs the ONNX models; CPU and Core ML providers | MIT |
+| PyTorch, Transformers, safetensors | OCR | the full model (GPU or CPU) and the Flash fallback | BSD-style, Apache-2.0, Apache-2.0 |
+| sikadeer-ocr, sikadeer-flash-ocr | OCR | code of the two models (git, pinned commits) | Apache-2.0 |
+| python-multipart, PyYAML | OCR | document uploads, settings files | Apache-2.0, MIT |
+| phonenumberslite | de-identification | phone numbers | Apache-2.0 |
+| python-stdnum | de-identification | Luhn check of card numbers | LGPL-2.1-or-later |
+| PostgreSQL 18, uv, Node.js | system (Homebrew) | the gateway's database, Python environments, Prisma | PostgreSQL License, MIT or Apache-2.0, MIT |
+| Caddy or cloudflared | system (optional) | TLS entry | Apache-2.0 |
+
+`clients/python` uses the standard library only.
+
 ## Deployment on the server
 
 ```mermaid
@@ -124,7 +154,7 @@ flowchart TB
     subgraph ld["launchd LaunchAgents"]
       P["proxy, optional<br/>Caddy"]
       G["gateway"]
-      S["one per service<br/>ocr"]
+      S["one per service<br/>ocr, redact"]
       B["backup<br/>daily 03:30"]
     end
     DB[("PostgreSQL<br/>brew services")]
@@ -213,13 +243,48 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
-### Inference on the CPU
+### Inference: the full model on the GPU, the rest on the CPU
 
-The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, the full model uses PyTorch on the CPU, and Apple Vision is bound to the CPU compute device. On the CPU the decoder takes about 0.7 s a line, and only disputed lines need it. For speed set `full.device` to `mps`, about 3 times faster (checked 2026-12).
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  subgraph dflt["Apple GPU: default"]
+    FULL["Full SikaDeer-OCR<br/>PyTorch mps<br/>full.device: auto"]
+  end
+  subgraph opt["Apple GPU: opt-in, off by default"]
+    direction LR
+    REC["PP-OCRv6 recognition<br/>Core ML, 2 lines a call, 6 widths<br/>OCR_COREML=1"] ~~~ DET["PP-OCRv6 detection<br/>Core ML<br/>only with coreml.det_shapes"]
+  end
+  subgraph cpu["CPU"]
+    direction LR
+    ORT["ONNX Runtime<br/>detector, both CTC readers<br/>layout, table, orientation"] ~~~ AV["Apple Vision OCR<br/>bound to the CPU"] ~~~ RD["De-identification<br/>rules, OpenCV"]
+  end
+  subgraph sys["macOS picks the device"]
+    FV["Apple Vision<br/>faces, barcodes"]
+  end
+  dflt ~~~ opt ~~~ cpu ~~~ sys
+  style dflt fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style opt fill:transparent,stroke:#10b981,stroke-width:1.5px,stroke-dasharray: 5 5
+  style cpu fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style sys fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
+```
+
+The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, and Apple Vision is bound to the CPU compute device (naming the GPU or the Neural Engine instead changed neither its speed nor its text on 60 generated pages, checked 2026-12). The full model uses PyTorch on the GPU (`full.device: auto`): about 0.24 s a disputed line against 0.7 s on the CPU (checked 2026-12). Its memory on the GPU has not been measured; `full.device: cpu` keeps it off.
+
+PP-OCRv6 recognition (reader A) can also run on the GPU, through the `CoreMLExecutionProvider` of ONNX Runtime. It is **off by default**; `OCR_COREML=1` turns it on. It reads two lines at a time, padded to the smallest of 6 widths that holds them, and takes a `fast` process from 1.8 GB to 3.8 GB of memory (`footprint` after 80 pages, 2026-12). **Halve `OCR_FAST_WORKERS` when you turn it on**: on a busy M4 Pro, 2 processes on the GPU were 4.9 and 2.6 times as fast as 4 on the CPU in two rounds, with about the same peak memory (9.5 GB against 9.3 GB). It has not been measured on an idle machine. The `dual` processes load reader A too; their memory with it on has not been measured. The detector stays on the CPU unless `coreml.det_shapes` lists shapes for it: one the size of a page takes about 2.7 GB.
+
+Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So a model on the GPU is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). Core ML keeps GPU buffers for every shape, so more shapes and larger batches cost memory: with 8 lines at a time, 6 widths and 12 detector shapes, a process took 21 GB. A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=0` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
+
+Checked on an M4 Pro with another benchmark running (2026-12): detection of a page took 24 to 300 ms instead of 106 to 1216 ms, and 64 lines, 8 at a time, took 0.55 s instead of 6.4 s; two at a time take about as long per line. The GPU computes what the CPU computes: the same padded input gave the same text and the same confidences on both. Padding does change what the model sees, so what the detector pads with matters: it pads with zero, the mean colour. Repeating the last row and column of the page moved the boxes less on rendered pages, but on a tall receipt photographed with a phone it filled more than half the input with the dark edge of the photo, and two such pages lost 2 and 4 of their 54 boxes with no error. With zero padding, the detector on the GPU and the reader on the CPU, 80 generated pages (13,451 characters of each quality) had 6, 9, 7 and 1,240 wrong characters as clean, scanned, photographed and photocopied pages, against 8, 7, 5 and 1,297 with everything on the CPU. With only reader A on the GPU, which is what the default `coreml` settings do, the same 80 pages had 16, 19, 116 and 1,297 wrong characters against 20, 22, 119 and 1,309 on the CPU; the confidence of 202 of 4,709 lines moved by more than 0.05, which changes which lines `hybrid-ocr` sends to the third reading. Fewer than 6 widths pad more and move more lines. No real scan or photograph was checked.
+
+The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core ML does not run FP32 there; an FP16 copy of reader A was faster there and took less memory (about 1.6 GB for 6 widths), but converting it needs another dependency and one of four trial runs hung, so it is not used; detection was no faster. The layout model does not build with a fixed shape, the table model keeps 90 of its 190 nodes on the CPU anyway, and ONNX Runtime 1.32 has no Core ML implementation of quantized operators, which an int8 model such as the Flash reader uses (read from its source, not tried), so those stay on the CPU.
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml). These figures are with `coreml:` off and the full model on the CPU; the full model on the GPU has not been measured. With `coreml:` on, each `fast` process takes about 2 GB more; measure with `footprint`, because the resident size does not show GPU allocations.
 
 ### Native, no containers
 
