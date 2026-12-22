@@ -31,6 +31,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
 | `PROXY_PORT` | 443 | Caddy's port |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
+| `PROXY_CLIENT_CA` | unset | A CA certificate file; Caddy then answers only callers showing a certificate it signed, see [client certificates](deploy-server.md#client-certificates-mtls-optional) |
 | `PROXY_MAX_BODY_MB` | The larger of `OCR_MAX_BODY_MB` and `REDACT_MAX_BODY_MB` | Largest request Caddy accepts |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Largest document upload Caddy accepts |
 | `REQUIRE_CI` | `true` | `update.sh` deploys only commits that passed CI; `false` skips the check, except with `--release` |
@@ -136,6 +137,7 @@ See the [Documents API](documents-api.md).
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
 | `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
 | `scripts/ca-fingerprint.sh` | Prints the SHA-256 fingerprint of Caddy's root certificate, to compare when you [hand it out](deploy-server.md#hand-out-the-root-certificate) |
+| `scripts/client-cert.sh sign` | Signs a caller's [client certificate](deploy-server.md#client-certificates-mtls-optional) |
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
 | `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table and SikaDeer-Flash models at pinned revisions and checks their hashes; `setup.sh` calls it |

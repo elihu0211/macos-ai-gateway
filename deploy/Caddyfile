@@ -8,8 +8,22 @@
 	skip_install_trust
 }
 
-https://{$PROXY_HOSTNAME}:{$PROXY_PORT} {
+# The site's TLS; scripts/proxy.sh picks one. client_tls also asks every caller for a certificate signed by
+# PROXY_CLIENT_CA (mutual TLS): without one no request is read. The quotes keep a path with spaces in one piece.
+(server_tls) {
 	tls internal
+}
+(client_tls) {
+	tls internal {
+		client_auth {
+			mode require_and_verify
+			trust_pool file "{$PROXY_CLIENT_CA:unset}"
+		}
+	}
+}
+
+https://{$PROXY_HOSTNAME}:{$PROXY_PORT} {
+	import {$PROXY_TLS:server_tls}
 
 	# the size limit in LiteLLM itself is an enterprise feature; document uploads are larger
 	@documents path /v1/documents /v1/documents/*

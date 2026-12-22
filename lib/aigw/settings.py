@@ -83,6 +83,7 @@ class Gateway:
     proxy_hostname: str | None
     proxy_port: Port
     proxy_admin_ranges: str
+    proxy_client_ca: Path | None  # None: the proxy asks callers for no certificate
     proxy_max_body_mb: Positive | None
     proxy_max_document_mb: Positive | None
     log_dir: Path

@@ -12,4 +12,12 @@ export PROXY_HOSTNAME PROXY_PORT PROXY_ADMIN_RANGES GATEWAY_LOCAL_HOST GATEWAY_P
 export PROXY_MAX_BODY_MB="${PROXY_MAX_BODY_MB:-$((OCR_MAX_BODY_MB > REDACT_MAX_BODY_MB ? OCR_MAX_BODY_MB : REDACT_MAX_BODY_MB))}"
 # the document limit, plus the multipart framing around the file
 export PROXY_MAX_DOCUMENT_MB="${PROXY_MAX_DOCUMENT_MB:-$((DOCUMENTS_MAX_MB + 1))}"
+# PROXY_CLIENT_CA: only callers with a certificate of this authority get in (scripts/client-cert.sh). A file that is
+# not there stops the proxy: starting without the check would open what was meant to be closed.
+if [ -n "${PROXY_CLIENT_CA:-}" ]; then
+  [ -r "$PROXY_CLIENT_CA" ] || die "PROXY_CLIENT_CA: cannot read $PROXY_CLIENT_CA"
+  export PROXY_CLIENT_CA PROXY_TLS=client_tls
+else
+  export PROXY_TLS=server_tls
+fi
 exec caddy run --config "$ROOT/deploy/Caddyfile" --adapter caddyfile

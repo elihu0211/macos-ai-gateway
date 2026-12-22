@@ -234,6 +234,49 @@ macOS 內建的 `curl` 即使加了 `--cacert` 仍會接受系統信任的憑證
 
 根憑證的效期是 10 年，只需要核對一次。伺服器憑證的效期只有 12 小時，續期時連金鑰一起換，不要拿它的指紋來核對。
 
+#### 用戶端憑證（mTLS，選用）
+
+預設任何拿到金鑰的電腦都能呼叫。開啟之後，代理只接受出示你簽發憑證的電腦；沒有憑證或別人簽的，請求不會被讀取。
+
+1. 呼叫端在自己的電腦產生私鑰與請求檔，只把 `client.csr` 交給你，私鑰不傳出去：
+
+```bash
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=alice-laptop" -keyout client.key -out client.csr && chmod 600 client.key
+```
+
+`ec_param_enc:named_curve` 不能省：macOS 內建的 `openssl` 預設產生的格式，代理不收。
+
+2. 在伺服器上簽發，預設有效 365 天（第二個參數可改天數）：
+
+```bash
+cd ~/macos-ai-gateway && scripts/client-cert.sh sign client.csr > client.pem
+```
+
+第一次執行會在 `settings.env` 旁邊建立簽發用的憑證機構 `client-ca/`，並印出要加進設定的那一行。把 `client.pem` 交回呼叫端。
+
+3. **每個呼叫端都拿到憑證之後**再開啟：把印出的 `PROXY_CLIENT_CA="…"` 加進 `settings.env`，然後重啟。一開啟，沒有憑證的呼叫端立刻連不上。
+
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh restart
+```
+
+4. 呼叫端帶上憑證：Python 客戶端用 `client_cert="client.pem", client_key="client.key"`，範例 `documents.py`、`redact.py` 用 `--client-cert client.pem --client-key client.key`，`curl` 用 `--cert client.pem --key client.key`。OpenAI SDK 把同樣的設定交給它的 HTTP 客戶端（下面照 [openai-python 的 README](https://github.com/openai/openai-python#mutual-tls)，2026-12 查證，本專案未實測）：
+
+```python
+context = ssl.create_default_context(cafile="root.crt")
+context.load_cert_chain("client.pem", "client.key")
+client = OpenAI(base_url="https://<名稱>.local/v1", api_key=key,
+                http_client=DefaultHttpx2Client(verify=context, follow_redirects=False))
+```
+
+限制：
+
+- **只保護走 Caddy 的連線。** Cloudflare Tunnel 與本機（含 SSH tunnel）直接連閘道，不經過它。
+- **憑證沒有和金鑰綁在一起。** 偷到金鑰的人，加上任何一張有效的憑證就能呼叫。
+- **Caddy 不查撤銷清單。** 電腦遺失時停用那個人的虛擬金鑰；要讓憑證本身失效，只能刪掉 `client-ca/`、重建並全部重發。
+- `client-ca/ca.key` 能簽出任何憑證，不要複製給別人。憑證到期前要重新簽發。
+- 管理介面經 Caddy 開給 `PROXY_ADMIN_RANGES` 時，瀏覽器也需要憑證；或改用 SSH tunnel。
+
 #### 上限與開放的路徑
 
 文件上傳的大小上限另計（51 MB）。金鑰要用[文件 API](documents-api.md) 需另外授權。

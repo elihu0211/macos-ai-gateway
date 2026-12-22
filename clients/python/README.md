@@ -34,6 +34,17 @@ That root is then the only one trusted. A firewall that inspects TLS cannot stan
 computer that trusts the firewall's root: the call fails with `Untrusted` before the key or the page is sent.
 `SSL_CERT_FILE=root.crt` is weaker: certificates in the folder of `SSL_CERT_DIR`, or in OpenSSL's default one, are still trusted.
 
+## A gateway that asks for a client certificate
+
+With [client certificates](../../docs/en/deploy-server.md#client-certificates-mtls-optional) turned on, give the client yours:
+
+```python
+client = OcrClient("https://<name>.local", api_key, ca_file="root.crt", client_cert="client.pem", client_key="client.key")
+```
+
+`client_key` can be left out when one file holds both. A certificate the gateway does not accept, or none where one is
+asked for, raises `Unauthorized` with `status` `None`; it is not retried.
+
 ## Errors
 
 | Class | Status | Retried |
@@ -41,7 +52,7 @@ computer that trusts the firewall's root: the call fails with `Untrusted` before
 | `RateLimited` | 429 | yes, honouring `Retry-After` |
 | `Unavailable` | 502, 503, 504, 524, no connection, timeout | yes |
 | `Untrusted` | the certificate did not verify; nothing was sent | no |
-| `Unauthorized` | 401, 403 | no |
+| `Unauthorized` | 401, 403; or the client certificate was not accepted | no |
 | `Rejected` | other 4xx | no |
 | `InvalidResponse` | 200 with a body that is not the documented result | no |
 
