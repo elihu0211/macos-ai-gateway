@@ -6,7 +6,7 @@ source "$(dirname "$0")/env.sh"
 # Only a commit whose `ci` job passed on GitHub Actions is deployed (.github/workflows/ci.yml).
 # The repository is public, so asking needs no token. REQUIRE_CI=false skips the question.
 verified() { # <commit>
-  [ "${REQUIRE_CI:-true}" = true ] || return 0
+  [ "$REQUIRE_CI" = true ] || return 0
   local remote url slug runs
   remote="$(git config "branch.$(git symbolic-ref --short HEAD).remote")"
   url="$(git config "remote.$remote.url")"
@@ -36,6 +36,8 @@ main() {
   cd "$ROOT"
   [ -z "$(git status --porcelain)" ] ||
     die "the checkout has local changes. Put machine settings in settings.env and commit everything else"
+  # first of all: REQUIRE_CI is read below, and install would refuse a bad setting only after the update was applied
+  check_settings
   local old new
   old="$(git rev-parse HEAD)"
   git fetch --quiet

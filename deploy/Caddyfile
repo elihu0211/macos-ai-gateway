@@ -24,13 +24,13 @@ https://{$PROXY_HOSTNAME}:{$PROXY_PORT} {
 	# what callers with a virtual key need
 	@api path /v1/chat/completions /v1/models /v1/documents /v1/documents/* /health/liveliness /health/readiness
 	handle @api {
-		reverse_proxy 127.0.0.1:4000
+		reverse_proxy {$GATEWAY_LOCAL_HOST}:{$GATEWAY_PORT}
 	}
 
 	# everything else (Admin UI, management routes) only from the listed addresses
 	@admin remote_ip {$PROXY_ADMIN_RANGES}
 	handle @admin {
-		reverse_proxy 127.0.0.1:4000
+		reverse_proxy {$GATEWAY_LOCAL_HOST}:{$GATEWAY_PORT}
 	}
 
 	handle {

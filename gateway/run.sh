@@ -3,18 +3,28 @@
 source "$(dirname "$0")/../scripts/env.sh"
 cd "$ROOT"
 [ -x gateway/.venv/bin/litellm ] || die "not installed, run scripts/setup.sh first"
+check_settings
 
 LITELLM_MASTER_KEY="$(kc_get LITELLM_MASTER_KEY)"
 LITELLM_SALT_KEY="$(kc_get LITELLM_SALT_KEY)"
 DATABASE_URL="$(kc_get LITELLM_DATABASE_URL)"
 UI_PASSWORD="$(kc_get LITELLM_UI_PASSWORD)"
 export LITELLM_MASTER_KEY LITELLM_SALT_KEY DATABASE_URL UI_PASSWORD
-export UI_USERNAME="${UI_USERNAME:-admin}"
-export GATEWAY_MAX_REQUESTS="${GATEWAY_MAX_REQUESTS:-64}"  # read by gateway/config.yaml
+export UI_USERNAME
+
+# what gateway/config.yaml reads
+export GATEWAY_MAX_REQUESTS
+OCR_API_BASE="http://127.0.0.1:$(port_of ocr)/v1"
+REDACT_API_BASE="http://127.0.0.1:$(port_of redact)/v1"
+OCR_DOCUMENTS_URL="$OCR_API_BASE/documents"
+# a caller is kept waiting at least as long as the service lets a job run
+OCR_REQUEST_TIMEOUT=$((OCR_JOB_TIMEOUT > 600 ? OCR_JOB_TIMEOUT : 600))
+REDACT_REQUEST_TIMEOUT=$((REDACT_JOB_TIMEOUT > 900 ? REDACT_JOB_TIMEOUT : 900))
+export OCR_API_BASE REDACT_API_BASE OCR_DOCUMENTS_URL OCR_REQUEST_TIMEOUT REDACT_REQUEST_TIMEOUT
 
 # PRODUCTION stops load_dotenv from reading a stray .env
 export LITELLM_MODE=PRODUCTION
-export LITELLM_LOG="${LITELLM_LOG:-WARNING}"
+export LITELLM_LOG
 # no outbound fetches of price lists, announcements or templates, and no telemetry
 export LITELLM_LOCAL_MODEL_COST_MAP=True
 export LITELLM_LOCAL_BLOG_POSTS=True
@@ -51,5 +61,5 @@ if [ "${DISABLE_ENV_LOGIN:-}" = true ] || [ "${TRUST_LOCAL_PROXY:-}" = true ]; t
     die "could not set trusted_proxy_ranges"
 fi
 
-exec gateway/.venv/bin/litellm --config "$config" --host "${GATEWAY_HOST:-127.0.0.1}" --port 4000 \
-  --num_workers "${GATEWAY_WORKERS:-1}"
+exec gateway/.venv/bin/litellm --config "$config" --host "$GATEWAY_HOST" --port "$GATEWAY_PORT" \
+  --num_workers "$GATEWAY_WORKERS"

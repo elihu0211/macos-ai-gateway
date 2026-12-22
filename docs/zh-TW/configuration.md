@@ -6,19 +6,30 @@
 
 ## settings.env
 
-本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。這裡的值優先於同名環境變數。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 則執行 `install`。
+本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 或 `LOG_DIR` 則執行 `install`。
+
+所有設定與預設值都在 [`config/defaults.env`](../../config/defaults.env)，它也是範例檔，要改哪一行就複製哪一行。腳本與 Python 服務讀的是同一份，預設值不寫在別處。每個設定依序取第一個有值的來源：
+
+1. `settings.env`
+2. 同名環境變數
+3. `config/defaults.env`
+
+型別與範圍在 [`lib/aigw/settings.py`](../../lib/aigw/settings.py)。`service.sh install`、`restart` 與 `update.sh` 會先檢查全部設定才動到執行中的服務，每個服務啟動時也會檢查自己的設定。不能用的值會指名回報，例如 `GATEWAY_PORT must be 1 to 65535, not '99999'`；開關只收 `true` 或 `false`。密鑰不是設定，放在 [Keychain](#keychain-項目)。
 
 ### 閘道與存取
 
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 以明文 HTTP 開給區網 |
+| `GATEWAY_PORT` | 4000 | 閘道的埠。本手冊的指令與範例客戶端都寫 4000 |
+| `GATEWAY_LOCAL_HOST` | `127.0.0.1`；`GATEWAY_HOST` 是單一位址時跟著它 | 這台 Mac 自己連閘道用的位址 |
+| `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
 | `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
 | `GATEWAY_MAX_REQUESTS` | 64 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
 | `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
 | `PROXY_PORT` | 443 | Caddy 的埠 |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
-| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 或 32 | Caddy 接受的最大請求 |
+| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 與 `REDACT_MAX_BODY_MB` 中較大的 | Caddy 接受的最大請求 |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查 |
 | `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
@@ -27,11 +38,16 @@
 | `UI_USERNAME` | `admin` | 初始帳號名稱 |
 | `LITELLM_LOG` | `WARNING` | 閘道紀錄層級 |
 | `PGPORT` | 5432 | PostgreSQL 埠；改了要刪掉 Keychain 的 `LITELLM_DATABASE_URL` 再跑 `setup.sh` |
+| `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | 每個工作一份紀錄 |
+| `LOG_MAX_MB` | 20 | 紀錄超過這個大小就由備份工作輪替 |
+| `BACKUP_DIR` | `~/Library/Application Support/macos-ai-gateway/backups` | 資料庫備份 |
+| `BACKUP_KEEP` | 14 | 保留最近幾份資料庫備份 |
 
 ### OCR 服務
 
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
+| `OCR_PORT` | 8001 | 服務的本機埠；閘道與去識別化服務會跟著改 |
 | `OCR_FAST_WORKERS` | 效能核心數的一半，1 到 8 | Apple Vision 與 PP-OCRv6 程序數 |
 | `OCR_DUAL_WORKERS` | 效能核心數 ÷ 4 | 雙讀程序數 |
 | `OCR_QUEUE_FAST`、`OCR_QUEUE_DUAL`、`OCR_QUEUE_FULL` | 64、32、16 | 各行程池可等待的工作數 |
@@ -41,7 +57,7 @@
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
-| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
+| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器。自備的檔案只需寫不同的鍵 |
 
 ### 去識別化服務
 
@@ -49,10 +65,11 @@
 
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
+| `REDACT_PORT` | 8002 | 服務的本機埠；閘道會跟著改 |
 | `REDACT_WORKERS` | 效能核心數的一半，1 到 4 | 工作程序數；OCR 服務讀頁面時，每個程序都握著那一頁 |
 | `REDACT_QUEUE` | 32 | 可等待的工作數 |
 | `REDACT_JOB_TIMEOUT` | 900 | 卡住的程序幾秒後換掉 |
-| `REDACT_OCR_URL` | `http://127.0.0.1:8001` | 讀頁面的 OCR 服務 |
+| `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | 讀頁面的 OCR 服務 |
 | `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
 | `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
 | `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限，也是 PDF 單頁在所用解析度下的上限 |
@@ -72,14 +89,15 @@
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | 全部未完成的工作數 |
 | `DOCUMENTS_TTL_HOURS` | 24 | 完成後保存幾小時 |
 | `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔；服務啟動時排除在 Time Machine 備份之外 |
-| `DOCUMENTS_GATEWAY_URL` | `http://127.0.0.1:4000` | 服務向哪個閘道查金鑰 |
+| `DOCUMENTS_GATEWAY_URL` | `GATEWAY_URL` | 服務向哪個閘道查金鑰 |
 
 ## 各機器共用的檔案
 
 | 檔案 | 內容 |
 | :--- | :--- |
+| `config/defaults.env` | `settings.env` 的所有設定與預設值 |
 | `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、用量留 90 天 |
-| `services/<name>/service.env` | 服務的本機埠號 |
+| `services/<name>/service.env` | 服務的本機埠取自哪個設定 |
 | `deploy/Caddyfile` | TLS、大小上限、哪些路徑公開 |
 | `deploy/cloudflared.example.yml` | Cloudflare Tunnel 的 ingress 規則範本 |
 
@@ -107,7 +125,7 @@
 
 ## 埠
 
-| 埠 | 服務 | 監聽 |
+| 預設埠 | 服務 | 監聽 |
 | :--- | :--- | :--- |
 | 443 | Caddy（啟用時） | 所有介面 |
 | 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |

@@ -5,9 +5,14 @@
 #   SikaDeer-Flash-OCR (int8)   gated, Apache 2.0, about 130 MB: needs a Hugging Face token with access
 #   SikaDeer-OCR (full, 2.3 GB) gated, downloaded by hand: see docs/en/getting-started.md
 # FETCH_TRAINING=1 also fetches the FP32 Flash weights (380 MB) that trainer_ctc.py needs.
-set -euo pipefail
-cd "$(dirname "$0")/../.."
-target="${PPOCR_MODEL_DIR:-models/pp-ocrv6}"
+source "$(dirname "$0")/../../scripts/env.sh"
+cd "$ROOT"
+python="$ROOT/services/ocr/.venv/bin/python"
+[ -x "$python" ] || die "not installed, run scripts/setup.sh first"
+
+# the folders the service will read, from the same settings: settings.env, OCR_CONFIG, ocr_config.yaml
+folder_of() { PYTHONPATH="$ROOT/lib" "$python" services/ocr/src/config.py "$1"; }
+target="$(folder_of ppocr)"
 
 get() { # <repository> <revision> <file> <sha256> <path>
   if [ -f "$5" ] && echo "$4  $5" | shasum -a 256 -c - >/dev/null 2>&1; then return; fi
@@ -28,8 +33,8 @@ get "$det" "$det_rev" inference.yml 7298d5ead546584af2504d03355f881ac7a7bc0eb1e2
 get "$rec" "$rec_rev" inference.onnx 9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba "$target/rec/inference.onnx"
 get "$rec" "$rec_rev" inference.yml 991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129 "$target/rec/inference.yml"
 
-orientation="${ORIENTATION_MODEL_DIR:-models/orientation}"
-structure="${STRUCTURE_MODEL_DIR:-models/structure}"
+orientation="$(folder_of orientation)"
+structure="$(folder_of structure)"
 doc=PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx
 doc_rev=7330ab7039123e46af2dc03154b9969aa412c61d
 get "$doc" "$doc_rev" inference.onnx af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92 "$orientation/inference.onnx"
@@ -46,7 +51,7 @@ get "$table" "$table_rev" inference.yml 8a6372d3269a6f112fe13a2da7952a84da6e112c
 # Keychain and passed on standard input, so that it does not appear in the process list.
 flash=OpenFormosa/sikadeer-flash-ocr
 flash_rev=9db17377839b84ff9596e4393d5e6bb357c16335
-folder="${SIKADEER_MODEL_DIR:-models/sikadeer-flash-ocr}"
+folder="$(folder_of sikadeer)"
 token="${HF_TOKEN:-$(security find-generic-password -a "$USER" -s HF_TOKEN -w 2>/dev/null || true)}"
 
 gated() { # <file> <sha256>

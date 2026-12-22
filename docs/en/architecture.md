@@ -99,6 +99,7 @@ Only the gateway faces callers. Services are protected by listening on loopback;
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
 ```text
+config/           every setting with its default, read by scripts and services
 gateway/          LiteLLM configuration and launcher
 services/<name>/  one model service each: code, dependencies, port, smoke test
 lib/aigw/         queueing shared by services

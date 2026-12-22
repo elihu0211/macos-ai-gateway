@@ -1,36 +1,38 @@
-# One entry per model. `api_base` points at the service that serves it (services/<name>/service.env);
-# `api_key` is a placeholder, because services listen on loopback and have no authentication.
+# One entry per model. `api_base` and `timeout` come from the settings of the service that serves it
+# (config/defaults.env, through gateway/run.sh); `api_key` is a placeholder, because services listen on loopback and
+# have no authentication.
 model_list:
   - model_name: apple-vision
     litellm_params:
       model: openai/apple-vision
-      api_base: http://127.0.0.1:8001/v1
+      api_base: os.environ/OCR_API_BASE
       api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
   - model_name: pp-ocr
     litellm_params:
       model: openai/pp-ocr
-      api_base: http://127.0.0.1:8001/v1
+      api_base: os.environ/OCR_API_BASE
       api_key: unused
-      timeout: 600
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
   - model_name: sikadeer-ocr
     litellm_params:
       model: openai/sikadeer-ocr
-      api_base: http://127.0.0.1:8001/v1
+      api_base: os.environ/OCR_API_BASE
       api_key: unused
-      timeout: 600
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
   - model_name: hybrid-ocr
     litellm_params:
       model: openai/hybrid-ocr
-      api_base: http://127.0.0.1:8001/v1
+      api_base: os.environ/OCR_API_BASE
       api_key: unused
-      timeout: 600
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
   # de-identification: services/redact reads the page through the OCR service and paints the personal data out
   - model_name: redact
     litellm_params:
       model: openai/redact
-      api_base: http://127.0.0.1:8002/v1
+      api_base: os.environ/REDACT_API_BASE
       api_key: unused
-      timeout: 900
+      timeout: os.environ/REDACT_REQUEST_TIMEOUT
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
@@ -55,7 +57,7 @@ general_settings:
   # The added header lets the service refuse anything but documents arriving through this route.
   pass_through_endpoints:
     - path: /v1/documents
-      target: http://127.0.0.1:8001/v1/documents
+      target: os.environ/OCR_DOCUMENTS_URL
       include_subpath: true
       auth: false
       forward_headers: true

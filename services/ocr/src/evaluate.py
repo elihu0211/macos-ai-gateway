@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[3] / "lib")]
 from config import load_config  # noqa: E402
 from pipeline.arbiter import finalise  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402

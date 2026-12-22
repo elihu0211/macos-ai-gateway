@@ -99,6 +99,7 @@ flowchart TB
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
 ```text
+config/           所有設定與預設值，腳本與服務都讀這一份
 gateway/          LiteLLM 設定與啟動腳本
 services/<name>/  一個模型服務一個資料夾：程式、相依、埠號、冒煙測試
 lib/aigw/         各服務共用的排隊元件

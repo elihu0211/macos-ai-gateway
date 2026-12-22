@@ -11,8 +11,6 @@ Neither pages nor findings are logged.
 """
 import asyncio
 import json
-import os
-import subprocess
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
@@ -21,6 +19,7 @@ from typing import Any, Literal, Protocol, TypedDict
 
 import redaction
 from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.settings import Redact, load, performance_cores
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -29,26 +28,14 @@ from pydantic import BaseModel, ValidationError
 import jobs
 
 MODEL = "redact"
-OCR_MODELS = ("pp-ocr", "hybrid-ocr", "apple-vision")
 
 
-def setting(name: str, default: int) -> int:
-    return int(os.environ.get(name) or default)
-
-
-def performance_cores() -> int:
-    try:
-        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
-        return int(out.stdout)
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        return os.cpu_count() or 4
-
-
+settings = load(Redact)
 # a worker waits for the OCR service while it holds a page, so there are more of them than cores would need
-WORKERS = setting("REDACT_WORKERS", min(4, max(1, performance_cores() // 2)))
-QUEUE = setting("REDACT_QUEUE", 32)
-JOB_TIMEOUT = setting("REDACT_JOB_TIMEOUT", 900)
-MAX_BODY = setting("REDACT_MAX_BODY_MB", 32) * 1024 * 1024
+WORKERS = settings.redact_workers or min(4, max(1, performance_cores() // 2))
+QUEUE = settings.redact_queue
+JOB_TIMEOUT = settings.redact_job_timeout
+MAX_BODY = settings.redact_max_body_mb * 1024 * 1024
 
 class Runner(Protocol):
     """What the service needs of its pool of worker processes: aigw.queueing.WorkerPool is one."""

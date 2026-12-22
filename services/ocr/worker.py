@@ -15,12 +15,9 @@ wait for a free place instead of being rejected, so they never push a caller out
 """
 import asyncio
 import json
-import os
-import subprocess
 import time
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
@@ -30,6 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 import jobs
 from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.settings import Ocr, load, performance_cores
 from documents import api as documents_api
 from documents.identity import Gateway
 from documents.render import PageRef
@@ -41,18 +39,7 @@ from pipeline.chars import attach
 from recognizers.base import ReadOptions
 
 
-def setting(name, default):
-    return int(os.environ.get(name) or default)
-
-
-def performance_cores():
-    try:
-        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
-        return int(out.stdout)
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        return os.cpu_count() or 4
-
-
+settings = load(Ocr)
 config = jobs.config
 CORES = performance_cores()
 MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr")
@@ -62,14 +49,12 @@ WORKERS = {
     "dual": config.cpu.dual_workers or max(1, CORES // 4),
     "full": 1,  # one copy of the large model; line crops of waiting requests are merged into its calls
 }
-QUEUES = {"fast": setting("OCR_QUEUE_FAST", 64), "dual": setting("OCR_QUEUE_DUAL", 32), "full": setting("OCR_QUEUE_FULL", 16)}
+QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "full": settings.ocr_queue_full}
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
-BATCH_LINES = setting("OCR_BATCH_LINES", 32)
-JOB_TIMEOUT = setting("OCR_JOB_TIMEOUT", 300)
-MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
-MAX_DOCUMENT = setting("DOCUMENTS_MAX_MB", 50) * 1024 * 1024
-DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
-                     or Path.home() / "Library/Application Support/macos-ai-gateway/documents")
+BATCH_LINES = settings.ocr_batch_lines
+JOB_TIMEOUT = settings.ocr_job_timeout
+MAX_BODY = settings.ocr_max_body_mb * 1024 * 1024
+MAX_DOCUMENT = settings.documents_max_mb * 1024 * 1024
 
 # a list of the characters one locale does not write is a few thousand
 MAX_BANNED = 20000
@@ -262,14 +247,14 @@ async def lifespan(application: FastAPI):
                          record=state["lanes"][name].record)
         for name in WORKERS
     }
-    store = Store(DOCUMENTS_DIR, ttl=setting("DOCUMENTS_TTL_HOURS", 24) * 3600)
+    store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600)
     # one dual runner more than there are processes: it waits for the decoder while the others read
     scheduler = Scheduler(store, PoolReader(store), {"fast": WORKERS["fast"], "dual": WORKERS["dual"] + 1, "full": 1},
-                          max_pages=setting("DOCUMENTS_MAX_PAGES", 200))
-    gateway = Gateway(os.environ.get("DOCUMENTS_GATEWAY_URL") or "http://127.0.0.1:4000")
+                          max_pages=settings.documents_max_pages)
+    gateway = Gateway(settings.documents_gateway_url)
     application.state.documents = documents_api.Documents(
-        store, scheduler, gateway, MAX_DOCUMENT, max_active=setting("DOCUMENTS_MAX_ACTIVE_JOBS", 10),
-        max_queued=setting("DOCUMENTS_MAX_QUEUED_JOBS", 100), unavailable=unavailable, full_model=needs_full)
+        store, scheduler, gateway, MAX_DOCUMENT, max_active=settings.documents_max_active_jobs,
+        max_queued=settings.documents_max_queued_jobs, unavailable=unavailable, full_model=needs_full)
     await scheduler.start()
     yield
     await scheduler.stop()

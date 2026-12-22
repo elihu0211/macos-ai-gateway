@@ -6,7 +6,8 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src")]
 
 from config import load_config, wants_traditional_only  # noqa: E402
 from recognizers import ppocr_v6_reader  # noqa: E402

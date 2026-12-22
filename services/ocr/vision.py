@@ -8,7 +8,6 @@ import binascii
 import contextlib
 import importlib
 import io
-import os
 
 from typing import Any
 
@@ -16,6 +15,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from aigw.images import FORMATS, NAMES
 from aigw.queueing import Rejected
+from aigw.settings import Ocr, load
 from pipeline.layout import reading_order
 
 # PyObjC has no types: its modules are `Any`, and everything that comes out of them is checked where it is used
@@ -24,8 +24,9 @@ Quartz: Any = importlib.import_module("Quartz")
 Vision: Any = importlib.import_module("Vision")
 NSData: Any = importlib.import_module("Foundation").NSData
 
-LANGUAGES = os.environ.get("OCR_LANGUAGES", "zh-Hant,en-US").split(",")
-MAX_PIXELS = int(os.environ.get("OCR_MAX_MEGAPIXELS") or 50) * 1_000_000
+settings = load(Ocr)
+LANGUAGES = settings.ocr_languages.split(",")
+MAX_PIXELS = settings.ocr_max_megapixels * 1_000_000
 SRGB = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
 
 

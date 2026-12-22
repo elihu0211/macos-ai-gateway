@@ -1,0 +1,233 @@
+"""The settings of this machine, typed and checked. Names and defaults are in config/defaults.env, which the scripts
+read too (scripts/env.sh); here is what each one may be. Standard library only.
+
+A field is the name of a setting in lower case. A service loads its own group when it starts, so a value it cannot
+use stops it with the name of the setting, and a mistake in another group does not.
+
+    python -m aigw.settings    check every group (check_settings in scripts/env.sh)
+"""
+from __future__ import annotations
+
+import difflib
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from pathlib import Path
+from string import Template
+from types import NoneType
+from typing import Annotated, Any, TypeVar, get_args, get_origin, get_type_hints
+
+DEFAULTS_FILE = Path(__file__).resolve().parents[2] / "config" / "defaults.env"
+_LINE = re.compile(r'([A-Z][A-Z0-9_]*)=("?)(.*)\2')
+
+
+class SettingsError(ValueError):
+    """One or more settings have a value that cannot be used. The message names each of them."""
+
+
+@dataclass(frozen=True)
+class Between:
+    low: int
+    high: int | None = None
+
+    def problem(self, value: int) -> str | None:
+        if value >= self.low and (self.high is None or value <= self.high):
+            return None
+        return f"must be {self.low} or more" if self.high is None else f"must be {self.low} to {self.high}"
+
+
+@dataclass(frozen=True)
+class Address:
+    """An address a path is added to."""
+
+    def problem(self, value: str) -> str | None:
+        return None if re.fullmatch(r"https?://[^/\s]\S*", value) else "must start with http:// or https://"
+
+
+Count = Annotated[int, Between(0)]
+Positive = Annotated[int, Between(1)]
+Port = Annotated[int, Between(1, 65535)]
+Url = Annotated[str, Address()]
+
+
+@dataclass(frozen=True)
+class Gateway:
+    """The gateway, the TLS proxy and the backup job. Only the scripts use them, so Python only checks them."""
+
+    gateway_host: str
+    gateway_port: Port
+    gateway_local_host: str
+    gateway_url: Url
+    gateway_workers: Positive
+    gateway_max_requests: Positive
+    ui_username: str
+    litellm_log: str
+    api_docs: bool
+    disable_env_login: bool
+    trust_local_proxy: bool
+    require_ci: bool
+    proxy_hostname: str | None
+    proxy_port: Port
+    proxy_admin_ranges: str
+    proxy_max_body_mb: Positive | None
+    proxy_max_document_mb: Positive | None
+    log_dir: Path
+    backup_dir: Path
+    backup_keep: Positive
+    log_max_mb: Positive
+    pgport: Port
+
+
+@dataclass(frozen=True)
+class Ocr:
+    """The OCR service and its documents API. None: the pipeline settings decide (services/ocr/src/config.py)."""
+
+    ocr_port: Port
+    ocr_fast_workers: Count | None
+    ocr_dual_workers: Count | None
+    ocr_queue_fast: Count
+    ocr_queue_dual: Count
+    ocr_queue_full: Count
+    ocr_batch_lines: Count
+    ocr_job_timeout: Positive
+    ocr_max_body_mb: Positive
+    ocr_max_megapixels: Positive
+    ocr_languages: str
+    ocr_config: Path | None
+    ppocr_model_dir: Path | None
+    sikadeer_model_dir: Path | None
+    sikadeer_full_model_dir: Path | None
+    orientation_model_dir: Path | None
+    structure_model_dir: Path | None
+    documents_dir: Path
+    documents_max_mb: Positive
+    documents_max_pages: Positive
+    documents_max_active_jobs: Count
+    documents_max_queued_jobs: Count
+    documents_ttl_hours: Count
+    documents_gateway_url: Url
+
+
+@dataclass(frozen=True)
+class Redact:
+    """The de-identification service. None: it decides from the number of performance cores."""
+
+    redact_port: Port
+    redact_workers: Count | None
+    redact_queue: Count
+    redact_job_timeout: Positive
+    redact_ocr_url: Url
+    redact_ocr_timeout: Positive
+    redact_max_body_mb: Positive
+    redact_max_megapixels: Positive
+    redact_max_pages: Positive
+    redact_pdf_dpi: Annotated[int, Between(72, 300)]
+    redact_rules_file: Path | None  # read by services/redact/src/redaction/detect.py, which has no use for the rest
+
+
+GROUPS: tuple[type[Gateway | Ocr | Redact], ...] = (Gateway, Ocr, Redact)
+Group = TypeVar("Group", bound=Gateway | Ocr | Redact)
+
+
+def resolve(environ: Mapping[str, str]) -> dict[str, str]:
+    """Every setting as text: the environment, and config/defaults.env for what it leaves out or empty.
+    scripts/env.sh does the same for the scripts."""
+    values = {"HOME": environ.get("HOME") or str(Path.home())}
+    for line in DEFAULTS_FILE.read_text(encoding="utf-8").splitlines():
+        if found := _LINE.fullmatch(line):
+            name, _, default = found.groups()
+            values[name] = environ.get(name) or Template(default).substitute(values)
+    del values["HOME"]
+    return values
+
+
+def _parse(kind: Any, text: str) -> Any:
+    """The value of one setting. ValueError says what it must be instead."""
+    choices = get_args(kind)
+    if NoneType in choices:
+        if not text:
+            return None
+        kind = next(choice for choice in choices if choice is not NoneType)
+    rule = None
+    if get_origin(kind) is Annotated:
+        kind, rule = get_args(kind)
+    if kind is bool:
+        if text not in ("", "true", "false"):
+            raise ValueError("must be true or false")
+        return text == "true"
+    if not text:
+        raise ValueError("must not be empty")
+    if kind is int:
+        if not re.fullmatch(r"-?[0-9]+", text):
+            raise ValueError("must be a whole number")
+        value: Any = int(text)
+    elif kind is Path:
+        if text.startswith("~"):  # quotes keep the shell from expanding it, and it would become a folder named ~
+            raise ValueError("must not start with ~; write $HOME")
+        value = Path(text)
+    else:
+        value = text
+    if rule and (problem := rule.problem(value)):
+        raise ValueError(problem)
+    return value
+
+
+def load(group: type[Group], environ: Mapping[str, str] | None = None) -> Group:
+    """The settings of one group. SettingsError names every one that cannot be used, not only the first."""
+    texts = resolve(os.environ if environ is None else environ)
+    kinds = get_type_hints(group, include_extras=True)
+    values: dict[str, Any] = {}
+    problems: list[str] = []
+    for field in fields(group):
+        name = field.name.upper()
+        try:
+            values[field.name] = _parse(kinds[field.name], texts[name])
+        except ValueError as error:
+            problems.append(f"{name} {error}, not {texts[name]!r}")
+    if problems:
+        raise SettingsError("; ".join(problems))
+    return group(**values)
+
+
+def misspelt(settings_file: Path) -> list[str]:
+    """Names in settings.env that nothing here reads but that look like one that is. Other names are left alone:
+    the file may also set what LiteLLM or a library reads."""
+    known = list(resolve({}))
+    warnings: list[str] = []
+    for line in settings_file.read_text(encoding="utf-8").splitlines():
+        assigned = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=", line)
+        if assigned and assigned[1] not in known:
+            for name in difflib.get_close_matches(assigned[1].upper(), known, 1, 0.85):
+                warnings.append(f"{assigned[1]} is not a setting; did you mean {name}?")
+    return warnings
+
+
+def performance_cores() -> int:
+    """What the automatic numbers of worker processes start from."""
+    try:
+        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
+        return int(out.stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return os.cpu_count() or 4
+
+
+def main() -> int:
+    failed = False
+    for group in GROUPS:
+        try:
+            load(group)
+        except SettingsError as error:
+            failed = True
+            print(f"error: {error}", file=sys.stderr)
+    settings_file = Path(os.environ.get("SETTINGS_FILE", ""))
+    if settings_file.is_file():
+        for warning in misspelt(settings_file):
+            print(f"warning: {settings_file.name}: {warning}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

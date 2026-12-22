@@ -266,7 +266,7 @@ full = SikaDeerFullReader(config.models.sikadeer_full, config.full.device, confi
 result = DualReadEngine(config, full.read_lines).read(rgb)
 ```
 
-`rgb` 是 `uint8` 的 H×W×3 陣列；`PYTHONPATH` 要含 `services/ocr/src`。第二個參數省略就是完全不用語言模型。
+`rgb` 是 `uint8` 的 H×W×3 陣列；`PYTHONPATH` 要含 `services/ocr/src` 與 `lib`。第二個參數省略就是完全不用語言模型。
 
 ## 6. Mac 48 GB 的 CPU 執行緒與記憶體
 

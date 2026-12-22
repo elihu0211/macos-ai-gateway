@@ -21,7 +21,7 @@ case "${1:-}" in
 esac
 
 MASTER_KEY="$(kc_get LITELLM_MASTER_KEY)"
-export MASTER_KEY KEY="${KEY:-}" GATEWAY="${GATEWAY_URL:-http://127.0.0.1:4000}"
+export MASTER_KEY KEY="${KEY:-}" GATEWAY="$GATEWAY_URL"
 
 exec python3 - "$@" <<'EOF'
 import json
