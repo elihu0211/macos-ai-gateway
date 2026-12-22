@@ -25,7 +25,7 @@
 {"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
 ```
 
-可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑。
+可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑；其中的[文件 API](documents-api.md) 請求另外需要閘道與金鑰。
 
 回應本體就是下面的物件。`/v1/chat/completions` 不變。錯誤目前沿用現有格式，下面的固定代碼還沒做。
 

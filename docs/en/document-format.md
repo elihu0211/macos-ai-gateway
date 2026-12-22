@@ -25,7 +25,7 @@ The request is one JSON object with the image in `file` (a base64 data URI); the
 {"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
 ```
 
-A collection to import into Postman is in [`docs/postman/`](../postman/local.postman_collection.json); it uses invented data and needs both services running.
+A collection to import into Postman is in [`docs/postman/`](../postman/local.postman_collection.json); it uses invented data and needs both services running; its [Documents API](documents-api.md) requests also need the gateway and a key.
 
 The response body is the object below. `/v1/chat/completions` is unchanged. Errors keep today's format; the fixed codes below are not built.
 
