@@ -101,6 +101,17 @@ All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.
 
 `⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and a decoder reading that differs from both is `⟦dual read|decoder⟧`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
 
+### Reading order
+
+`lines` and `text` go by row: top to bottom, and left to right within a row. A page written mostly vertically goes right to left.
+
+A page set in columns is read one column after the other, and a title or footer that runs across them stays where it is. That happens only when every column looks like running text: at least 3 lines, columns of about equal width, most lines filling their column with 10 characters or more, set close together. Forms, tables and receipts do not, and are read by row.
+
+This is judged from the positions alone, and it goes wrong in two cases:
+
+- **With a narrow gap between the columns**, `pp-ocr` and `hybrid-ocr` may detect both halves as one line, and no ordering can part them; measured with a gap of about 1.4 characters. `apple-vision` does not.
+- **A table of two columns of long sentences with tight rows** is taken for columns and read one whole column after the other.
+
 ## Errors
 
 ```json
