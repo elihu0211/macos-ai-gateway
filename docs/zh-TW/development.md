@@ -190,6 +190,6 @@ uv lock --project services/ocr
 
 ## 發佈到伺服器
 
-提交並推到 `main`，等 `ci` 通過，再到伺服器執行 `scripts/update.sh`。文件和它描述的程式在同一個提交裡改。
+GitHub 不接受直接推送到 `main`：開 PR，`ci` 通過後合併。等 `main` 上的 `ci` 也通過，再到伺服器執行 `scripts/update.sh`。`v*` 標籤推上去後不能改也不能刪。文件和它描述的程式在同一個提交裡改。
 
 索引是 `README.md` 與 `README.zh-TW.md`。文件有 `docs/en/`、`docs/zh-TW/` 兩份，一起改。架構圖由 `docs/assets/` 的 `.yml` 畫出，改規格再重畫。
