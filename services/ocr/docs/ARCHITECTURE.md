@@ -306,12 +306,12 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 | 行程 | 峰值 |
 | --- | ---: |
-| full ×1 | 6.4 GB |
+| full ×1 | CPU 6.4 GB，另一次 6.6 GB；GPU（`mps`）4.9 GB |
 | dual ×2 | 各 2.3–2.6 GB |
 | fast ×4 | 各約 1 GB；做過 `markdown`、`json` 後各多約 0.6 GB |
 | 合計（含 HTTP 行程） | 約 16 GB；`fast` 全部載入版面模型時約 19 GB |
 
-開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字。表中的 `full` 是在 CPU 上量的，用 `mps` 時的記憶體還沒量過。48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
+開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字。合計以 `full` 在 CPU 上計算。48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
 
 | 工作 | 耗時 |
 | --- | --- |
