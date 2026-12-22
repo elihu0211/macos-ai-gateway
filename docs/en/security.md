@@ -143,8 +143,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | Waiting jobs | fast 64, dual 32, full 16 | `OCR_QUEUE_FAST` and so on |
 | Unfinished documents | 10 per caller, 100 in total | `DOCUMENTS_MAX_ACTIVE_JOBS`, `DOCUMENTS_MAX_QUEUED_JOBS` |
 | Time of one job | OCR 300 s, de-identification 900 s | `OCR_JOB_TIMEOUT`, `REDACT_JOB_TIMEOUT` |
-| Memory of one worker process | fast and de-identification 4 GB, dual 5 GB; fast and dual double with CoreML on | `OCR_FAST_MAX_MEMORY_MB` and so on |
-| **Memory of the full model's process** | **No limit** | `OCR_FULL_MAX_MEMORY_MB`; not measured on the GPU yet |
+| Memory of one worker process | fast and de-identification 4 GB, dual 5 GB, the full model 14 GB; fast and dual double with CoreML on | `OCR_FAST_MAX_MEMORY_MB` and so on |
 
 - Pixels, requests at a time and the content of a PDF decide how much memory is needed, not the size of the file.
 - A process over its limit is replaced and the request gets a 503. This contains one bad page; it does not lower what all processes take together.
@@ -170,7 +169,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 
 ### 12. What protects against a hostile PDF
 
-**Embedded scripts never run, and a parser that crashes, hangs or takes too much memory costs only that one job. But there is no sandbox, and the full model's process has no memory limit, so a PDF made to exhaust resources can still slow the service down.**
+**Embedded scripts never run, and a parser that crashes, hangs or takes too much memory costs only that one job. But there is no sandbox, so a PDF made to exhaust resources can still slow the service down.**
 
 | Defence | State |
 | :--- | :--- |
@@ -179,7 +178,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | Image formats | PNG, JPEG, TIFF, WebP and BMP only |
 | Number and size of pages | Checked before a page is rendered |
 | Crashes and hangs | Parsed in a separate process, which is replaced when it breaks; after two such pages in a row the rest of the document is not read |
-| Memory limit | Checked every 0.1 seconds while a job runs; a process over it is replaced. **Not for the full model**, which also parses the PDFs sent to `sikadeer-ocr` |
+| Memory limit | Checked every 0.1 seconds while a job runs; a process over it is replaced |
 | Output of de-identification | The PDF is rebuilt from pixels, without scripts, attachments or text of the original |
 | Sandbox | **Not done** |
 
@@ -189,14 +188,13 @@ Checking the structure does not catch every decompression bomb; limiting resourc
 
 | Order | Item | Questions | Effort |
 | :--- | :--- | :--- | :--- |
-| 1 | A memory limit for the full model, once it has been measured on the GPU | 10, 12 | Small |
-| 2 | Keep error texts out of the database, lock the two environment variables, default rate limits for keys | 8, 9 | Small |
-| 3 | Check how PostgreSQL authenticates local connections; a dedicated service account, tested | 7 | Medium |
-| 4 | Render PDFs in a sandboxed process of their own | 12 | Large |
-| 5 | Reading order of two columns; one measurement with real documents | 11 | Medium |
-| 6 | Deletion records | 5 | Medium |
-| 7 | Mutual TLS (optional) | 1 | Medium |
-| 8 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
+| 1 | Keep error texts out of the database, lock the two environment variables, default rate limits for keys | 8, 9 | Small |
+| 2 | Check how PostgreSQL authenticates local connections; a dedicated service account, tested | 7 | Medium |
+| 3 | Render PDFs in a sandboxed process of their own | 12 | Large |
+| 4 | Reading order of two columns; one measurement with real documents | 11 | Medium |
+| 5 | Deletion records | 5 | Medium |
+| 6 | Mutual TLS (optional) | 1 | Medium |
+| 7 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
 
 ## What to tell customers
 
