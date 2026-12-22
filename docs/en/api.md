@@ -75,6 +75,7 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
     {"text": "Weight 230 kg, checked", "confidence": 0.5, "bbox": [37, 142, 544, 199]},
     {"text": "覆核完成", "confidence": 0.5, "bbox": [641, 143, 819, 191]}
   ],
+  "model_versions": {"apple_vision": "macOS 27.3, revision 3"},
   "engine": "apple-vision",
   "width": 900,
   "height": 240,
@@ -85,6 +86,7 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | Field | Content | Models |
 | :--- | :--- | :--- |
 | `text`, `engine`, `width`, `height`, `seconds` | Full text, engine, image size, time taken | All |
+| `model_versions` | The models that read this page and their versions, see [Model versions](#model-versions) | All |
 | `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
 | `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
 | `lines[].chars` | With `char_boxes`: one `{text, confidence, polygon}` per character of the line, in reading order, in the coordinates of the original image. `chars` joins to the line's final `text`, one entry per character, whichever reader the text came from. The places come from PP-OCRv6's reading, cut across the line's polygon: a character another reader put in place of one of PP-OCRv6's takes its place, and a character PP-OCRv6 missed shares the stretch of its neighbours (its `confidence` is the line's) | `pp-ocr`, `hybrid-ocr` |
@@ -100,6 +102,32 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
 `⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and a decoder reading that differs from both is `⟦dual read|decoder⟧`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
+
+### Model versions
+
+`model_versions` records the models that read the page, so a result can be traced to the weights behind it:
+
+```json
+"model_versions": {"pp_ocrv6_det": "sha256:eb13b44b25bb", "pp_ocrv6_rec": "sha256:9c09abf0957f",
+                   "orientation": "sha256:af9a0a4f317f", "sikadeer_flash": "sha256:145af5f643f9"}
+```
+
+| Key | Model | Appears in |
+| :--- | :--- | :--- |
+| `pp_ocrv6_det`, `pp_ocrv6_rec` | PP-OCRv6 line detection and recognition | `pp-ocr`, `hybrid-ocr` |
+| `sikadeer_flash` | SikaDeer-Flash-OCR | `hybrid-ocr` |
+| `sikadeer_full` | The full SikaDeer-OCR | Requests whose whole page it reads, and `hybrid-ocr` with `decoder` `used` |
+| `orientation` | Page direction | All but `apple-vision`, when the model is installed and enabled |
+| `layout`, `table` | Layout and tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `apple_vision` | Apple Vision | `apple-vision` |
+
+A request whose whole page the full model reads (`sikadeer-ocr`, `kv` and so on) has only `sikadeer_full` and `orientation`.
+
+- After `sha256:` come the first 12 hex digits of the SHA-256 of the weights file, computed when the service loads the model. A file that [`fetch.sh`](../../services/ocr/fetch.sh) downloaded matches the hash written in the script; find an earlier release with, for example, `git log -S 9c09abf0957f -- services/ocr/fetch.sh`. The full model is downloaded by hand: compare with `shasum -a 256 models/sikadeer-ocr/model.safetensors`.
+- With weights you fine-tuned yourself, the value is the hash of your file; it does not show as an official release.
+- `apple_vision` has no weights to download: the value is the macOS version and the Vision revision.
+- `null` means the model was used and its version could not be told.
+- The same version means the same weights only; another version of the code or another `ocr_config.yaml` can still give another result.
 
 ### Reading order
 
@@ -132,7 +160,7 @@ The gateway wraps the service's message, for example `litellm.RateLimitError: Ra
 
 Calling a service directly, an unknown model is 404 and a malformed body 422.
 
-The service sends `Retry-After` with a 429, but the gateway renames it to `llm_provider-retry-after`, which SDKs ignore: clients back off on their own schedule (checked 2026-12). Through Cloudflare Tunnel, a request that takes over 125 seconds ends with 524.
+The service sends `Retry-After` with a 429, but on Chat Completions the gateway renames it to `llm_provider-retry-after`, which SDKs ignore: clients back off on their own schedule (checked 2026-12). The [Documents API](documents-api.md) goes through a pass-through route, where `Retry-After` arrives as sent. Through Cloudflare Tunnel, a request that takes over 125 seconds ends with 524.
 
 Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
 

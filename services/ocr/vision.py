@@ -8,6 +8,7 @@ import binascii
 import contextlib
 import importlib
 import io
+import platform
 
 from typing import Any
 
@@ -62,6 +63,16 @@ def bind_to_cpu(request):
         if cpu is None:
             raise RuntimeError(f"Apple Vision cannot run stage {stage} on the CPU")
         request.setComputeDevice_forComputeStage_(cpu, stage)
+
+
+def version() -> str | None:
+    """What reads for apple-vision. The recogniser is part of macOS and has no weights of ours, so it is named by the
+    system's version and the revision a new request takes; None when macOS does not tell its version."""
+    system = platform.mac_ver()[0]
+    if not system:
+        return None
+    with objc.autorelease_pool():
+        return f"macOS {system}, revision {Vision.VNRecognizeTextRequest.alloc().init().revision()}"
 
 
 def vision_lines(image: Image.Image):

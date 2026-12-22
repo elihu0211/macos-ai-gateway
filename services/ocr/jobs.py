@@ -109,7 +109,8 @@ def apple_vision(source):
     """apple-vision: (size, result)."""
     image = load(source)
     lines = vision.vision_lines(image)
-    return image.size, {"text": "\n".join(line["text"] for line in lines), "lines": lines}
+    return image.size, {"text": "\n".join(line["text"] for line in lines), "lines": lines,
+                        "model_versions": {"apple_vision": vision.version()}}
 
 
 def pp_ocr(job):
@@ -130,15 +131,20 @@ def describe(job):
     """markdown and json: layout and tables over lines already read -> the result with Markdown and regions."""
     source, result, task = job
     _, pixels = page(source)
-    document = structure().describe(pixels, result)
+    models = structure()
+    document = models.describe(pixels, result)
+    document["model_versions"] = {**result.get("model_versions", {}),
+                                  "layout": models.layout.version, "table": models.table.version}
     if task == "json":
         document["text"] = json.dumps(document["regions"], ensure_ascii=False)
     return document
 
 
 def read_disputed(crops):
-    """Disputed line crops -> the decoder's text for each; crops may come from several requests."""
-    return full().read_lines(crops)
+    """Disputed line crops -> for each, the decoder's text and the version of its weights; crops may come from several
+    requests, and each gets back its own part of the list."""
+    reader = full()
+    return [(text, reader.version) for text in reader.read_lines(crops)]
 
 
 def orientation():
@@ -163,4 +169,6 @@ def read_page(job):
     turn = upright.page_turn(pixels) if upright else 0
     if turn:
         pixels = np.ascontiguousarray(np.rot90(pixels, turn // 90))
-    return size, {**full().read(pixels, task), "rotation": turn}
+    reader = full()
+    versions = {"sikadeer_full": reader.version, **({"orientation": upright.version} if upright else {})}
+    return size, {**reader.read(pixels, task), "rotation": turn, "model_versions": versions}

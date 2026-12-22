@@ -64,6 +64,13 @@ class DualReadEngine:
                                                  recognizer.b_batch)
         return self._reader_b
 
+    def versions(self) -> dict[str, str | None]:
+        """The weights every reading of this engine goes through, for the result of a page."""
+        found = {"pp_ocrv6_det": self.detector.version, "pp_ocrv6_rec": self.reader_a.version}
+        if self.orientation:
+            found["orientation"] = self.orientation.version
+        return found
+
     def segment(self, image: np.ndarray) -> Segmented:
         """RGB page -> straightened line crops; boxes with nothing written in them are dropped."""
         turn = self.orientation.page_turn(image) if self.orientation else 0
@@ -122,7 +129,8 @@ class DualReadEngine:
                 lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
         return attach({"text": "\n".join(line["text"] for line in lines), "lines": lines,
-                       "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn})
+                       "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn,
+                       "model_versions": self.versions()})
 
     def first_pass(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> tuple[dict, list[np.ndarray]]:
         """Both CTC readers and arbitration. Also returns the crops of the lines that are still disputed;
@@ -158,6 +166,7 @@ class DualReadEngine:
         for line in lines:
             del line["crop"]
         result = {"lines": lines, "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn,
+                  "model_versions": {**self.versions(), "sikadeer_flash": reader_b.version},
                   "timings": {"segment": round(clock[1] - clock[0], 3), "read": round(clock[2] - clock[1], 3)}}
         return result, crops
 

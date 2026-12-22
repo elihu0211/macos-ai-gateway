@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from pipeline.detector import MEAN, STD, cpu_session, infer
+from pipeline.versions import version_of
 
 PAGE_ANGLES = (0, 90, 180, 270)  # counterclockwise turns that bring the page upright
 # fewer text boxes than this is not a page: on a lone line or column the classifier is often sure and wrong
@@ -20,6 +21,7 @@ PAGE_LINES = 3
 
 class Orientation:
     def __init__(self, folder: Path, threads: int, detector: Callable[[np.ndarray], list], confidence: float = 0.8):
+        self.version = version_of(folder / "inference.onnx")
         self.session = cpu_session(folder / "inference.onnx", threads)
         self.detector, self.confidence = detector, confidence
 

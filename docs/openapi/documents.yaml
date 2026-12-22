@@ -116,6 +116,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
+          headers:
+            Retry-After:
+              description: Seconds to wait before asking again; only while the document is queued or processing
+              schema:
+                type: integer
         '401':
           description: Invalid API key
           content:
@@ -580,7 +585,9 @@ components:
             type: object
           type: array
           title: Pages
-          description: 'Per page: page, status, error, text, lines and what the engine adds'
+          description: 'Per page: page, status, error, text, lines and what the engine adds. A page that was read
+            has model_versions: each model that read it and the SHA-256 prefix of its weights, null when that could
+            not be told'
         review:
           items:
             $ref: '#/components/schemas/ReviewLine'

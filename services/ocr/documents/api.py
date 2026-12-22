@@ -30,6 +30,7 @@ Model = Literal["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision"]
 Task = Literal["text", "markdown", "json", "kv"]
 Status = Literal["queued", "processing", "completed", "failed"]
 HEARTBEAT = 15.0
+POLL_AFTER = 2  # seconds a caller waits before asking about an unfinished document again
 log = logging.getLogger("uvicorn.error")
 
 
@@ -93,7 +94,9 @@ class DocumentResult(BaseModel):
     model: Model
     task: Task
     error: str | None = Field(description="Set when the document failed; the pages that were read are still here")
-    pages: list[dict] = Field(description="Per page: page, status, error, text, lines and what the engine adds")
+    pages: list[dict] = Field(description="Per page: page, status, error, text, lines and what the engine adds. A "
+                                          "page that was read has model_versions: each model that read it and the "
+                                          "SHA-256 prefix of its weights, null when that could not be told")
     review: list[ReviewLine]
 
 
@@ -233,10 +236,15 @@ async def create_document(
 
 
 @router.get("/{document_id}", response_model=Document, summary="Progress and state of every page",
-            responses=errors(401, 403, 404, 503))
-async def get_document(document_id: str, caller: Caller = Depends(current_caller),
+            responses={200: {"headers": {"Retry-After": {
+                "description": "Seconds to wait before asking again; only while the document is queued or processing",
+                "schema": {"type": "integer"}}}}, **errors(401, 403, 404, 503)})
+async def get_document(document_id: str, response: Response, caller: Caller = Depends(current_caller),
                        documents: Documents = Depends(service)):
-    return view(documents, find(documents, document_id, caller))
+    job = find(documents, document_id, caller)
+    if job["status"] not in (COMPLETED, FAILED):
+        response.headers["Retry-After"] = str(POLL_AFTER)
+    return view(documents, job)
 
 
 def event(name: str, data: dict, number: int | None = None) -> str:

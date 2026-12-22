@@ -12,6 +12,7 @@ import numpy as np
 from config import Coreml
 from pipeline.fixed_shapes import on_gpu
 from pipeline.detector import cpu_session, infer, read_yaml, split_wide
+from pipeline.versions import version_of
 from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
 
 
@@ -23,6 +24,7 @@ class PPOCRv6Reader:
         characters = read_yaml(folder / "inference.yml")["PostProcess"]["character_dict"]
         self.table = [""] + [str(c) for c in characters] + [" "]
         self.height, self.max_ratio, self.batch = height, max_ratio, batch
+        self.version = version_of(folder / "inference.onnx")
         self.session = cpu_session(folder / "inference.onnx", threads)
         # The GPU takes `rec_batch` lines a call, at one of the widths, so that it sees a handful of shapes only. Core ML
         # keeps buffers for every shape that grow with the batch, and a larger batch hardly reads a line any faster.
