@@ -96,6 +96,10 @@ install)
   [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
   check_settings
   keep=""
+  # update.sh holds the lock and says so; the one of the version before does not, and is known by its name
+  case "$(ps -o command= -p "$PPID")" in
+  *update.sh | *"update.sh --release") UPDATE_RUNNING=yes ;;
+  esac
   if [ -z "${UPDATE_RUNNING:-}" ]; then
     take_lock
   elif running update; then
