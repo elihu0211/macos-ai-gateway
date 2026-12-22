@@ -163,7 +163,7 @@ ssh -L 4000:127.0.0.1:4000 使用者@伺服器
 security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 ```
 
-在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
+在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。沒填上限的金鑰套用[預設值](configuration.md#閘道與存取)：同時 16 件、每分鐘 600 件。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
 
 ## 9. 試打一張
 

@@ -158,7 +158,7 @@ git push origin v1.0.0
 
 ## 調整併發
 
-用自己的實際影像壓測。一次改一個設定（`apple-vision`、`pp-ocr` 改 `OCR_FAST_WORKERS`，`hybrid-ocr` 改 `OCR_DUAL_WORKERS`），重啟後再跑一次：
+用自己的實際影像壓測，金鑰的上限要高於壓測的量：新金鑰預設[同時 16 件](configuration.md#閘道與存取)。一次改一個設定（`apple-vision`、`pp-ocr` 改 `OCR_FAST_WORKERS`，`hybrid-ocr` 改 `OCR_DUAL_WORKERS`），重啟後再跑一次：
 
 ```bash
 read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo

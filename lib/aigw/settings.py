@@ -47,6 +47,14 @@ class Address:
         return None if re.fullmatch(r"https?://[^/\s]\S*", value) else "must start with http:// or https://"
 
 
+@dataclass(frozen=True)
+class OneOf:
+    choices: tuple[str, ...]
+
+    def problem(self, value: str) -> str | None:
+        return None if value.upper() in self.choices else "must be " + ", ".join(self.choices[:-1]) + f" or {self.choices[-1]}"
+
+
 Count = Annotated[int, Between(0)]
 Positive = Annotated[int, Between(1)]
 Port = Annotated[int, Between(1, 65535)]
@@ -63,8 +71,10 @@ class Gateway:
     gateway_url: Url
     gateway_workers: Positive
     gateway_max_requests: Positive
+    key_max_parallel_requests: Count
+    key_rpm_limit: Count
     ui_username: str
-    litellm_log: str
+    litellm_log: Annotated[str, OneOf(("INFO", "WARNING", "ERROR", "CRITICAL"))]  # DEBUG logs prompts and results
     api_docs: bool
     disable_env_login: bool
     trust_local_proxy: bool

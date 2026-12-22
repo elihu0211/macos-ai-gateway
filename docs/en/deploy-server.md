@@ -163,7 +163,7 @@ The user is `admin`; read the password on the server:
 security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 ```
 
-Under **Virtual Keys**, create one key per caller with its models, budget, rate limit and expiry. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
+Under **Virtual Keys**, create one key per caller with its models, budget, rate limit and expiry. A key without limits gets [the defaults](configuration.md#gateway-and-access): 16 requests at a time, 600 a minute. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
 
 ## 9. Send a test image
 

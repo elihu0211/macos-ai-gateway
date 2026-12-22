@@ -26,6 +26,8 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | The gateway the scripts ask for its health and for keys |
 | `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
 | `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
+| `KEY_MAX_PARALLEL_REQUESTS` | 16 | Requests at a time for a new API key made without a limit of its own; more get a 429. 0 is no limit. Existing keys keep what they have |
+| `KEY_RPM_LIMIT` | 600 | The same for requests a minute |
 | `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
 | `PROXY_PORT` | 443 | Caddy's port |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
@@ -37,7 +39,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `API_DOCS` | unset | `true` serves the API reference and `/openapi.json` without login |
 | `DISABLE_ENV_LOGIN` | unset | `true` disables the shared bootstrap account |
 | `UI_USERNAME` | `admin` | Name of the bootstrap account |
-| `LITELLM_LOG` | `WARNING` | Gateway log level |
+| `LITELLM_LOG` | `WARNING` | Gateway log level: `INFO`, `WARNING`, `ERROR` or `CRITICAL`. The gateway does not start with `DEBUG`, which logs prompts, images and results |
 | `PGPORT` | 5432 | PostgreSQL port; after changing it delete `LITELLM_DATABASE_URL` from the Keychain and run `setup.sh` again |
 | `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | One log per job |
 | `LOG_MAX_MB` | 20 | The backup job rotates a log larger than this |
@@ -103,7 +105,7 @@ See the [Documents API](documents-api.md).
 | File | Content |
 | :--- | :--- |
 | `config/defaults.env` | Every setting of `settings.env` with its default |
-| `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, usage records kept 90 days |
+| `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, no error texts in the database, usage records kept 90 days |
 | `services/<name>/service.env` | Which setting is the service's loopback port |
 | `deploy/Caddyfile` | TLS, size limit, which paths are public |
 | `deploy/cloudflared.example.yml` | Ingress rules to copy for Cloudflare Tunnel |

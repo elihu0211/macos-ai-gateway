@@ -158,7 +158,7 @@ Do not edit tracked files on the server; `update.sh` will refuse to run. The var
 
 ## Tune concurrency
 
-Load test with your own images. Change one setting at a time (`OCR_FAST_WORKERS` for `apple-vision` and `pp-ocr`, `OCR_DUAL_WORKERS` for `hybrid-ocr`), restart, and run again:
+Load test with your own images, and with a key whose limits are above the load: a new one gets [16 requests at a time](configuration.md#gateway-and-access). Change one setting at a time (`OCR_FAST_WORKERS` for `apple-vision` and `pp-ocr`, `OCR_DUAL_WORKERS` for `hybrid-ocr`), restart, and run again:
 
 ```bash
 read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
