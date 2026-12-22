@@ -4,7 +4,6 @@ import base64
 import binascii
 import importlib
 import io
-import os
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -12,14 +11,17 @@ from typing import NotRequired, TypedDict
 
 import aigw_client
 import redaction
+from aigw.images import FORMATS, NAMES
 from aigw.queueing import Rejected
+from aigw.settings import Redact, load
 from PIL import Image, UnidentifiedImageError
 
-OCR_URL = os.environ.get("REDACT_OCR_URL") or "http://127.0.0.1:8001"
-OCR_TIMEOUT = int(os.environ.get("REDACT_OCR_TIMEOUT") or 300)
-MAX_PIXELS = int(os.environ.get("REDACT_MAX_MEGAPIXELS") or 50) * 1_000_000
-MAX_PAGES = int(os.environ.get("REDACT_MAX_PAGES") or 20)
-PDF_DPI = int(os.environ.get("REDACT_PDF_DPI") or 200)
+settings = load(Redact)
+OCR_URL = settings.redact_ocr_url
+OCR_TIMEOUT = settings.redact_ocr_timeout
+MAX_PIXELS = settings.redact_max_megapixels * 1_000_000
+MAX_PAGES = settings.redact_max_pages
+PDF_DPI = settings.redact_pdf_dpi
 
 
 class Report(TypedDict):
@@ -90,11 +92,13 @@ def open_uri(url: str) -> tuple[bytes, str]:
 
 def decode(raw: bytes) -> Image.Image:
     try:
-        image = Image.open(io.BytesIO(raw))
+        image = Image.open(io.BytesIO(raw), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         image.load()
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+    except UnidentifiedImageError as error:
+        raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
+    except (Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
     return image
 

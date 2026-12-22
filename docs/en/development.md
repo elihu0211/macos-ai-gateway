@@ -176,7 +176,7 @@ A service is a folder under `services/`; the scripts find it by its `service.env
 
 | File | Content |
 | :--- | :--- |
-| `service.env` | `PORT=8003` (a free loopback port) |
+| `service.env` | `PORT="$NAME_PORT"`, a setting of its own |
 | `pyproject.toml`, `uv.lock` | Its own dependencies, so services cannot break each other |
 | `run.sh` | Starts it on `127.0.0.1:$PORT`; copy `services/ocr/run.sh` |
 | `worker.py` | `GET /health` (503 when it cannot work) and the OpenAI-compatible endpoints it serves |
@@ -184,9 +184,10 @@ A service is a folder under `services/`; the scripts find it by its `service.env
 
 Use `Lane` and `WorkerPool` from `lib/aigw/queueing.py` for admission and worker processes. Then:
 
-1. Add its models to `gateway/config.yaml`, with `api_base` on the new port.
-2. Run `scripts/setup.sh` and `scripts/service.sh install`.
-3. If it serves a path other than chat completions (such as `/v1/embeddings`), add the path to `deploy/Caddyfile` and the tunnel configuration.
+1. Add its settings to `config/defaults.env` (`NAME_PORT=8003`, a free loopback port), their types to a group in `lib/aigw/settings.py`, and both to the [configuration](configuration.md) page. The service reads them with `load()`.
+2. Add its models to `gateway/config.yaml`, with an `api_base` that `gateway/run.sh` exports.
+3. Run `scripts/setup.sh` and `scripts/service.sh install`.
+4. If it serves a path other than chat completions (such as `/v1/embeddings`), add the path to `deploy/Caddyfile` and the tunnel configuration.
 
 ## Ship to the server
 

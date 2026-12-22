@@ -33,7 +33,7 @@ remote_name() { git config "branch.$(git symbolic-ref --short HEAD).remote"; }
 # Only a commit whose `ci` job passed on GitHub Actions is deployed (.github/workflows/ci.yml).
 # The repository is public, so asking needs no token. REQUIRE_CI=false skips the question.
 verified() { # <commit>
-  [ "${REQUIRE_CI:-true}" = true ] || return 0
+  [ "$REQUIRE_CI" = true ] || return 0
   local remote url slug runs
   remote="$(remote_name)"
   url="$(git config "remote.$remote.url")"
@@ -116,10 +116,13 @@ main() {
   if [ -n "$release" ]; then
     trap 'report "$verdict"' EXIT
     echo "== $(date '+%F %T')"
-    REQUIRE_CI=true # false is for a person who looked; nobody looks here
   fi
   [ -z "$(git status --porcelain)" ] ||
     die "the checkout has local changes. Put machine settings in settings.env and commit everything else"
+  # first of all: REQUIRE_CI is read below, and install would refuse a bad setting only after the update was applied
+  check_settings
+  # false is for a person who looked; nobody looks at a scheduled run
+  [ -z "$release" ] || REQUIRE_CI=true
   local old new
   old="$(git rev-parse HEAD)"
   if [ -n "$release" ]; then

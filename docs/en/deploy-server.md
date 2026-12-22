@@ -89,7 +89,7 @@ cd ~/macos-ai-gateway && scripts/setup.sh
 
 It installs from the lockfiles, creates four Keychain items and the `litellm` database, and ends with `Done.` It is safe to run again; existing keys and data are kept.
 
-**Save the salt key in your password manager now.** Without it, model credentials stored in the database cannot be decrypted:
+**Save the salt key in your password manager now.** Without it, credentials stored in the database cannot be decrypted:
 
 ```bash
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w

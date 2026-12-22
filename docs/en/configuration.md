@@ -6,18 +6,30 @@ Settings, scripts, secrets and file locations. What callers see is in the [API r
 
 ## settings.env
 
-Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Values here override environment variables of the same name. Run `scripts/service.sh restart` after a change, or `install` after setting `PROXY_HOSTNAME` or changing `AUTO_UPDATE`.
+Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Run `scripts/service.sh restart` after a change, or `install` after setting `PROXY_HOSTNAME` or `LOG_DIR` or changing `AUTO_UPDATE`.
+
+Every setting and its default is in [`config/defaults.env`](../../config/defaults.env), which is also the example to copy lines from. The scripts and the Python services both read it, and no default is written anywhere else. For each setting the first of these that has a value counts:
+
+1. `settings.env`
+2. An environment variable of the same name
+3. `config/defaults.env`
+
+The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py). `service.sh install`, `restart` and `update.sh` check every setting before they touch a running service, and each service checks its own when it starts. A value that cannot be used is named, such as `GATEWAY_PORT must be 1 to 65535, not '99999'`; a switch takes `true` or `false` only. Secrets are not settings: they are in the [Keychain](#keychain-items).
 
 ### Gateway and access
 
 | Name | Default | Effect |
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | Gateway listen address; `0.0.0.0` serves plain HTTP to the LAN |
+| `GATEWAY_PORT` | 4000 | Gateway port. The commands in this manual and the example clients use 4000 |
+| `GATEWAY_LOCAL_HOST` | `127.0.0.1`, or `GATEWAY_HOST` when that is a single address | Where this Mac itself reaches the gateway |
+| `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | The gateway the scripts ask for its health and for keys |
 | `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
+| `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
 | `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
 | `PROXY_PORT` | 443 | Caddy's port |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
-| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` or 32 | Largest request Caddy accepts |
+| `PROXY_MAX_BODY_MB` | The larger of `OCR_MAX_BODY_MB` and `REDACT_MAX_BODY_MB` | Largest request Caddy accepts |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Largest document upload Caddy accepts |
 | `REQUIRE_CI` | `true` | `update.sh` deploys only commits that passed CI; `false` skips the check, except with `--release` |
 | `AUTO_UPDATE` | unset | `true` deploys the newest signed version tag every day at 04:30, see [Automatic updates](operations.md#automatic-updates) |
@@ -27,22 +39,30 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `UI_USERNAME` | `admin` | Name of the bootstrap account |
 | `LITELLM_LOG` | `WARNING` | Gateway log level |
 | `PGPORT` | 5432 | PostgreSQL port; after changing it delete `LITELLM_DATABASE_URL` from the Keychain and run `setup.sh` again |
+| `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | One log per job |
+| `LOG_MAX_MB` | 20 | The backup job rotates a log larger than this |
+| `BACKUP_DIR` | `~/Library/Application Support/macos-ai-gateway/backups` | Database backups |
+| `BACKUP_KEEP` | 14 | Database backups kept, the latest ones |
 
 ### OCR service
 
 | Name | Default | Effect |
 | :--- | :--- | :--- |
+| `OCR_PORT` | 8001 | Loopback port of the service; the gateway and the redact service follow it |
 | `OCR_FAST_WORKERS` | Half the performance cores, 1 to 8 | Apple Vision and PP-OCRv6 processes |
 | `OCR_DUAL_WORKERS` | Performance cores ÷ 4 | Dual-read processes |
 | `OCR_QUEUE_FAST`, `OCR_QUEUE_DUAL`, `OCR_QUEUE_FULL` | 64, 32, 16 | Jobs that may wait for each pool |
 | `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
+| `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
+| `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120; twice that with `OCR_COREML` on | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
+| `OCR_FULL_MAX_MEMORY_MB` | 0, no limit | The same for the full model. It peaked at 6.4 GB on the CPU and has not been measured on `mps`, so [measure](operations.md#tune-concurrency) before you set it |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
-| `OCR_COREML` | off | `1` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
+| `OCR_COREML` | `coreml.enabled`, off | `true` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, PP-OCRv6 writes no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
-| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used |
+| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used. A file of your own needs only the keys that differ |
 
 ### Redact service
 
@@ -50,12 +70,15 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 
 | Name | Default | Effect |
 | :--- | :--- | :--- |
+| `REDACT_PORT` | 8002 | Loopback port of the service; the gateway follows it |
 | `REDACT_WORKERS` | Half the performance cores, 1 to 4 | Worker processes; each holds a page while the OCR service reads it |
 | `REDACT_QUEUE` | 32 | Jobs that may wait |
 | `REDACT_JOB_TIMEOUT` | 900 | Seconds before a hung worker is replaced |
-| `REDACT_OCR_URL` | `http://127.0.0.1:8001` | The OCR service that reads the pages |
+| `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | The OCR service that reads the pages |
 | `REDACT_OCR_TIMEOUT` | 300 | Seconds to wait for one reading |
 | `REDACT_MAX_BODY_MB` | 32 | Largest request |
+| `REDACT_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. 0 is no limit |
+| `REDACT_MAX_MEMORY_MB` | 4096 | Memory one worker may take while it works; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `REDACT_MAX_MEGAPIXELS` | 50 | Largest image, and largest PDF page at the resolution used |
 | `REDACT_MAX_PAGES` | 20 | Most pages in one PDF |
 | `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |
@@ -73,14 +96,15 @@ See the [Documents API](documents-api.md).
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | Unfinished jobs of everybody |
 | `DOCUMENTS_TTL_HOURS` | 24 | Hours a finished job is kept |
 | `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | Job database and uploads; the service excludes it from Time Machine backups when it starts |
-| `DOCUMENTS_GATEWAY_URL` | `http://127.0.0.1:4000` | The gateway the service asks about keys |
+| `DOCUMENTS_GATEWAY_URL` | `GATEWAY_URL` | The gateway the service asks about keys |
 
 ## Files shared by all machines
 
 | File | Content |
 | :--- | :--- |
+| `config/defaults.env` | Every setting of `settings.env` with its default |
 | `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, usage records kept 90 days |
-| `services/<name>/service.env` | The service's loopback port |
+| `services/<name>/service.env` | Which setting is the service's loopback port |
 | `deploy/Caddyfile` | TLS, size limit, which paths are public |
 | `deploy/cloudflared.example.yml` | Ingress rules to copy for Cloudflare Tunnel |
 
@@ -109,7 +133,7 @@ See the [Documents API](documents-api.md).
 
 ## Ports
 
-| Port | Service | Listens on |
+| Default port | Service | Listens on |
 | :--- | :--- | :--- |
 | 443 | Caddy, when enabled | All interfaces |
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
@@ -122,7 +146,7 @@ See the [Documents API](documents-api.md).
 | Name | Created by | Purpose |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | Admin API |
-| `LITELLM_SALT_KEY` | `setup.sh` | Encrypts model credentials in the database; back it up separately |
+| `LITELLM_SALT_KEY` | `setup.sh` | Encrypts the credentials in the database; back it up separately |
 | `LITELLM_UI_PASSWORD` | `setup.sh` | Bootstrap account password |
 | `LITELLM_DATABASE_URL` | `setup.sh` | Database connection string |
 | `HF_TOKEN` | You | Only for downloading the weights |

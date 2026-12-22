@@ -105,6 +105,7 @@ Only the gateway faces callers. Services are protected by listening on loopback;
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
 ```text
+config/           every setting with its default, read by scripts and services
 gateway/          LiteLLM configuration and launcher
 services/<name>/  one model service each: code, dependencies, port, smoke test
 lib/aigw/         queueing shared by services
@@ -225,7 +226,8 @@ Why the OCR pipeline is split this way is in the [dual-read architecture](../../
 
 - **Admission first.** A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
 - **Three pools.** Quick work, dual reads and the full model queue separately, so slow decoding does not hold up printed pages. If `full` is busy or its process dies, `hybrid-ocr` returns the dual read with its marks instead of an error.
-- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or an out-of-memory kill takes down one job; that process is replaced and the HTTP service keeps answering.
+- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or too much memory takes down one job; that process is replaced and the HTTP service keeps answering.
+- **Megabytes have limits too.** Queues count jobs, but a 1.9 KB PDF can take a process to 700 MB, and 119 waiting requests may be 32 MB each. So the service reads the memory of a working process 10 times a second and replaces one that goes over its limit, and it sets memory aside for a body before reading it. It reads `phys_footprint`, which counts GPU memory; the resident size does not. `RLIMIT_AS` stopped only one of the two kinds of PDF tried (checked 2026-12).
 - **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
 - **Merging.** Disputed lines that are waiting together go to the decoder in one call, up to `OCR_BATCH_LINES`; crops of the same size share a batch.
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
@@ -257,7 +259,7 @@ flowchart TB
   end
   subgraph opt["Apple GPU: opt-in, off by default"]
     direction LR
-    REC["PP-OCRv6 recognition<br/>Core ML, 2 lines a call, 6 widths<br/>OCR_COREML=1"] ~~~ DET["PP-OCRv6 detection<br/>Core ML<br/>only with coreml.det_shapes"]
+    REC["PP-OCRv6 recognition<br/>Core ML, 2 lines a call, 6 widths<br/>OCR_COREML=true"] ~~~ DET["PP-OCRv6 detection<br/>Core ML<br/>only with coreml.det_shapes"]
   end
   subgraph cpu["CPU"]
     direction LR
@@ -275,9 +277,9 @@ flowchart TB
 
 The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, and Apple Vision is bound to the CPU compute device (naming the GPU or the Neural Engine instead changed neither its speed nor its text on 60 generated pages, checked 2026-12). The full model uses PyTorch on the GPU (`full.device: auto`): about 0.24 s a disputed line against 0.7 s on the CPU (checked 2026-12). Its memory on the GPU has not been measured; `full.device: cpu` keeps it off.
 
-PP-OCRv6 recognition (reader A) can also run on the GPU, through the `CoreMLExecutionProvider` of ONNX Runtime. It is **off by default**; `OCR_COREML=1` turns it on. It reads two lines at a time, padded to the smallest of 6 widths that holds them, and takes a `fast` process from 1.8 GB to 3.8 GB of memory (`footprint` after 80 pages, 2026-12). **Halve `OCR_FAST_WORKERS` when you turn it on**: on a busy M4 Pro, 2 processes on the GPU were 4.9 and 2.6 times as fast as 4 on the CPU in two rounds, with about the same peak memory (9.5 GB against 9.3 GB). It has not been measured on an idle machine. The `dual` processes load reader A too; their memory with it on has not been measured. The detector stays on the CPU unless `coreml.det_shapes` lists shapes for it: one the size of a page takes about 2.7 GB.
+PP-OCRv6 recognition (reader A) can also run on the GPU, through the `CoreMLExecutionProvider` of ONNX Runtime. It is **off by default**; `OCR_COREML=true` turns it on. It reads two lines at a time, padded to the smallest of 6 widths that holds them, and takes a `fast` process from 1.8 GB to 3.8 GB of memory (`footprint` after 80 pages, 2026-12). **Halve `OCR_FAST_WORKERS` when you turn it on**: on a busy M4 Pro, 2 processes on the GPU were 4.9 and 2.6 times as fast as 4 on the CPU in two rounds, with about the same peak memory (9.5 GB against 9.3 GB). It has not been measured on an idle machine. The `dual` processes load reader A too; their memory with it on has not been measured. The detector stays on the CPU unless `coreml.det_shapes` lists shapes for it: one the size of a page takes about 2.7 GB.
 
-Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So a model on the GPU is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). Core ML keeps GPU buffers for every shape, so more shapes and larger batches cost memory: with 8 lines at a time, 6 widths and 12 detector shapes, a process took 21 GB. A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=0` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
+Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So a model on the GPU is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). Core ML keeps GPU buffers for every shape, so more shapes and larger batches cost memory: with 8 lines at a time, 6 widths and 12 detector shapes, a process took 21 GB. A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=false` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
 
 Checked on an M4 Pro with another benchmark running (2026-12): detection of a page took 24 to 300 ms instead of 106 to 1216 ms, and 64 lines, 8 at a time, took 0.55 s instead of 6.4 s; two at a time take about as long per line. The GPU computes what the CPU computes: the same padded input gave the same text and the same confidences on both. Padding does change what the model sees, so what the detector pads with matters: it pads with zero, the mean colour. Repeating the last row and column of the page moved the boxes less on rendered pages, but on a tall receipt photographed with a phone it filled more than half the input with the dark edge of the photo, and two such pages lost 2 and 4 of their 54 boxes with no error. With zero padding, the detector on the GPU and the reader on the CPU, 80 generated pages (13,451 characters of each quality) had 6, 9, 7 and 1,240 wrong characters as clean, scanned, photographed and photocopied pages, against 8, 7, 5 and 1,297 with everything on the CPU. With only reader A on the GPU, which is what the default `coreml` settings do, the same 80 pages had 16, 19, 116 and 1,297 wrong characters against 20, 22, 119 and 1,309 on the CPU; the confidence of 202 of 4,709 lines moved by more than 0.05, which changes which lines `hybrid-ocr` sends to the third reading. Fewer than 6 widths pad more and move more lines. No real scan or photograph was checked.
 
@@ -285,7 +287,7 @@ The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml). These figures are with `coreml:` off and the full model on the CPU; the full model on the GPU has not been measured. With `coreml:` on, each `fast` process takes about 2 GB more; measure with `footprint`, because the resident size does not show GPU allocations.
+Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). These figures are with `coreml:` off and the full model on the CPU. A `redact` process peaked at 1.9 GB on a page of 50 megapixels. The [default limits](configuration.md#ocr-service) are at least twice these peaks; `full` has none, because on `mps` it has not been measured. With `coreml:` on, each `fast` process takes about 2 GB more, so the default limits of `fast` and `dual` double; `dual` processes load the same reader and have not been measured with it on. Measure with `footprint`, because the resident size does not show GPU allocations. Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 
@@ -324,11 +326,11 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | :--- | :--- |
 | Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
 | Who sees plain text | Through Caddy only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
-| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true` |
+| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |
-| Database | A dedicated non-superuser role; model credentials encrypted with the salt key |
+| Database | A dedicated non-superuser role; credentials stored in it are encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
 | Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |

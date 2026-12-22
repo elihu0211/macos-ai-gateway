@@ -48,7 +48,9 @@ def open_pages(raw: bytes, dpi: int, max_pages: int, max_pixels: int):
             raise PdfRefused(413, f"the PDF has {count} pages; the limit is {max_pages}")
         scale = dpi / 72
         for number in range(count):
-            width, height = document[number].get_size()  # points, 72 to the inch
+            # in points, 72 to the inch; document[number].get_size() would unpack the whole content of the page first,
+            # and a file of 1 KB can unpack to hundreds of megabytes
+            width, height = document.get_page_size(number)
             if math.ceil(width * scale) * math.ceil(height * scale) > max_pixels:
                 raise PdfRefused(413, f"page {number + 1} is larger than {max_pixels // 1_000_000} megapixels "
                                       f"at {dpi} dpi")

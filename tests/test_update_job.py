@@ -6,6 +6,7 @@ import os
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,8 +49,11 @@ class UpdateJob(unittest.TestCase):
         for name in ("env.sh", "service.sh"):
             self.write(self.root / "scripts" / name, (ROOT / "scripts" / name).read_text())
         self.write(self.root / "services/demo/service.env", "PORT=1\n")
+        for name in ("config/defaults.env", "lib/aigw/__init__.py", "lib/aigw/settings.py"):
+            self.write(self.root / name, (ROOT / name).read_text())
         # env.sh puts this folder first in PATH
-        for name, text in (("launchctl", LAUNCHCTL), ("curl", "#!/bin/bash\n"), ("litellm", "#!/bin/bash\n")):
+        for name, text in (("launchctl", LAUNCHCTL), ("curl", "#!/bin/bash\n"), ("litellm", "#!/bin/bash\n"),
+                           ("python", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
             self.write(self.root / "gateway/.venv/bin" / name, text)
 
     def write(self, path, text):

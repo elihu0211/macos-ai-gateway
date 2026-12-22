@@ -12,7 +12,7 @@ DOMAIN="gui/$(id -u)"
 long_running="$(services) gateway${PROXY_HOSTNAME:+ proxy}"
 # the daily jobs; the update to the newest signed release only when settings.env asks for it
 scheduled=backup
-[ "${AUTO_UPDATE:-}" != true ] || scheduled="backup update"
+[ "$AUTO_UPDATE" != true ] || scheduled="backup update"
 
 plist() { echo "$AGENT_DIR/$PREFIX.$1.plist"; }
 installed() {
@@ -94,6 +94,7 @@ install)
     ;;
   esac
   [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
+  check_settings
   mkdir -p "$AGENT_DIR" "$LOG_DIR"
   # The update job comes through here itself, and unloading it would kill the update halfway. While it runs
   # it stays loaded as it is; a changed definition counts from the next install or login.
@@ -123,6 +124,8 @@ uninstall)
   fi
   ;;
 restart)
+  # launchd would start a service that refuses its settings again and again
+  check_settings
   for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
   ;;
 status)
@@ -134,7 +137,7 @@ status)
     fi
     awk -F'= ' '/^\tstate =/{s=$2} /^\tpid =/{p=$2} /^\tlast exit code =/{e=$2} END{print s, (p ? "pid " p : ""), (e ? "last exit " e : "")}' <<<"$info"
   done
-  if [ "${AUTO_UPDATE:-}" = true ]; then
+  if [ "$AUTO_UPDATE" = true ]; then
     printf 'last automatic update: '
     cat "$ROOT/var/release-result" 2>/dev/null || echo "none yet"
   fi
@@ -144,7 +147,7 @@ status)
     echo
   done
   printf 'gateway readiness: '
-  curl -s -m 5 http://127.0.0.1:4000/health/readiness || printf 'no answer'
+  curl -s -m 5 "$GATEWAY_URL/health/readiness" || printf 'no answer'
   echo
   ;;
 *)

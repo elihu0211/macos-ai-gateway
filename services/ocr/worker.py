@@ -15,12 +15,9 @@ wait for a free place instead of being rejected, so they never push a caller out
 """
 import asyncio
 import json
-import os
-import subprocess
 import time
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
@@ -29,7 +26,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import jobs
-from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.memory import MB
+from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
+from aigw.settings import Ocr, load, performance_cores
 from documents import api as documents_api
 from documents.identity import Gateway
 from documents.render import PageRef
@@ -41,18 +40,7 @@ from pipeline.chars import attach
 from recognizers.base import ReadOptions
 
 
-def setting(name, default):
-    return int(os.environ.get(name) or default)
-
-
-def performance_cores():
-    try:
-        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
-        return int(out.stdout)
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        return os.cpu_count() or 4
-
-
+settings = load(Ocr)
 config = jobs.config
 CORES = performance_cores()
 MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr")
@@ -62,19 +50,33 @@ WORKERS = {
     "dual": config.cpu.dual_workers or max(1, CORES // 4),
     "full": 1,  # one copy of the large model; line crops of waiting requests are merged into its calls
 }
-QUEUES = {"fast": setting("OCR_QUEUE_FAST", 64), "dual": setting("OCR_QUEUE_DUAL", 32), "full": setting("OCR_QUEUE_FULL", 16)}
+QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "full": settings.ocr_queue_full}
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
-BATCH_LINES = setting("OCR_BATCH_LINES", 32)
-JOB_TIMEOUT = setting("OCR_JOB_TIMEOUT", 300)
-MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
-MAX_DOCUMENT = setting("DOCUMENTS_MAX_MB", 50) * 1024 * 1024
-DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
-                     or Path.home() / "Library/Application Support/macos-ai-gateway/documents")
+BATCH_LINES = settings.ocr_batch_lines
+JOB_TIMEOUT = settings.ocr_job_timeout
+
+
+def memory_limits(chosen, coreml):
+    """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
+
+    At least twice the measured peak (docs/en/architecture.md, "Memory"). With CoreML on, a fast process was measured
+    at 3.8 GB, and a dual one, which loads the same reader, has not been measured: what nobody has chosen doubles."""
+    times = 2 if coreml else 1
+    fast, dual = chosen.ocr_fast_max_memory_mb, chosen.ocr_dual_max_memory_mb
+    return {"fast": 4096 * times if fast is None else fast, "dual": 5120 * times if dual is None else dual,
+            "full": chosen.ocr_full_max_memory_mb}
+
+
+MEMORY = memory_limits(settings, config.coreml.enabled)
+MAX_BODY = settings.ocr_max_body_mb * MB
+MAX_DOCUMENT = settings.documents_max_mb * MB
 
 # a list of the characters one locale does not write is a few thousand
 MAX_BANNED = 20000
 
 state = {}
+# the queues count requests; this counts their bytes, before they are read
+bodies = Bodies(MAX_BODY, settings.ocr_body_budget_mb * MB)
 
 
 async def submit(pool, function, payload, request, batch=False):
@@ -233,7 +235,7 @@ class ChatRequest(BaseModel):
     char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
-async def read_request(request: Request) -> ChatRequest:
+async def read_request(request: Request, place: Place) -> ChatRequest:
     """Read the body with a size limit, then parse it off the event loop."""
     chunks, size = [], 0
     async for chunk in request.stream():
@@ -245,6 +247,7 @@ async def read_request(request: Request) -> ChatRequest:
             chunks.clear()
     if size > MAX_BODY:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
+    place.size = size
     try:
         return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
     except ValidationError as error:
@@ -259,17 +262,17 @@ async def lifespan(application: FastAPI):
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
     state["pools"] = {
         name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
-                         record=state["lanes"][name].record)
+                         record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB)
         for name in WORKERS
     }
-    store = Store(DOCUMENTS_DIR, ttl=setting("DOCUMENTS_TTL_HOURS", 24) * 3600)
+    store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600)
     # one dual runner more than there are processes: it waits for the decoder while the others read
     scheduler = Scheduler(store, PoolReader(store), {"fast": WORKERS["fast"], "dual": WORKERS["dual"] + 1, "full": 1},
-                          max_pages=setting("DOCUMENTS_MAX_PAGES", 200))
-    gateway = Gateway(os.environ.get("DOCUMENTS_GATEWAY_URL") or "http://127.0.0.1:4000")
+                          max_pages=settings.documents_max_pages)
+    gateway = Gateway(settings.documents_gateway_url)
     application.state.documents = documents_api.Documents(
-        store, scheduler, gateway, MAX_DOCUMENT, max_active=setting("DOCUMENTS_MAX_ACTIVE_JOBS", 10),
-        max_queued=setting("DOCUMENTS_MAX_QUEUED_JOBS", 100), unavailable=unavailable, full_model=needs_full)
+        store, scheduler, gateway, MAX_DOCUMENT, max_active=settings.documents_max_active_jobs,
+        max_queued=settings.documents_max_queued_jobs, unavailable=unavailable, full_model=needs_full)
     await scheduler.start()
     yield
     await scheduler.stop()
@@ -333,6 +336,7 @@ async def health():
     failed = "failed" in pools.values()
     body = {"status": "failed" if failed else "ok", **pools,
             "lanes": {name: lane.stats() for name, lane in state["lanes"].items()},
+            "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
             "documents": {"unfinished": app.state.documents.store.active()}}
     return JSONResponse(body, status_code=503 if failed else 200)
@@ -345,7 +349,11 @@ def list_models():
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
-    body = await read_request(request)
+    async with bodies.admit(request) as place:
+        return await answer(await read_request(request, place), request)
+
+
+async def answer(body: ChatRequest, request: Request):
     name = body.model.removeprefix("openai/")
     if name not in MODELS:
         raise HTTPException(404, f"unknown model {body.model}; available: {', '.join(MODELS)}")

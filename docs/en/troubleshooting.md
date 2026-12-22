@@ -16,10 +16,11 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `error: PROXY_HOSTNAME is set but caddy is missing` | Caddy not installed | `brew install caddy` |
 | The gateway keeps restarting | It cannot reach the database at start | Start PostgreSQL; launchd retries |
 | `/ui` returns 404 | A LiteLLM version without the Admin UI | Run `scripts/setup.sh` again with the locked versions |
+| Adding a model in the Admin UI says `Set 'STORE_MODEL_IN_DB='True'`, or models added there are gone | Models are loaded from `gateway/config.yaml` only | Do not set the variable; [change that file](operations.md#change-settings) on a development machine, then update the server |
 | Services are gone after a reboot | Nobody has logged in | See [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot) |
-| With `OCR_COREML=1`, the first start takes a minute or two, and a request in that time may time out | Core ML compiles reader A for 6 shapes once, 6 to 12 s each on a cold macOS cache; `/health` shows `loading` for the pool meanwhile | Wait for `CoreML: rec on the GPU for 6 of 6 shapes` in `ocr.log`, then retry. A request waits at most 300 s, the smoke test's included, and `HEALTH_TRIES` does not change that: `/health` answers while the pool is still loading. Shapes already compiled are kept in `var/coreml`, so a second try is shorter and later starts just load them |
-| With `OCR_COREML=1` the machine swaps or worker processes are killed | Each `fast` process takes about 2 GB more, and more still with extra shapes or a larger batch in `coreml:` (see it with `footprint`; the resident size does not show GPU memory) | Halve `OCR_FAST_WORKERS` in `settings.env`, or remove `OCR_COREML` if that is not enough, and run `scripts/service.sh restart` |
-| `ocr.log` says `CoreML: … stays on the CPU` or `no CoreML provider` | A shape did not compile, or ONNX Runtime has no Core ML provider | The CPU does that work and the results are valid, only slower; delete `var/coreml` and restart to build again, or set `OCR_COREML=0` to stop trying |
+| With `OCR_COREML=true`, the first start takes a minute or two, and a request in that time may time out | Core ML compiles reader A for 6 shapes once, 6 to 12 s each on a cold macOS cache; `/health` shows `loading` for the pool meanwhile | Wait for `CoreML: rec on the GPU for 6 of 6 shapes` in `ocr.log`, then retry. A request waits at most 300 s, the smoke test's included, and `HEALTH_TRIES` does not change that: `/health` answers while the pool is still loading. Shapes already compiled are kept in `var/coreml`, so a second try is shorter and later starts just load them |
+| With `OCR_COREML=true` the machine swaps or worker processes are killed | Each `fast` process takes about 2 GB more, and more still with extra shapes or a larger batch in `coreml:` (see it with `footprint`; the resident size does not show GPU memory) | Halve `OCR_FAST_WORKERS` in `settings.env`, or remove `OCR_COREML` if that is not enough, and run `scripts/service.sh restart` |
+| `ocr.log` says `CoreML: … stays on the CPU` or `no CoreML provider` | A shape did not compile, or ONNX Runtime has no Core ML provider | The CPU does that work and the results are valid, only slower; delete `var/coreml` and restart to build again, or set `OCR_COREML=false` to stop trying |
 
 ## Calls from other machines
 
@@ -34,15 +35,18 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | A URL was sent | Send a base64 data URI |
-| 400 `cannot decode image` | Unsupported format such as HEIC, or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | Not PNG, JPEG, TIFF, WebP or BMP (HEIC, for example), or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
 | 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
 | 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
+| 429 `request bodies already take …` | The requests being served hold as many megabytes as `OCR_BODY_BUDGET_MB` or `REDACT_BODY_BUDGET_MB` allows | Back off and retry, send smaller images, or lower concurrency; raise the setting if there is memory to spare |
 | 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
+| 503 `Worker at capacity` | The gateway holds `GATEWAY_MAX_REQUESTS` requests; a client that was still uploading may see a broken connection instead | Lower the callers' concurrency; if memory allows, raise [the setting](configuration.md#gateway-and-access) |
 | 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh` for PP-OCRv6, layout, table and Flash, do [step 6](deploy-server.md#6-download-the-sikadeer-weights) for the full model, then restart |
 | 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_DUAL_WORKERS` and `OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |
+| 503 `worker process took too much memory and was restarted` | The page needed more than [one process may take](configuration.md#ocr-service); a small file can be made to unfold into gigabytes | Look for the page that caused it in your client. `worker process takes … MB` in the log has the amount: raise the limit if the page is legitimate, or if every page fails, because the models count too |
 | 500 `the job failed (…)` | A job met an error nobody expected | `job failed:` in the log has the kind of error and the place in the code; the message is left out because it may quote the page |
 | The log says `the file of document … could not be deleted` | The disk refuses to delete an upload; the service tries again every minute | Check the owner and permissions of that folder in `DOCUMENTS_DIR` |
 | Every request is 503 and so is `/health/readiness` | The database is down | Start PostgreSQL; it recovers within seconds |

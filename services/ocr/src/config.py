@@ -1,11 +1,15 @@
-"""Load config/ocr_config.yaml. Relative paths in it start at the repository root.
+"""Load config/ocr_config.yaml, the one place with the defaults of the pipeline. A file named by OCR_CONFIG says
+only what is different. Relative paths start at the repository root.
+
+    python config.py ppocr    print the folder of one model, as services/ocr/fetch.sh asks
 
 Unknown keys are errors, so that a typo does not silently fall back to a default.
 """
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field, fields
+import sys
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -23,19 +27,19 @@ class Models:
     sikadeer: Path
     sikadeer_full: Path
     common_chars: Path
-    orientation: Path = ROOT / "models/orientation"  # without it pages are read as they are
-    structure: Path = ROOT / "models/structure"  # layout/ and table/
+    orientation: Path  # without it pages are read as they are
+    structure: Path  # layout/ and table/
 
 
 @dataclass(frozen=True)
 class Cpu:
     """Worker processes and threads. 0 workers means: decide from the number of performance cores."""
 
-    fast_workers: int = 0
-    dual_workers: int = 0
-    det_threads: int = 4
-    reader_a_threads: int = 4
-    reader_b_threads: int = 4
+    fast_workers: int
+    dual_workers: int
+    det_threads: int
+    reader_a_threads: int
+    reader_b_threads: int
 
 
 @dataclass(frozen=True)
@@ -48,82 +52,81 @@ class Coreml:
     One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
     reads what fits none of them and everything when this is off or the provider is missing."""
 
-    enabled: bool = False
-    cache_dir: str = "var/coreml"  # compiled models, from the repository root; deleting it only costs the rebuild
+    enabled: bool  # OCR_COREML overrides
+    cache_dir: str  # compiled models, from the repository root; deleting it only costs the rebuild
     # widths of the recognition canvas; the height is recognizer.a_height
-    rec_widths: list[int] = field(default_factory=lambda: [320, 480, 640, 960, 1280, 1920])
-    rec_batch: int = 2  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
+    rec_widths: list[int]
+    rec_batch: int  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
     # [height, width] of detection inputs for the GPU; one page sized shape alone takes about 2.7 GB a process
-    det_shapes: list[list[int]] = field(default_factory=list)  # none: the detector stays on the CPU
+    det_shapes: list[list[int]]  # none: the detector stays on the CPU
 
 
 @dataclass(frozen=True)
 class Preprocess:
-    max_side: int = 4000
-    min_side: int = 64
-    orientation: bool = True
-    deskew: bool = True
-    deskew_max_angle: float = 10.0
-    denoise: str = "none"  # none | median | nlmeans
-    binarize: str = "none"  # none | adaptive
+    max_side: int
+    min_side: int
+    orientation: bool
+    deskew: bool
+    deskew_max_angle: float
+    denoise: str  # none | median | nlmeans
+    binarize: str  # none | adaptive
 
 
 @dataclass(frozen=True)
 class Detector:
     """None keeps the value shipped with the model (inference.yml)."""
 
-    max_side: int = 2048
-    threshold: float | None = None
-    box_threshold: float | None = None
-    unclip_ratio: float | None = None
+    max_side: int
+    threshold: float | None
+    box_threshold: float | None
+    unclip_ratio: float | None
 
 
 @dataclass(frozen=True)
 class Recognizer:
-    a_height: int = 48
-    a_max_ratio: float = 40.0  # wider lines are read in pieces
-    a_batch: int = 8
-    a_traditional_only: bool = True  # PP-OCRv6 never writes Simplified forms; OCR_LANGUAGES overrides
-    b_height: int = 0  # 0 keeps the crop's own height
-    b_max_ratio: float = 25.0
-    b_batch: int = 16
-    b_backend: str = "onnx"  # onnx (int8) | torch (fp32)
+    a_height: int
+    a_max_ratio: float  # wider lines are read in pieces
+    a_batch: int
+    a_traditional_only: bool  # PP-OCRv6 never writes Simplified forms; OCR_LANGUAGES overrides
+    b_height: int  # 0 keeps the crop's own height
+    b_max_ratio: float
+    b_batch: int
+    b_backend: str  # onnx (int8) | torch (fp32)
 
 
 @dataclass(frozen=True)
 class Arbiter:
-    accept_confidence: float = 0.9
-    margin: float = 0.2
-    dictionary_weight: float = 0.2
-    uncertain_below: float = 0.9
+    accept_confidence: float
+    margin: float
+    dictionary_weight: float
+    uncertain_below: float
 
 
 @dataclass(frozen=True)
 class Full:
     """The full SikaDeer-OCR: third reader for disputed lines, and the markdown / json / kv tasks."""
 
-    escalate: bool = True  # False: no language model is used for the text task
-    device: str = "auto"  # cpu | mps | auto
-    threads: int = 8  # CPU threads when device is cpu
+    escalate: bool  # False: no language model is used for the text task
+    device: str  # cpu | mps | auto
+    threads: int  # CPU threads when device is cpu
 
 
 @dataclass(frozen=True)
 class Config:
     models: Models
-    cpu: Cpu = field(default_factory=Cpu)
-    coreml: Coreml = field(default_factory=Coreml)
-    preprocess: Preprocess = field(default_factory=Preprocess)
-    detector: Detector = field(default_factory=Detector)
-    recognizer: Recognizer = field(default_factory=Recognizer)
-    arbiter: Arbiter = field(default_factory=Arbiter)
-    full: Full = field(default_factory=Full)
+    cpu: Cpu
+    coreml: Coreml
+    preprocess: Preprocess
+    detector: Detector
+    recognizer: Recognizer
+    arbiter: Arbiter
+    full: Full
 
 
 T = TypeVar("T")
 
 
-def _section(kind: type[T], values: dict[str, Any] | None, name: str) -> T:
-    values = values or {}
+def _section(kind: type[T], values: dict[str, Any], name: str) -> T:
     unknown = set(values) - {f.name for f in fields(cast("Any", kind))}
     if unknown:
         raise ValueError(f"unknown keys in section {name}: {', '.join(sorted(unknown))}")
@@ -136,9 +139,7 @@ def wants_traditional_only(languages: str) -> bool:
     return any("hant" in c for c in codes) and not any("hans" in c or c.startswith("ja") for c in codes)
 
 
-def load_config(path: str | os.PathLike[str] | None = None) -> Config:
-    """Read the YAML file (OCR_CONFIG overrides the default) and apply environment overrides."""
-    path = Path(path or os.environ.get("OCR_CONFIG") or DEFAULT_PATH)
+def _read(path: Path) -> dict[str, dict[str, Any]]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as error:
@@ -149,31 +150,41 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     sections = {f.name for f in fields(Config)}
     if set(data) - sections:
         raise ValueError(f"unknown sections in {path}: {', '.join(sorted(set(data) - sections))}")
+    return {name: values or {} for name, values in data.items()}
 
-    models = dict(data.get("models") or {})
-    for key, variable in (("ppocr", "PPOCR_MODEL_DIR"), ("sikadeer", "SIKADEER_MODEL_DIR"),
-                          ("sikadeer_full", "SIKADEER_FULL_MODEL_DIR"), ("orientation", "ORIENTATION_MODEL_DIR"),
-                          ("structure", "STRUCTURE_MODEL_DIR")):
-        if os.environ.get(variable):
-            models[key] = os.environ[variable]
-    cpu = dict(data.get("cpu") or {})
-    for key, variable in (("fast_workers", "OCR_FAST_WORKERS"), ("dual_workers", "OCR_DUAL_WORKERS")):
-        if os.environ.get(variable):
-            cpu[key] = int(os.environ[variable])
-    coreml = dict(data.get("coreml") or {})
-    if os.environ.get("OCR_COREML"):
-        coreml["enabled"] = os.environ["OCR_COREML"].strip().lower() not in ("0", "off", "false", "no")
-    recognizer = dict(data.get("recognizer") or {})
-    if os.environ.get("OCR_LANGUAGES"):
-        recognizer["a_traditional_only"] = wants_traditional_only(os.environ["OCR_LANGUAGES"])
-    resolved = _section(Models, {key: ROOT / value for key, value in models.items()}, "models")
+
+def load_config(path: str | os.PathLike[str] | None = None) -> Config:
+    """The shipped YAML file, then the one of OCR_CONFIG (or `path`), then the settings of this machine."""
+    # here, so that the classes above can be used without lib/ in the path
+    from aigw.settings import Ocr, load
+
+    machine = load(Ocr)
+    data = _read(DEFAULT_PATH)
+    if chosen := path or machine.ocr_config:
+        for name, values in _read(Path(chosen)).items():
+            data[name] = {**data[name], **values}
+    folders = {"ppocr": machine.ppocr_model_dir, "sikadeer": machine.sikadeer_model_dir,
+               "sikadeer_full": machine.sikadeer_full_model_dir, "orientation": machine.orientation_model_dir,
+               "structure": machine.structure_model_dir}
+    data["models"].update({key: folder for key, folder in folders.items() if folder})
+    workers = {"fast_workers": machine.ocr_fast_workers, "dual_workers": machine.ocr_dual_workers}
+    data["cpu"].update({key: count for key, count in workers.items() if count is not None})
+    if machine.ocr_coreml is not None:
+        data["coreml"]["enabled"] = machine.ocr_coreml
+    if os.environ.get("OCR_LANGUAGES"):  # only when somebody set it: its default does not overrule the file
+        data["recognizer"]["a_traditional_only"] = wants_traditional_only(machine.ocr_languages)
+    models = _section(Models, {key: ROOT / value for key, value in data["models"].items()}, "models")
     return Config(
-        models=resolved,
-        cpu=_section(Cpu, cpu, "cpu"),
-        coreml=_section(Coreml, coreml, "coreml"),
-        preprocess=_section(Preprocess, data.get("preprocess"), "preprocess"),
-        detector=_section(Detector, data.get("detector"), "detector"),
-        recognizer=_section(Recognizer, recognizer, "recognizer"),
-        arbiter=_section(Arbiter, data.get("arbiter"), "arbiter"),
-        full=_section(Full, data.get("full"), "full"),
+        models=models,
+        cpu=_section(Cpu, data["cpu"], "cpu"),
+        coreml=_section(Coreml, data["coreml"], "coreml"),
+        preprocess=_section(Preprocess, data["preprocess"], "preprocess"),
+        detector=_section(Detector, data["detector"], "detector"),
+        recognizer=_section(Recognizer, data["recognizer"], "recognizer"),
+        arbiter=_section(Arbiter, data["arbiter"], "arbiter"),
+        full=_section(Full, data["full"], "full"),
     )
+
+
+if __name__ == "__main__":
+    print(getattr(load_config().models, sys.argv[1]))

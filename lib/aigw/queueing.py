@@ -1,8 +1,9 @@
 """Bounded admission and supervised worker processes for a service running on one machine.
 
+`Bodies` decides whether there is memory for the body of a request, before it is read.
 `Lane` decides whether a request may come in.
 `WorkerPool` feeds worker processes from one queue, merges compatible jobs, and replaces a process
-that hangs or dies without disturbing the others.
+that hangs, dies or takes too much memory without disturbing the others.
 """
 import asyncio
 import collections
@@ -15,19 +16,24 @@ import os
 import re
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from typing import Any, Literal, overload
+from typing import Any, Literal, Protocol, overload
+
+from aigw.memory import MB, footprint
 
 log = logging.getLogger("uvicorn.error")
 
+# seconds between two looks at the memory of a process that is working
+WATCH_EVERY = 0.1
+
 
 class Overloaded(Exception):
-    """The lane's queue is full. `retry_after` estimates, in seconds, when a place frees up."""
+    """There is no place for the request now. `retry_after` estimates, in seconds, when one frees up."""
 
-    def __init__(self, pending: int, retry_after: int) -> None:
-        super().__init__(f"queue full ({pending} jobs), retry later")
+    def __init__(self, message: str, retry_after: int) -> None:
+        super().__init__(message)
         self.retry_after = retry_after
 
 
@@ -40,7 +46,11 @@ class Rejected(Exception):
 
 
 class WorkerFailed(Exception):
-    """A worker process hung or exited. It has been replaced, so the request can be retried."""
+    """A worker process hung, exited or took too much memory. It has been replaced, so the request can be retried."""
+
+
+class _TooLarge(Exception):
+    """A worker process went over the memory limit of its pool."""
 
 
 class JobFailed(Exception):
@@ -83,7 +93,7 @@ class Lane:
         if self.pending >= self.slots + self.queue:
             self.rejected += 1
             retry_after = min(60, max(1, math.ceil(self.pending * self.seconds / self.slots)))
-            raise Overloaded(self.pending, retry_after)
+            raise Overloaded(f"queue full ({self.pending} jobs), retry later", retry_after)
         self.pending += 1
         try:
             yield
@@ -121,6 +131,69 @@ class Lane:
                 "done": self.done, "rejected": self.rejected, "seconds": round(self.seconds, 3)}
 
 
+class Incoming(Protocol):
+    """A request whose body has not been read. Starlette's Request is one."""
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+    def stream(self) -> AsyncGenerator[bytes]: ...
+
+
+class Place:
+    """The memory one request body holds. Set `size` once it is known."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+
+class Bodies:
+    """Memory for the bodies of all requests being served, `budget` bytes together; 0 is no limit.
+
+    A lane cannot do this: it counts requests, not bytes, and is asked only after a body has been read.
+    """
+
+    def __init__(self, largest: int, budget: int) -> None:
+        self.largest, self.budget = largest, budget  # `largest`: the service keeps no more than this of one body
+        self.places: set[Place] = set()
+        self.rejected = 0
+
+    @contextlib.asynccontextmanager
+    async def admit(self, request: Incoming) -> AsyncGenerator[Place]:
+        """Set the memory aside before the body is read, until the request ends; reject when there is none.
+
+        A request alone always comes in, so a budget smaller than one body does not refuse that body for ever.
+        """
+        size = self._expected(request.headers)
+        used = self.used()
+        if self.budget and self.places and used + size > self.budget:
+            self.rejected += 1
+            # read it and keep nothing: answering early only shows the caller a broken pipe
+            async for _ in request.stream():
+                pass
+            raise Overloaded(f"request bodies already take {used // MB} of {self.budget // MB} MB, retry later", 5)
+        place = Place(size)
+        self.places.add(place)
+        try:
+            yield place
+        finally:
+            self.places.remove(place)
+
+    def _expected(self, headers: Mapping[str, str]) -> int:
+        """The size a request announces. One that does not, because it comes in chunks, may be the largest."""
+        length = headers.get("content-length", "")
+        if "transfer-encoding" in headers or not length.isdecimal():
+            return self.largest
+        return min(int(length), self.largest)
+
+    def used(self) -> int:
+        return sum(place.size for place in self.places)
+
+    def stats(self) -> dict[str, int]:
+        return {"budget_mb": self.budget // MB, "used_mb": self.used() // MB, "requests": len(self.places),
+                "rejected": self.rejected}
+
+
 def _die_with_parent() -> None:
     """A worker of a service that was killed must go too: nothing tells it, and it would keep its models
     in memory beside those of the restarted service."""
@@ -150,10 +223,16 @@ class _Process:
         if error:
             log.error("worker failed to start: %s", error)
 
+    def _children(self) -> dict[int, Any]:
+        # before Python 3.14 there is no public way to reach the child of an executor
+        return dict(getattr(self.executor, "_processes", None) or {})
+
+    def footprint(self) -> int:
+        """Bytes of memory it takes now."""
+        return sum(footprint(pid) for pid in self._children())
+
     def kill(self) -> None:
-        # before Python 3.14 there is no public way to stop a hung child of an executor
-        children: dict[int, Any] = getattr(self.executor, "_processes", None) or {}
-        for process in list(children.values()):
+        for process in self._children().values():
             process.kill()
         self.executor.shutdown(wait=False, cancel_futures=True)
 
@@ -173,11 +252,14 @@ class WorkerPool:
 
     Jobs submitted with `batch=True` carry a list. While they wait, neighbours calling the same function
     are concatenated (up to `batch_limit` items) and run as one call; each caller gets its own part back.
+
+    A process that takes more than `memory_limit` bytes while it works is killed like one that hangs, because a
+    small file can unfold into gigabytes. The limit covers the models too; 0 is no limit.
     """
 
     def __init__(self, size: int, preload: Callable[[], object] | None = None, batch_limit: int = 0,
-                 timeout: float = 300, record: Callable[[float], None] | None = None) -> None:
-        self.preload, self.batch_limit, self.timeout = preload, batch_limit, timeout
+                 timeout: float = 300, record: Callable[[float], None] | None = None, memory_limit: int = 0) -> None:
+        self.preload, self.batch_limit, self.timeout, self.memory_limit = preload, batch_limit, timeout, memory_limit
         self.record = record  # called with the duration of the call, once per job, waiting time excluded
         self.processes = [_Process(preload) for _ in range(size)]
         self.jobs: collections.deque[_Job] = collections.deque()
@@ -244,6 +326,30 @@ class WorkerPool:
             wanted.append(job)
         return wanted
 
+    def _replace(self, index: int) -> _Process:
+        self.processes[index].kill()
+        self.processes[index] = _Process(self.preload)
+        return self.processes[index]
+
+    def _too_large(self, process: _Process) -> bool:
+        used = process.footprint() if self.memory_limit else 0
+        if used <= self.memory_limit:
+            return False
+        log.error("worker process takes %d MB of memory, over its limit of %d MB", used // MB, self.memory_limit // MB)
+        return True
+
+    async def _result(self, process: _Process, future: Future[Any]) -> Any:
+        """Wait for a call, but not beyond the timeout and not while its process grows over the memory limit."""
+        waiting = asyncio.wrap_future(future)
+        try:
+            async with asyncio.timeout(self.timeout):
+                while not (await asyncio.wait([waiting], timeout=WATCH_EVERY if self.memory_limit else None))[0]:
+                    if self._too_large(process):
+                        raise _TooLarge
+            return waiting.result()
+        finally:
+            waiting.cancel()
+
     async def _serve(self, index: int) -> None:
         while True:
             jobs = await self._take()
@@ -261,15 +367,14 @@ class WorkerPool:
                 except BrokenProcessPool:
                     # it died while idle: nothing has run yet, so replace it and carry on
                     log.error("worker process exited while idle, replacing it")
-                    process.kill()
-                    process = self.processes[index] = _Process(self.preload)
+                    process = self._replace(index)
                     future = process.executor.submit(jobs[0].function, payload)
-                result = await asyncio.wait_for(asyncio.wrap_future(future), self.timeout)
-            except (TimeoutError, BrokenProcessPool) as error:
-                reason = "timed out" if isinstance(error, TimeoutError) else "exited"
+                result = await self._result(process, future)
+            except (TimeoutError, BrokenProcessPool, _TooLarge) as error:
+                reason = ("timed out" if isinstance(error, TimeoutError) else
+                          "took too much memory" if isinstance(error, _TooLarge) else "exited")
                 log.error("worker process %s, replacing it", reason)
-                process.kill()
-                self.processes[index] = _Process(self.preload)
+                self._replace(index)
                 self._fail(jobs, WorkerFailed(f"worker process {reason} and was restarted, please retry"))
             except Exception as error:  # the job itself failed; the process is still usable
                 if not isinstance(error, Rejected):
@@ -290,6 +395,8 @@ class WorkerPool:
                         part = result
                     if not job.future.done():
                         job.future.set_result(part)
+            if self._too_large(self.processes[index]):  # what this job left behind must not fail the next one
+                self._replace(index)
 
     @staticmethod
     def _fail(jobs: list[_Job], error: BaseException) -> None:

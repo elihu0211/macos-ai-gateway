@@ -28,6 +28,7 @@ Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created 
  "lanes": {"fast": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "dual": {"slots": 2, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "full": {"slots": 1, "queue": 16, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+ "bodies": {"budget_mb": 2048, "used_mb": 0, "requests": 0, "rejected": 0},
  "merged_jobs": 0}
 ```
 
@@ -37,6 +38,7 @@ Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created 
 | `slots`, `queue` | Worker processes, and places to wait |
 | `pending`, `done`, `rejected` | In the service now; finished and turned away since start |
 | `seconds` | Moving average of one job |
+| `bodies` | Memory set aside for request bodies, how many requests hold it, and how many were turned away since start |
 | `merged_jobs` | Requests whose disputed lines shared a decoder call |
 
 ## Request
@@ -52,7 +54,7 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
-Any format Pillow reads, such as PNG or JPEG; HEIC is not supported. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
+PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
 
 ## Response
 
@@ -113,8 +115,9 @@ The gateway wraps the service's message, for example `litellm.RateLimitError: Ra
 | 401 | Invalid key | Use a valid key |
 | 403 | The key may not use the model, or the name does not exist | Fix the name or the key |
 | 413 | Request or image over the size limit | Send a smaller image |
-| 429 | Queue full | Back off and retry |
+| 429 | Queue full, or no memory left for the request body | Back off and retry |
 | 503 | Missing weights, a worker process replaced, the OCR service behind `redact` down, or database down | Retry later; contact the operator if it persists |
+| 503 `Worker at capacity`, or the connection breaks during the upload | The gateway already holds [as many requests as it takes](configuration.md#gateway-and-access) | Back off and retry, with fewer at a time |
 
 Calling a service directly, an unknown model is 404 and a malformed body 422.
 

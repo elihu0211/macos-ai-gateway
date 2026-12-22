@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -75,8 +76,11 @@ class Checkout(unittest.TestCase):
         self.write(author / "scripts/setup.sh", SETUP)
         self.write(author / "scripts/service.sh", NOTHING)
         self.write(author / "scripts/backup.sh", BACKUP)
+        self.write(author / "config/defaults.env", (ROOT / "config/defaults.env").read_text())
         self.write(author / "services/demo/service.env", "PORT=1\n")
-        self.write(author / ".gitignore", ".venv/\nvar/\n")
+        for name in ("__init__.py", "settings.py"):
+            self.write(author / "lib/aigw" / name, (ROOT / "lib/aigw" / name).read_text())
+        self.write(author / ".gitignore", ".venv/\n__pycache__/\nvar/\n")
         self.old = self.commit(author, "first")
         self.git(self.tmp, "clone", "-q", str(self.origin), str(self.server))
         # the checkout names GitHub, and git reaches the local repository in its place
@@ -84,6 +88,7 @@ class Checkout(unittest.TestCase):
         self.git(self.server, "config", f"url.{self.origin}.insteadOf", URL)
         # env.sh puts this folder first in PATH
         self.write(self.server / "gateway/.venv/bin/curl", CURL)
+        self.write(self.server / "gateway/.venv/bin/python", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
         self.author = author
 
     def write(self, path, text):
@@ -149,6 +154,12 @@ class Update(Checkout):
         code, output = self.update(REQUIRE_CI="false")
         self.assertEqual((code, self.head()), (0, new), output)
         self.assertNotIn("api.github.com", self.calls.read_text())
+
+    def test_a_switch_that_is_neither_true_nor_false_does_not_skip_the_check(self):
+        self.release()
+        code, output = self.update(REQUIRE_CI="yes")
+        self.assertEqual((code, self.head()), (1, self.old), output)
+        self.assertIn("REQUIRE_CI must be true or false", output)
 
     def test_rolls_back_what_cannot_be_applied(self):
         self.release("broken")
@@ -310,6 +321,14 @@ class Release(Checkout):
         self.assertFalse(self.applied.exists())
         code, output = self.nightly(runs("success"))
         self.assertEqual((code, self.head()), (0, new), output)
+
+    def test_a_bad_setting_stops_it_before_anything_is_applied(self):
+        self.release()
+        self.tag("v1.0.0")
+        code, output = self.nightly(runs("success"), REQUIRE_CI="yes")
+        self.assertEqual((code, self.head(), self.applied.exists()), (1, self.old, False), output)
+        self.assertIn("REQUIRE_CI must be true or false", output)
+        self.assertRegex(self.result(), "^failed .* correct it in")
 
     def test_rolls_back_and_does_not_try_the_same_release_again(self):
         broken = self.release("broken")

@@ -198,7 +198,7 @@ Do not reverse the order: disabling it without a personal account locks you out 
 
 ## Backups
 
-The database is backed up daily at 03:30 to `~/Library/Application Support/macos-ai-gateway/backups/`, keeping the latest 14. To run one now:
+The database is backed up daily at 03:30 to `~/Library/Application Support/macos-ai-gateway/backups/`, keeping the latest 14 (`BACKUP_KEEP`). To run one now:
 
 ```bash
 scripts/backup.sh

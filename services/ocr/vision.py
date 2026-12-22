@@ -8,13 +8,14 @@ import binascii
 import contextlib
 import importlib
 import io
-import os
 
 from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from aigw.images import FORMATS, NAMES
 from aigw.queueing import Rejected
+from aigw.settings import Ocr, load
 from pipeline.layout import reading_order
 
 # PyObjC has no types: its modules are `Any`, and everything that comes out of them is checked where it is used
@@ -23,8 +24,9 @@ Quartz: Any = importlib.import_module("Quartz")
 Vision: Any = importlib.import_module("Vision")
 NSData: Any = importlib.import_module("Foundation").NSData
 
-LANGUAGES = os.environ.get("OCR_LANGUAGES", "zh-Hant,en-US").split(",")
-MAX_PIXELS = int(os.environ.get("OCR_MAX_MEGAPIXELS") or 50) * 1_000_000
+settings = load(Ocr)
+LANGUAGES = settings.ocr_languages.split(",")
+MAX_PIXELS = settings.ocr_max_megapixels * 1_000_000
 SRGB = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
 
 
@@ -35,11 +37,13 @@ def open_image(url: str):
     if not (head.startswith("data:") and head.endswith(";base64")):
         raise Rejected(400, "image_url must be an inline data:...;base64, URI")
     try:
-        image = Image.open(io.BytesIO(base64.b64decode(payload, validate=True)))
+        image = Image.open(io.BytesIO(base64.b64decode(payload, validate=True)), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         yield image
-    except (binascii.Error, UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+    except UnidentifiedImageError as error:
+        raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
+    except (binascii.Error, Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
 
 

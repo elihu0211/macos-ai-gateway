@@ -176,7 +176,7 @@ uv lock --project services/ocr
 
 | 檔案 | 內容 |
 | :--- | :--- |
-| `service.env` | `PORT=8003`（沒人用的本機埠） |
+| `service.env` | `PORT="$NAME_PORT"`，它自己的一個設定 |
 | `pyproject.toml`、`uv.lock` | 自己的相依，服務之間不互相弄壞 |
 | `run.sh` | 啟動在 `127.0.0.1:$PORT`；照抄 `services/ocr/run.sh` |
 | `worker.py` | `GET /health`（無法工作時回 503）與它提供的 OpenAI 相容端點 |
@@ -184,9 +184,10 @@ uv lock --project services/ocr
 
 入場控管與工作程序用 `lib/aigw/queueing.py` 的 `Lane` 與 `WorkerPool`。接著：
 
-1. 在 `gateway/config.yaml` 加它的模型，`api_base` 指向新埠號。
-2. 執行 `scripts/setup.sh` 與 `scripts/service.sh install`。
-3. 提供的路徑不是 chat completions（例如 `/v1/embeddings`）時，在 `deploy/Caddyfile` 與 Tunnel 設定加上該路徑。
+1. 把它的設定加進 `config/defaults.env`（`NAME_PORT=8003`，沒人用的本機埠），型別加進 `lib/aigw/settings.py` 的一個群組，兩者都寫進[設定](configuration.md)頁。服務用 `load()` 讀取。
+2. 在 `gateway/config.yaml` 加它的模型，`api_base` 用 `gateway/run.sh` 匯出的變數。
+3. 執行 `scripts/setup.sh` 與 `scripts/service.sh install`。
+4. 提供的路徑不是 chat completions（例如 `/v1/embeddings`）時，在 `deploy/Caddyfile` 與 Tunnel 設定加上該路徑。
 
 ## 發佈到伺服器
 

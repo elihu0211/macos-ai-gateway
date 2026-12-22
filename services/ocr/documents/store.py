@@ -248,6 +248,15 @@ class Store:
                 self._settle(job_id)
             return again
 
+    def give_up(self, job_id: str, error: str) -> None:
+        """Fail the pages that are left. The ones already read keep their results."""
+        with self.lock, self.db:
+            left = self.db.execute("update pages set status = ?, error = ?, updated = ?"
+                                   " where job_id = ? and status in (?, ?)",
+                                   (FAILED, error, self.clock(), job_id, PENDING, PROCESSING))
+            if left.rowcount:
+                self._settle(job_id)
+
     def split_failed(self, job_id: str, error: str, retry: bool) -> None:
         """The file could not be opened or its pages counted."""
         with self.lock, self.db:

@@ -101,7 +101,7 @@ flowchart LR
   style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
-`OCR_COREML=1` 時，`fast` 與 `dual` 的 Reader A 改在 GPU 上執行（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
+`OCR_COREML=true` 時，`fast` 與 `dual` 的 Reader A 改在 GPU 上執行（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
 
 ## 3. 模型與權重拆解
 
@@ -131,7 +131,7 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 | 模型 | 角色 | 參數 | 檔案 | 執行環境 |
 | --- | --- | ---: | --- | --- |
 | PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（在 `coreml.det_shapes` 列出形狀才用 GPU） |
-| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=1` 用 GPU，預設關閉） |
+| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
 | SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
 | SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch GPU（`mps`），沒有時用 CPU |
 | PP-LCNet_x1_0_doc_ori | 整頁方向 | — | ONNX 7 MB | ONNX Runtime CPU |
@@ -266,7 +266,7 @@ full = SikaDeerFullReader(config.models.sikadeer_full, config.full.device, confi
 result = DualReadEngine(config, full.read_lines).read(rgb)
 ```
 
-`rgb` 是 `uint8` 的 H×W×3 陣列；`PYTHONPATH` 要含 `services/ocr/src`。第二個參數省略就是完全不用語言模型。
+`rgb` 是 `uint8` 的 H×W×3 陣列；`PYTHONPATH` 要含 `services/ocr/src` 與 `lib`。第二個參數省略就是完全不用語言模型。
 
 ## 6. Mac 48 GB 的 CPU 執行緒與記憶體
 
@@ -295,7 +295,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
 - `enable_cpu_mem_arena = False`：一張大圖用過的記憶體會歸還。
-- Reader A 可另建 GPU 的 session（預設關閉，`OCR_COREML=1` 開啟；偵測要在 `det_shapes` 列出形狀才會建；`pipeline/fixed_shapes.py`，設定在 `coreml:`）：`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，並用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用）。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，每批只補到這幾行需要的寬度），輸出再切回原大小。沒有形狀容得下、session 建不起來、執行失敗、`OCR_COREML=0` 都走原本的 CPU session。多個行程同時啟動時用 `var/coreml/.build.lock` 輪流編譯，建完才寫 `.complete`，被中斷的資料夾下次會被清掉重建。
+- Reader A 可另建 GPU 的 session（預設關閉，`OCR_COREML=true` 開啟；偵測要在 `det_shapes` 列出形狀才會建；`pipeline/fixed_shapes.py`，設定在 `coreml:`）：`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，並用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用）。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，每批只補到這幾行需要的寬度），輸出再切回原大小。沒有形狀容得下、session 建不起來、執行失敗、`OCR_COREML=false` 都走原本的 CPU session。多個行程同時啟動時用 `var/coreml/.build.lock` 輪流編譯，建完才寫 `.complete`，被中斷的資料夾下次會被清掉重建。
 - 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
 - 完整版預設 `device: auto`：有 `mps` 時用 BF16，逐行 0.24 秒、整頁 1.9 秒；在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍），逐行 0.70 秒、整頁 5.2 秒。

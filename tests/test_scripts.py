@@ -71,6 +71,7 @@ class Advice(Scripts):
         # a checkout without services, whose env.sh puts gateway/.venv/bin first in PATH
         for name in ("env.sh", "healthcheck.sh"):
             self.write(self.tmp / "scripts" / name, (ROOT / "scripts" / name).read_text())
+        self.write(self.tmp / "config/defaults.env", (ROOT / "config/defaults.env").read_text())
         self.write(self.tmp / "services/demo/service.env", "PORT=1\n")
         self.documents.mkdir()
 

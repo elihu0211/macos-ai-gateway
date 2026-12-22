@@ -24,6 +24,8 @@ IMAGE = "data:image/png;base64,AAAA"
 class Asked:
     """Just enough of a Request: a body, and a caller who stays."""
 
+    headers: dict[str, str] = {}
+
     def __init__(self, **fields):
         body = {"model": "pp-ocr", "messages": [{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": IMAGE}}]}], **fields}
