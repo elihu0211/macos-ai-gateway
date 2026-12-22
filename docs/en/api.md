@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/api.md)
 
-For client developers. The interface is OpenAI-compatible Chat Completions: point any OpenAI SDK at `<base>/v1`, where the base is `http://127.0.0.1:4000` on the server itself, or the `https://` address [published to other machines](deploy-server.md#10-let-other-machines-in). For OCR, see [Choosing a model](ocr-models.md).
+For client developers. The interface is OpenAI-compatible Chat Completions: point any OpenAI SDK at `<base>/v1`, where the base is `http://127.0.0.1:4000` on the server itself, or the `https://` address [published to other machines](deploy-server.md#10-let-other-machines-in). For OCR, see [Choosing a model](ocr-models.md); for removing personal data from images, the [De-identification API](redact-api.md).
 
 ## Endpoints
 
@@ -16,6 +16,8 @@ For client developers. The interface is OpenAI-compatible Chat Completions: poin
 | | `GET /health/liveliness` | No | Whether the process is alive |
 | OCR service `127.0.0.1:8001` | `GET /health` | No | Workers and queues; 503 if a worker pool failed to start |
 | | `POST /v1/chat/completions` | No | For the gateway and local debugging only |
+| Redact service `127.0.0.1:8002` | `GET /health` | No | Workers and queue; 503 if the workers failed to start |
+| | `POST /v1/chat/completions` | No | The `redact` model, see the [De-identification API](redact-api.md); for the gateway and local debugging only |
 
 Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created under **Virtual Keys** in the Admin UI and can be limited by model, budget, rate and expiry.
 
@@ -112,7 +114,7 @@ The gateway wraps the service's message, for example `litellm.RateLimitError: Ra
 | 403 | The key may not use the model, or the name does not exist | Fix the name or the key |
 | 413 | Request or image over the size limit | Send a smaller image |
 | 429 | Queue full | Back off and retry |
-| 503 | Missing weights, a worker process replaced, or database down | Retry later; contact the operator if it persists |
+| 503 | Missing weights, a worker process replaced, the OCR service behind `redact` down, or database down | Retry later; contact the operator if it persists |
 
 Calling a service directly, an unknown model is 404 and a malformed body 422.
 

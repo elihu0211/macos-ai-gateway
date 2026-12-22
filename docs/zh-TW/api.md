@@ -2,7 +2,7 @@
 
 [English](../en/api.md) · **繁體中文**
 
-給寫呼叫端程式的人。介面是 OpenAI 相容的 Chat Completions：任何 OpenAI SDK 指向 `<base>/v1` 即可，在伺服器本機是 `http://127.0.0.1:4000`，其他機器用[對外公開](deploy-server.md#10-讓其他機器連入)的 `https://` 位址。OCR 用哪個模型見[模型怎麼選](ocr-models.md)。
+給寫呼叫端程式的人。介面是 OpenAI 相容的 Chat Completions：任何 OpenAI SDK 指向 `<base>/v1` 即可，在伺服器本機是 `http://127.0.0.1:4000`，其他機器用[對外公開](deploy-server.md#10-讓其他機器連入)的 `https://` 位址。OCR 用哪個模型見[模型怎麼選](ocr-models.md)；把影像上的個資塗掉見[去識別化 API](redact-api.md)。
 
 ## 端點
 
@@ -16,6 +16,8 @@
 | | `GET /health/liveliness` | 否 | 行程是否活著 |
 | OCR 服務 `127.0.0.1:8001` | `GET /health` | 否 | 工作程序與佇列；有一組啟動失敗回 503 |
 | | `POST /v1/chat/completions` | 否 | 只給閘道與本機除錯 |
+| 去識別化服務 `127.0.0.1:8002` | `GET /health` | 否 | 工作程序與佇列；工作程序啟動失敗回 503 |
+| | `POST /v1/chat/completions` | 否 | `redact` 模型，見[去識別化 API](redact-api.md)；只給閘道與本機除錯 |
 
 金鑰放 `Authorization: Bearer <虛擬金鑰>`。虛擬金鑰在管理介面的 **Virtual Keys** 建立，可限定模型、預算、速率與到期日。
 
@@ -112,7 +114,7 @@
 | 403 | 金鑰不准用該模型，或模型名稱不存在 | 改模型名或金鑰權限 |
 | 413 | 請求或影像超過上限 | 送小一點的影像 |
 | 429 | 佇列已滿 | 退避後重送 |
-| 503 | 缺權重、工作程序換新中、或資料庫不通 | 稍後重送；持續就找維運 |
+| 503 | 缺權重、工作程序換新中、`redact` 背後的 OCR 服務不通、或資料庫不通 | 稍後重送；持續就找維運 |
 
 直接呼叫服務時，未知模型回 404，請求格式錯誤回 422。
 

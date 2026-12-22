@@ -94,6 +94,7 @@ flowchart TB
 | `fast` 行程 | 解碼影像、Apple Vision、PP-OCRv6、版面與表格組合 | HTTP | `services/ocr/jobs.py`、`vision.py` |
 | `dual` 行程 | 前處理、偵測、兩個 CTC 讀取器、仲裁 | HTTP、語言模型 | `services/ocr/src/pipeline/` |
 | `full` 行程 | 爭議行第三讀、`kv` 與 `sikadeer-ocr` | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
+| 去識別化服務 | 在辨識結果中找出個資並塗掉；用 Apple Vision 找人臉與條碼 | 讀頁面：它向本機的 OCR 服務要辨識結果 | `services/redact/` |
 | 文件工作 | 整份 PDF 的拆頁、排程、重試、續跑與到期刪除；狀態存服務自己的 SQLite | 把內容寫進閘道資料庫 | `services/ocr/documents/` |
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 

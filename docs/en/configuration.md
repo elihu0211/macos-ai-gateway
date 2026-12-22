@@ -42,6 +42,20 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used |
 
+### Redact service
+
+See the [De-identification API](redact-api.md). It reads pages through the OCR service, so that has to run too.
+
+| Name | Default | Effect |
+| :--- | :--- | :--- |
+| `REDACT_WORKERS` | Half the performance cores, 1 to 4 | Worker processes; each holds a page while the OCR service reads it |
+| `REDACT_QUEUE` | 32 | Jobs that may wait |
+| `REDACT_JOB_TIMEOUT` | 900 | Seconds before a hung worker is replaced |
+| `REDACT_OCR_URL` | `http://127.0.0.1:8001` | The OCR service that reads the pages |
+| `REDACT_OCR_TIMEOUT` | 300 | Seconds to wait for one reading |
+| `REDACT_MAX_BODY_MB` | 32 | Largest request |
+| `REDACT_MAX_MEGAPIXELS` | 50 | Largest image |
+
 ### Documents API
 
 See the [Documents API](documents-api.md).
@@ -94,6 +108,7 @@ See the [Documents API](documents-api.md).
 | 443 | Caddy, when enabled | All interfaces |
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
 | 8001 | OCR service | Always `127.0.0.1` |
+| 8002 | Redact service | Always `127.0.0.1` |
 | 5432 | PostgreSQL | As configured in PostgreSQL |
 
 ## Keychain items

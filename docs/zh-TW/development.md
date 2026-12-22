@@ -6,10 +6,14 @@
 
 ## 前景執行
 
-照[快速上手](getting-started.md)建好環境後，兩個終端機各一支：
+照[快速上手](getting-started.md)建好環境後，每支各開一個終端機：
 
 ```bash
 services/ocr/run.sh
+```
+
+```bash
+services/redact/run.sh
 ```
 
 ```bash
@@ -20,6 +24,12 @@ gateway/run.sh
 
 ```bash
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png
+```
+
+去識別化也一樣，只需要 OCR 與去識別化兩個服務：
+
+```bash
+OCR_API_KEY=unused OCR_URL=http://127.0.0.1:8002 python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
 ```
 
 ## 不用真權重測併發與排隊
@@ -69,7 +79,7 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 | 工作 | 內容 |
 | :--- | :--- |
 | `lint` | shellcheck、ruff（語法與 pyflakes）、actionlint |
-| `test` | 兩組 `unittest`：排隊、仲裁、部署腳本，以及走 HTTP 的文件 API |
+| `test` | 三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
 | `install` | 在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
 | `ci` | 上面三項都成功才成功；`update.sh` 只認這一項 |
 
@@ -79,11 +89,12 @@ CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在�
 
 ## 改完要驗什麼
 
-自動化測試涵蓋排隊、仲裁、文件 API 與部署腳本，其餘依改動範圍手動驗：
+自動化測試涵蓋排隊、仲裁、文件 API、去識別化與部署腳本，其餘依改動範圍手動驗：
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
 | `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
+| `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`，再在 OCR 服務執行中跑 `services/redact/smoke.py 8002` |
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
@@ -127,7 +138,7 @@ uv lock --project services/ocr
 
 | 檔案 | 內容 |
 | :--- | :--- |
-| `service.env` | `PORT=8002`（沒人用的本機埠） |
+| `service.env` | `PORT=8003`（沒人用的本機埠） |
 | `pyproject.toml`、`uv.lock` | 自己的相依，服務之間不互相弄壞 |
 | `run.sh` | 啟動在 `127.0.0.1:$PORT`；照抄 `services/ocr/run.sh` |
 | `worker.py` | `GET /health`（無法工作時回 503）與它提供的 OpenAI 相容端點 |

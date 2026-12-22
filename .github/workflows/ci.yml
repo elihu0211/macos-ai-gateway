@@ -29,7 +29,7 @@ jobs:
       - name: Shell scripts
         run: >
           uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
-          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh gateway/run.sh
+          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh gateway/run.sh
       - name: Python
         run: uvx ruff@0.15.0 check --select E9,F .
       - name: Workflows
@@ -49,6 +49,8 @@ jobs:
         run: uv run --locked --project services/ocr python -m unittest discover -s tests
       - name: Documents API over HTTP
         run: uv run --locked --project services/ocr python -m unittest discover -s services/ocr/tests
+      - name: De-identification
+        run: uv run --locked --project services/redact python -m unittest discover -s services/redact/tests
 
   # The documented installation on a clean Mac, up to launchd services that read real text. The two
   # SikaDeer models are gated on Hugging Face and stay out, so this runs apple-vision and pp-ocr.
@@ -97,6 +99,9 @@ jobs:
           /usr/bin/python3 services/ocr/examples/documents.py two-pages.pdf --model pp-ocr | tee result.txt
           test -s result.txt
           OCR_MODEL=apple-vision services/ocr/examples/documents.sh samples/hello.png json
+          # the redact model with its own parameters (extra_body) through LiteLLM, on a page without data to paint
+          /usr/bin/python3 services/redact/examples/redact.py samples/hello.png redacted.png --visual barcodes
+          test -s redacted.png
       - name: Backup
         run: scripts/backup.sh
       - name: Logs

@@ -48,6 +48,7 @@
 | 服務 | 模型 | 做什麼 | 延伸閱讀 |
 | :--- | :--- | :--- | :--- |
 | OCR | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision` | 讀影像與 PDF 頁面上的文字：印刷、截圖、表單、繁體中文手寫；有框線的表格輸出成 Markdown，橫向頁面自動轉正 | [雙讀架構](services/ocr/docs/ARCHITECTURE.md)・[模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
+| 去識別化 | `redact` | 把影像上的個資塗掉：文字裡的身分證字號、電話、電子郵件、卡號與有標籤的值，另有印章、圖片、人臉與條碼。回傳塗完的影像與塗的位置，不回內容 | [去識別化 API](docs/zh-TW/redact-api.md) |
 
 一個服務就是 `services/` 下的一個資料夾，見[新增服務](docs/zh-TW/development.md#新增服務)。
 
@@ -118,6 +119,7 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | [API](docs/zh-TW/api.md) | 參考 | 端點、欄位、錯誤與範例 |
 | [文件 API](docs/zh-TW/documents-api.md) | 操作指南 | 送整份 PDF，追進度、取結果；[OpenAPI](docs/openapi/documents.yaml) |
 | [設定](docs/zh-TW/configuration.md) | 參考 | 設定值、腳本、密鑰與檔案位置 |
+| [去識別化 API](docs/zh-TW/redact-api.md) | 參考 | 把影像上的個資塗掉：欄位、種類、結果與限制 |
 | [OCR 模型怎麼選](docs/zh-TW/ocr-models.md) | 說明 | 決定用哪個 OCR 引擎與它的限制 |
 | [OCR 實測](docs/zh-TW/ocr-evaluation.md) | 參考 | 各版面的錯誤率 |
 
