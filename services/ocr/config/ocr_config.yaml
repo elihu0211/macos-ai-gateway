@@ -19,28 +19,17 @@ cpu:
   reader_a_threads: 4    # the two readers run at the same time, each with its own threads
   reader_b_threads: 4
 
-# The text detector and PP-OCRv6 recognition can run on the GPU of Apple silicon, through ONNX Runtime's CoreML
-# provider. Off by default: a process that builds both takes about 21 GB of memory with the shapes below (1.6 GB on
-# the CPU), and every fast and dual process builds them. A session is built for each shape and an input is padded up to
-# the smallest one that holds it; whatever fits none of them stays on the CPU. The first start with it on compiles the
-# shapes (minutes, once); the result is in cache_dir. OCR_COREML=1 turns it on without editing this file.
+# PP-OCRv6 recognition (reader A) can run on the GPU of Apple silicon, through ONNX Runtime's CoreML provider. Off by
+# default. A session is built for each width below, for rec_batch lines, and a batch is padded up to it; what fits none
+# stays on the CPU. Core ML keeps GPU buffers for every shape in every fast and dual process, so keep the list short and
+# measure with `footprint` after a change (the resident size leaves GPU memory out). The first start with it on compiles
+# the shapes; the result is in cache_dir. OCR_COREML=1 turns it on without editing this file.
 coreml:
   enabled: false
   cache_dir: var/coreml          # from the repository root; deleting it only costs the rebuild
-  rec_widths: [320, 480, 640, 960, 1280, 1920]   # canvas widths; batch = recognizer.a_batch, height = a_height
-  det_shapes:                    # [height, width]; 3:4 in both ways, so an A4 page at 2048 pixels pads by 6 %
-    - [640, 640]
-    - [480, 640]
-    - [640, 480]
-    - [1024, 1024]
-    - [768, 1024]
-    - [1024, 768]
-    - [1536, 1536]
-    - [1152, 1536]
-    - [1536, 1152]
-    - [2048, 2048]
-    - [1536, 2048]
-    - [2048, 1536]
+  rec_widths: [320, 480, 640, 960, 1280, 1920]   # canvas widths; height = recognizer.a_height. Fewer pad more
+  rec_batch: 2                   # lines in one GPU call; 8 took about 3 times the memory of 2 and hardly read faster
+  det_shapes: []                 # [height, width] to run the detector there too; a page sized one takes about 2.7 GB
 
 preprocess:
   max_side: 4000         # larger images are scaled down first

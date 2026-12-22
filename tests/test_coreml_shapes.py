@@ -110,8 +110,8 @@ class Switch(unittest.TestCase):
         options = load_config().coreml
         self.assertFalse(options.enabled)  # a process takes about 21 GB with it on
         self.assertFalse(Coreml().enabled)
-        self.assertEqual(options.rec_widths, [320, 480, 640, 960, 1280, 1920])
-        self.assertIn([2048, 1536], options.det_shapes)
+        self.assertEqual((options.rec_widths, options.rec_batch), ([320, 480, 640, 960, 1280, 1920], 2))
+        self.assertEqual(options.det_shapes, [])  # each shape costs memory in every process
         for value, enabled in (("0", False), ("off", False), ("1", True), ("on", True)):
             with mock.patch.dict("os.environ", {"OCR_COREML": value}):
                 self.assertEqual(load_config().coreml.enabled, enabled, value)
@@ -139,14 +139,29 @@ class ReaderA(unittest.TestCase):
                     mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=gpu):
                 return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=Coreml())
 
+    def test_the_gpu_reads_two_lines_a_call_at_the_width_those_two_need(self):
+        widest = []
+
+        def answer(tensor):  # the class of every frame is 1, "a", as long as the canvas
+            widest.append(tensor.shape[3])
+            frames = np.zeros((2, tensor.shape[3] // 8, 3), np.float32)
+            frames[:, 0, 1] = 1.0
+            return frames
+
+        gpu = Gpu([(2, 3, 48, 320), (2, 3, 48, 640), (2, 3, 48, 960)], answer)
+        lines = [np.full((48, width, 3), 255, np.uint8) for width in (900, 100, 600, 200, 500)]
+        read = self.reader(gpu).read(lines)
+        self.assertEqual(widest, [320, 640, 960])  # 100 and 200, 500 and 600, 900 alone
+        self.assertEqual([r.text for r in read], ["a"] * 5)
+
     def test_a_batch_is_padded_to_the_shape_and_the_frames_are_cut(self):
-        gpu = Gpu([(8, 3, 48, 640)], lambda tensor: np.ones((8, tensor.shape[3] // 8, 3), np.float32))  # 8 pixels a frame
+        gpu = Gpu([(2, 3, 48, 640)], lambda tensor: np.ones((2, tensor.shape[3] // 8, 3), np.float32))  # 8 pixels a frame
         batch = np.full((2, 3, 48, 400), 0.5, np.float32)
         frames = self.reader(gpu).probabilities(batch)
         given = gpu.given[0]
-        self.assertEqual(given.shape, (8, 3, 48, 640))
+        self.assertEqual(given.shape, (2, 3, 48, 640))
         self.assertTrue((given[:2, :, :, :400] == 0.5).all())
-        self.assertEqual(float(given[2:].max()) + float(given[:, :, :, 400:].max()), 0.0)  # padding is zero
+        self.assertEqual(float(given[:, :, :, 400:].max()), 0.0)  # padding is zero
         self.assertEqual(frames.shape, (2, 50, 3))  # 400 pixels, 8 to a frame
 
     def test_a_canvas_no_shape_holds_goes_to_the_cpu(self):
@@ -154,7 +169,7 @@ class ReaderA(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
             with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=cpu), \
-                    mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=Gpu([(8, 3, 48, 320)])):
+                    mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=Gpu([(2, 3, 48, 320)])):
                 reader = ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=Coreml())
         self.assertEqual(reader.probabilities(np.zeros((1, 3, 48, 2000), np.float32)).shape, (1, 5, 3))
 

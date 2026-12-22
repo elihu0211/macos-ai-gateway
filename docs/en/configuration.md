@@ -38,7 +38,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
-| `OCR_COREML` | off | `1` runs the detector and reader A on the GPU, at about 21 GB of memory for each process that loads them; the shapes and the folder of the compiled models are in `coreml:` of the pipeline settings |
+| `OCR_COREML` | off | `1` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, PP-OCRv6 writes no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used |

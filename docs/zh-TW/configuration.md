@@ -38,7 +38,7 @@
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
-| `OCR_COREML` | 關 | `1` 讓偵測與讀取器 A 在 GPU 上執行，每個載入它們的行程約需 21 GB 記憶體；形狀與編譯結果的資料夾在管線設定檔的 `coreml:` |
+| `OCR_COREML` | 關 | `1` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以把 `OCR_FAST_WORKERS` 減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |

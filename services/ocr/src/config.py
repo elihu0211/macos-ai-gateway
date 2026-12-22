@@ -42,19 +42,19 @@ class Cpu:
 class Coreml:
     """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
 
-    Off by default: a process that builds both takes about 21 GB of memory with these shapes.
+    Off by default. Core ML keeps GPU buffers for every shape, in every process, so the defaults are few: reader A
+    only, two lines a call. With eight lines and twelve detector shapes on top a process took 21 GB.
 
     One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
     reads what fits none of them and everything when this is off or the provider is missing."""
 
     enabled: bool = False
     cache_dir: str = "var/coreml"  # compiled models, from the repository root; deleting it only costs the rebuild
-    # widths of the recognition canvas; the batch is recognizer.a_batch and the height recognizer.a_height
+    # widths of the recognition canvas; the height is recognizer.a_height
     rec_widths: list[int] = field(default_factory=lambda: [320, 480, 640, 960, 1280, 1920])
-    # [height, width] of the detection input, which the detector rounds to multiples of 32; 3:4 shapes in both ways
-    det_shapes: list[list[int]] = field(default_factory=lambda: [
-        [640, 640], [480, 640], [640, 480], [1024, 1024], [768, 1024], [1024, 768],
-        [1536, 1536], [1152, 1536], [1536, 1152], [2048, 2048], [1536, 2048], [2048, 1536]])
+    rec_batch: int = 2  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
+    # [height, width] of detection inputs for the GPU; one page sized shape alone takes about 2.7 GB a process
+    det_shapes: list[list[int]] = field(default_factory=list)  # none: the detector stays on the CPU
 
 
 @dataclass(frozen=True)

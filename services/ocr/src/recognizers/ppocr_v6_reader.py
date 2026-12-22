@@ -24,9 +24,11 @@ class PPOCRv6Reader:
         self.table = [""] + [str(c) for c in characters] + [" "]
         self.height, self.max_ratio, self.batch = height, max_ratio, batch
         self.session = cpu_session(folder / "inference.onnx", threads)
-        # a batch is padded to `batch` lines and to one of the widths, so that the GPU sees a handful of shapes only
-        self.gpu = on_gpu(folder / "inference.onnx", self.session, [(batch, 3, height, w) for w in coreml.rec_widths],
-                          coreml) if coreml else None
+        # The GPU takes `rec_batch` lines a call, at one of the widths, so that it sees a handful of shapes only. Core ML
+        # keeps buffers for every shape that grow with the batch, and a larger batch hardly reads a line any faster.
+        self.gpu_batch = coreml.rec_batch if coreml else batch
+        self.gpu = on_gpu(folder / "inference.onnx", self.session,
+                          [(self.gpu_batch, 3, height, w) for w in coreml.rec_widths], coreml) if coreml else None
         # the model is multilingual and writes Simplified forms on poor Traditional pages
         self.banned = [i for i, c in enumerate(self.table) if traditional_only and len(c) == 1 and is_simplified(c)]
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
@@ -43,9 +45,9 @@ class PPOCRv6Reader:
 
     def probabilities(self, tensor: np.ndarray) -> np.ndarray:
         """Per frame class probabilities of a (lines, 3, height, canvas) batch, as many frames as the canvas gives."""
-        bucket = self.gpu.fit(tensor.shape) if self.gpu else None
+        lines, canvas = tensor.shape[0], tensor.shape[3]
+        bucket = self.gpu.fit((self.gpu_batch, *tensor.shape[1:])) if self.gpu and lines <= self.gpu_batch else None
         if self.gpu and bucket:
-            lines, canvas = tensor.shape[0], tensor.shape[3]
             padded = np.zeros(bucket, np.float32)
             padded[:lines, :, :, :canvas] = tensor
             out = self.gpu.run(padded)
@@ -59,8 +61,10 @@ class PPOCRv6Reader:
         widths = [max(16, math.ceil(self.height * p.shape[1] / p.shape[0])) for _, p in pieces]
         order = sorted(range(len(pieces)), key=widths.__getitem__)
         read: list[LineRead] = [LineRead()] * len(pieces)
-        for start in range(0, len(order), self.batch):
-            part = order[start:start + self.batch]
+        # a line is padded to the widest of its batch, and padding lowers the confidence: the GPU's small batches pad less
+        size = self.gpu_batch if self.gpu else self.batch
+        for start in range(0, len(order), size):
+            part = order[start:start + size]
             canvas = max(320, max(widths[k] for k in part))
             tensor = np.zeros((len(part), 3, self.height, canvas), np.float32)
             for row, k in enumerate(part):
