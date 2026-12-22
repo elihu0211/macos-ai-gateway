@@ -12,7 +12,8 @@ The address is the one of Chat Completions: `http://127.0.0.1:4000` on the serve
 | `GET /v1/documents/{id}` | Progress and the state of every page |
 | `GET /v1/documents/{id}/events` | Progress as Server-Sent Events |
 | `GET /v1/documents/{id}/result` | The result, `format=json`, `text` or `markdown` |
-| `DELETE /v1/documents/{id}` | Cancel, and delete the file and the results |
+| `DELETE /v1/documents/{id}` | Cancel, delete the file and the results, and answer with the record of it |
+| `GET /v1/documents/{id}/deletion-record` | The [signed deletion record](#deletion-records) of a document that is gone |
 
 ## 1. Let a key use the documents API
 
@@ -113,9 +114,61 @@ Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`,
 curl -s -X DELETE http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY"
 ```
 
-A running job stops; the source file and the results are removed. `"deleted": true` means the file is no longer in the folder.
+A running job stops; the source file and the results are removed. `"deleted": true` means the file is no longer in the folder, and `record` is the signed record of this deletion.
 
-If the disk refuses to delete the file, the answer is `500`: the results are deleted and the job can no longer be found, but the source file is still there. The service tries again every minute. Repeat the same `DELETE`; `200` or `404` means the file is gone.
+If the disk refuses to delete the file, the answer is `500`: the results are deleted and the job can no longer be found, but the source file is still there. The service tries again every minute. Repeat the same `DELETE`; `200` or `404` means the file is gone. There is no record until the file really is.
+
+### Deletion records
+
+Every document that is gone leaves a record, whether a caller deleted it or it expired, kept for 1825 days (`DOCUMENTS_RECORD_DAYS`). Fetch it any time after the deletion:
+
+```bash
+curl -s http://127.0.0.1:4000/v1/documents/$ID/deletion-record -H "Authorization: Bearer $OCR_API_KEY" > record.json
+```
+
+```json
+{"statement": "{\"bytes\":48213,…}", "signature": "-----BEGIN SSH SIGNATURE-----\n…", "key_id": "SHA256:…"}
+```
+
+`statement` is the signed text, itself JSON:
+
+| Field | What |
+| :--- | :--- |
+| `id` | The document ID |
+| `sha256`, `bytes` | Hash and size of the uploaded file; `sha256` is `null` for a document uploaded before records existed |
+| `reason` | `requested` (by a caller) or `expired` |
+| `created_at`, `file_deleted_at`, `results_deleted_at` | Unix times: received, file gone, results deleted |
+| `covers`, `not_covered` | What the record speaks for, and what it does not |
+
+The signed statement holds neither the file name nor the caller. Beside it the server keeps an owner code (the user ID of the key, or else a hash of the key), only so that nobody but the caller who uploaded the document can fetch it. For a document not deleted yet the answer is `409`.
+
+**Checking** needs no server. Ask the administrator for the public key, `record-key.pub`, and do not take it from the same channel as the record. `jq` is part of macOS since 15:
+
+```bash
+jq -j .statement record.json > statement.json
+```
+
+```bash
+jq -r .signature record.json > statement.sig
+```
+
+```bash
+echo "documents $(cat record-key.pub)" > signers
+```
+
+```bash
+ssh-keygen -Y verify -f signers -I documents -n deletion-record -s statement.sig < statement.json
+```
+
+It passes only with `Good "deletion-record" signature`.
+
+**It is not a proof of destruction.** The signature says that the holder of this server's private key stated this, and that it was not changed since. It does not prove that no backup, snapshot or manual copy exists, or that the blocks of the SSD are cleared, and the times are the server's own clock. The record is written at the deletion; the signature is made when it is fetched.
+
+**The administrator** gives callers the public key with the command below. The private key, `record-key`, is in the same folder, made when the service first starts and left out of Time Machine. If it is lost, a new one is made, and records fetched after that are checked with the new public key.
+
+```bash
+cat "$HOME/Library/Application Support/macos-ai-gateway/documents/record-key.pub"
+```
 
 ## Runnable examples
 
@@ -135,6 +188,7 @@ OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format 
 - **Retries**: a page whose worker crashed, timed out or took too much memory is tried once more. After two such pages in a row the rest of the document is not read; pages already read keep their results. Any other unexpected error is tried up to 3 times; a problem in the file itself is not retried.
 - **Restarts**: work resumes where it stopped; finished pages are not read again.
 - **Retention**: the source file is deleted when the job ends; results are deleted 24 hours after it finished. A job still unfinished past that is deleted too. Nothing is deleted while the service is off; it catches up at the next start.
+- **Records**: deletion records stay in the same database until they are older than `DOCUMENTS_RECORD_DAYS`.
 - **Privacy**: files and results stay in the OCR service's own folder ([where](configuration.md)). They are not written to the gateway database or the logs. `scripts/backup.sh` does not copy them, and the service excludes the folder from Time Machine backups when it starts. While an upload over 1 MB arrives, the gateway and the OCR service each hold a system temporary file of it. Use FileVault for encryption at rest. Deleting removes the file; it does not erase the blocks of the SSD.
 
 ## Limits
@@ -162,10 +216,10 @@ The shape of Chat Completions: `{"error": {"message": "...", "type": "..."}}`.
 | 401 | No key, or an invalid, blocked or expired one |
 | 403 | The key has no documents access (section 1), or may not use the model |
 | 404 | No such job (including somebody else's) |
-| 409 | Not finished, or nothing could be read |
+| 409 | Not finished, nothing could be read, or not deleted yet so there is no record |
 | 413 | File too large |
 | 415 | Not a supported format |
 | 422 | Invalid field value, or an `Idempotency-Key` reused for a different request |
 | 429 | Too many unfinished jobs, or over the key's RPM |
 | 500 | The gateway cannot reach the OCR service; for `DELETE`, the source file could not be deleted yet |
-| 503 | Model weights missing, or the gateway cannot confirm the key right now |
+| 503 | Model weights missing, the gateway cannot confirm the key right now, or a record cannot be signed |

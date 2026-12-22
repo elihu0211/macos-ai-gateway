@@ -82,7 +82,8 @@ remove_all() { # [job to leave alone]
 
 # by name, not the whole folder: DOCUMENTS_DIR is a setting and may point at a folder with other things in it
 remove_documents() {
-  rm -rf -- "$DOCUMENTS_DIR/files" "$DOCUMENTS_DIR/incoming" "$DOCUMENTS_DIR"/documents.db{,-wal,-shm}
+  rm -rf -- "$DOCUMENTS_DIR/files" "$DOCUMENTS_DIR/incoming" "$DOCUMENTS_DIR"/documents.db{,-wal,-shm} \
+    "$DOCUMENTS_DIR"/record-key{,.pub}
   rmdir -- "$DOCUMENTS_DIR" 2>/dev/null || true
 }
 
@@ -127,7 +128,7 @@ uninstall)
   echo "Services removed; the database, secrets and backups stay."
   if [ "${2:-}" = --documents ]; then
     remove_documents
-    echo "Uploads and results in $DOCUMENTS_DIR deleted."
+    echo "Uploads, results, deletion records and their signing key in $DOCUMENTS_DIR deleted."
   elif [ -e "$DOCUMENTS_DIR/documents.db" ]; then
     echo "Uploads and results in $DOCUMENTS_DIR stay too, and nothing expires them while the service is off."
     echo "To delete them: scripts/service.sh uninstall --documents"

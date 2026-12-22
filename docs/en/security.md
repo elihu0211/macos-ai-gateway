@@ -10,7 +10,7 @@ For security teams, legal and audit staff, and architects. Each question gets it
 | [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS is the only layer; the server has to see the image to read it |
 | [3. A false public key](#3-how-do-callers-know-the-certificate-is-the-real-one) | Procedure in place | Compare the SHA-256 fingerprint of the root certificate over a separate channel |
 | [4. Written to the SSD](#4-are-files-written-to-the-ssd) | Yes | The documents API keeps the upload until the job ends and the result for 24 hours more |
-| [5. Proof of deletion](#5-can-you-prove-a-file-is-destroyed) | No | A delete confirms that the file is gone, but leaves no record or signed receipt |
+| [5. Proof of deletion](#5-can-you-prove-a-file-is-destroyed) | Partly | A signed deletion record; it proves neither that no other copy exists nor that the blocks of the SSD are cleared |
 | [6. Left after a crash](#6-does-a-crash-leave-files-behind) | Yes, cleared on restart | Clean-up code does not run when a process is killed; the next start does it |
 | [7. Keys](#7-where-are-the-keys-and-can-operators-export-them) | Partly | In the Keychain, but whoever can log in as the service account can export them |
 | [8. Recorded content](#8-does-litellm-record-files-or-results) | Mostly | Images and results reach neither the database nor the logs; error messages do |
@@ -60,6 +60,7 @@ Not done: envelope encryption (HPKE) for the documents API, so that only the OCR
 | The system's temporary folder, by the gateway and the OCR service | Uploads over 1 MiB | One request |
 | `DOCUMENTS_DIR` | The original file | Until the job ends; at most 24 hours if it never does |
 | `DOCUMENTS_DIR` | Text, positions and the original file name | 24 hours after completion (`DOCUMENTS_TTL_HOURS`), or until deleted |
+| `DOCUMENTS_DIR` | Deletion records: document ID, hash and size of the file, times, owner code | 1825 days (`DOCUMENTS_RECORD_DAYS`) |
 | The swap files and sleep image of macOS | Pieces of any program's memory, images and text included | Up to the system; swap is always encrypted |
 
 Only the service account can read the documents folder, and it is excluded from Time Machine.
@@ -70,12 +71,14 @@ Only the service account can read the documents folder, and it is excluded from 
 
 ### 5. Can you prove a file is destroyed
 
-**Not today.** `DELETE` reports success only once the file is really gone; when the disk refuses, it answers 500 and the service tries again every minute. But a deletion leaves no record, and there is no signed receipt.
+**A signed deletion record can be shown; destruction cannot be proved.** When a document is deleted or expires, the server keeps a record and signs it, and the receiver checks it offline with the public key, see [deletion records](documents-api.md#deletion-records). The record is written only once the file is really gone; when the disk refuses, `DELETE` answers 500 and the service tries again every minute.
 
-- **A signed receipt proves less than it seems.** It proves that the server stated at some time that it deleted a certain file. It does not prove that no backup, snapshot or manual copy exists, or that the blocks of the SSD are cleared. If you build it, call it a deletion record, not a proof of destruction.
-- **Verifiable erasure needs a key.** Encrypt each document with a key of its own and destroy the key to delete it. This only works if plain text never reached the disk, so the temporary folder above has to be dealt with first.
+- **It proves a limited thing.** That the server stated it deleted a file with a certain hash, and that the statement was not changed since. It does not prove that no backup, snapshot or manual copy exists, or that the blocks of the SSD are cleared. Call it a deletion record, not a proof of destruction.
+- **A record is data too.** With the hash, whoever holds the same file can confirm that it was processed; the owner code may be a user ID. Shorten `DOCUMENTS_RECORD_DAYS` if records need not stay that long.
+- **The operator could still forge one.** The private key is on the server: whoever can log in as the service account can sign anything and remove records. There is no third-party timestamp.
+- **Verifiable erasure needs a key.** Encrypt each document with a key of its own and destroy the key to delete it. This only works if plain text never reached the disk, so the temporary folder above has to be dealt with first. Not done.
 
-Neither is done. Ask your legal department whether a contract, the Personal Data Protection Act or rules of your industry require it.
+Ask your legal department whether a contract requires it, how long records must be kept, and how the Personal Data Protection Act or the rules of your industry apply.
 
 ### 6. Does a crash leave files behind
 
@@ -195,9 +198,8 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | :--- | :--- | :--- | :--- |
 | 1 | A dedicated service account, tested | 7 | Medium |
 | 2 | Measure recognition and the order of columns once with real documents | 11 | Medium |
-| 3 | Deletion records | 5 | Medium |
-| 4 | Mutual TLS (optional) | 1 | Medium |
-| 5 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
+| 3 | Mutual TLS (optional) | 1 | Medium |
+| 4 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
 
 ## What to tell customers
 
@@ -206,6 +208,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 - Traffic uses TLS. When the client program trusts only the root certificate of this system, interception by a company firewall breaks the connection instead of leaking content.
 - Files uploaded through the documents API are deleted when the job ends, and results 24 hours after completion or on request.
 - Images and results are not written to the gateway's database or logs. Usage records are kept for 90 days.
+- After a document is deleted, a deletion record signed by the server can be had.
 - Inference runs on this machine, and the inference services accept only local connections.
 
 **Do not say:** zero knowledge, never touches the disk, completely destroyed, gone when the power is off, operators cannot get the keys.

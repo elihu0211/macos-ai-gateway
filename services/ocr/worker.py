@@ -31,6 +31,7 @@ from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place,
 from aigw.settings import Ocr, load, performance_cores
 from documents import api as documents_api
 from documents.identity import Gateway
+from documents.records import Signer
 from documents.render import PageRef
 from documents.results import to_check
 from documents.scheduler import Scheduler
@@ -265,14 +266,18 @@ async def lifespan(application: FastAPI):
                          record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB)
         for name in WORKERS
     }
-    store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600)
+    store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600,
+                  record_ttl=settings.documents_record_days * 86400)
+    signer = Signer(settings.documents_dir / "record-key")  # in the folder Time Machine leaves out
+    signer.prepare()
     # one dual runner more than there are processes: it waits for the decoder while the others read
     scheduler = Scheduler(store, PoolReader(store), {"fast": WORKERS["fast"], "dual": WORKERS["dual"] + 1, "full": 1},
                           max_pages=settings.documents_max_pages)
     gateway = Gateway(settings.documents_gateway_url)
     application.state.documents = documents_api.Documents(
         store, scheduler, gateway, MAX_DOCUMENT, max_active=settings.documents_max_active_jobs,
-        max_queued=settings.documents_max_queued_jobs, unavailable=unavailable, full_model=needs_full)
+        max_queued=settings.documents_max_queued_jobs, unavailable=unavailable, signer=signer,
+        full_model=needs_full)
     await scheduler.start()
     yield
     await scheduler.stop()

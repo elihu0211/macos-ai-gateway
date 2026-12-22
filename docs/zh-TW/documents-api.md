@@ -12,7 +12,8 @@
 | `GET /v1/documents/{id}` | 進度與各頁狀態 |
 | `GET /v1/documents/{id}/events` | 以 SSE 推送進度 |
 | `GET /v1/documents/{id}/result` | 取結果，`format=json`、`text` 或 `markdown` |
-| `DELETE /v1/documents/{id}` | 取消並刪除檔案與結果 |
+| `DELETE /v1/documents/{id}` | 取消並刪除檔案與結果，回傳刪除紀錄 |
+| `GET /v1/documents/{id}/deletion-record` | 不在了的文件的[簽章刪除紀錄](#刪除紀錄) |
 
 ## 1. 讓金鑰可以用文件 API
 
@@ -113,9 +114,61 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 curl -s -X DELETE http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY"
 ```
 
-進行中的工作會停下，原始檔與結果一併刪除。`"deleted": true` 表示檔案已經不在資料夾裡。
+進行中的工作會停下，原始檔與結果一併刪除。`"deleted": true` 表示檔案已經不在資料夾裡，`record` 是這次刪除的簽章紀錄。
 
-磁碟拒絕刪檔時回 `500`：結果已刪除、工作也查不到了，但原始檔還在。服務每分鐘再試一次；重送同一個 `DELETE`，回 `200` 或 `404` 就是刪掉了。
+磁碟拒絕刪檔時回 `500`：結果已刪除、工作也查不到了，但原始檔還在。服務每分鐘再試一次；重送同一個 `DELETE`，回 `200` 或 `404` 就是刪掉了。紀錄要等檔案真的刪掉才有。
+
+### 刪除紀錄
+
+每份不在了的文件都留一筆紀錄，不論是呼叫端刪的還是到期刪的，保存 1825 天（`DOCUMENTS_RECORD_DAYS`）。刪掉之後隨時可以取：
+
+```bash
+curl -s http://127.0.0.1:4000/v1/documents/$ID/deletion-record -H "Authorization: Bearer $OCR_API_KEY" > record.json
+```
+
+```json
+{"statement": "{\"bytes\":48213,…}", "signature": "-----BEGIN SSH SIGNATURE-----\n…", "key_id": "SHA256:…"}
+```
+
+`statement` 是被簽的原文，本身是 JSON：
+
+| 欄位 | 內容 |
+| :--- | :--- |
+| `id` | 文件編號 |
+| `sha256`、`bytes` | 原始檔的雜湊與大小；升級到有紀錄的版本之前收的文件，`sha256` 是 `null` |
+| `reason` | `requested`（呼叫端要求）或 `expired`（到期） |
+| `created_at`、`file_deleted_at`、`results_deleted_at` | Unix 時間：收件、原始檔已不在、結果刪除 |
+| `covers`、`not_covered` | 這筆紀錄涵蓋與不涵蓋什麼 |
+
+簽章內容不含檔名與呼叫者；伺服器在旁邊另存擁有者代號（金鑰的使用者 ID，沒有就是金鑰的雜湊），只用來讓送件的呼叫者才取得到。還沒刪的文件回 `409`。
+
+**驗證**不需要連伺服器。公鑰 `record-key.pub` 要另外向管理員索取，不要從拿到紀錄的同一條管道拿。`jq` 是 macOS 15 起內建的：
+
+```bash
+jq -j .statement record.json > statement.json
+```
+
+```bash
+jq -r .signature record.json > statement.sig
+```
+
+```bash
+echo "documents $(cat record-key.pub)" > signers
+```
+
+```bash
+ssh-keygen -Y verify -f signers -I documents -n deletion-record -s statement.sig < statement.json
+```
+
+看到 `Good "deletion-record" signature` 才算通過。
+
+**它不是銷毀證明。** 簽章表示持有這台伺服器私鑰的人聲明過這段內容，而且之後沒被改過。它不能證明沒有備份、快照或人工複本，也不能證明 SSD 上的區塊已清除；時間是伺服器自己的時鐘。紀錄內容在刪除當下寫定，簽章是在取用時做的。
+
+**管理員**用下面的指令取出公鑰交給呼叫端。私鑰 `record-key` 在同一個資料夾，服務第一次啟動時產生，不進 Time Machine；遺失時會產生新的一把，之後取的紀錄要用新公鑰驗。
+
+```bash
+cat "$HOME/Library/Application Support/macos-ai-gateway/documents/record-key.pub"
+```
 
 ## 可執行的範例
 
@@ -135,6 +188,7 @@ OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format 
 - **重試**：工作程序當掉、逾時或用太多記憶體，該頁再試 1 次；連續兩頁都這樣，就不再讀這份文件其餘的頁，已讀完的頁保留結果。其他未預期的錯誤最多試 3 次；檔案本身的問題不重試。
 - **續跑**：服務重啟後接著做，已完成的頁不重讀。
 - **保存**：原始檔在工作結束時刪除；結果保存 24 小時（自完成起算）後自動刪除，未完成超過時限也刪除。服務沒在跑時不會刪，下次啟動才補做。
+- **紀錄**：刪除紀錄留在同一個資料庫，超過 `DOCUMENTS_RECORD_DAYS` 才清掉。
 - **隱私**：檔案與結果只存在 OCR 服務自己的資料夾（[位置](configuration.md)），不寫進閘道資料庫與日誌。`scripts/backup.sh` 不備份它們，服務啟動時也把這個資料夾排除在 Time Machine 備份之外。上傳超過 1 MB 時，閘道與 OCR 服務在接收期間各有一份系統暫存檔。磁碟加密交給 FileVault。刪除是刪掉檔案，不是抹除 SSD 上的區塊。
 
 ## 限制
@@ -162,10 +216,10 @@ OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format 
 | 401 | 沒有金鑰、金鑰無效、停用或過期 |
 | 403 | 金鑰沒有文件權限（見第 1 節），或不准用該模型 |
 | 404 | 沒有這個工作（含別人的） |
-| 409 | 還沒完成，或整份讀不了 |
+| 409 | 還沒完成、整份讀不了，或還沒刪所以沒有紀錄 |
 | 413 | 檔案太大 |
 | 415 | 不是支援的格式 |
 | 422 | 欄位值不合法，或 `Idempotency-Key` 配了不同的請求 |
 | 429 | 未完成的工作太多，或超過金鑰的 RPM |
 | 500 | 閘道連不到 OCR 服務；`DELETE` 時是原始檔還刪不掉 |
-| 503 | 缺模型權重，或閘道暫時無法確認金鑰 |
+| 503 | 缺模型權重、閘道暫時無法確認金鑰，或紀錄暫時簽不了 |

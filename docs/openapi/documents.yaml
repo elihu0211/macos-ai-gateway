@@ -89,7 +89,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -135,7 +135,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -144,8 +144,10 @@ paths:
       tags:
       - documents
       summary: Cancel and delete
-      description: Stops the remaining pages and removes the file and every result. Confirmed only when the file
-        is gone.
+      description: 'Stops the remaining pages and removes the file and every result. Confirmed only when the file
+        is gone,
+
+        and then answered with the signed record of it.'
       operationId: delete_document_v1_documents__document_id__delete
       security:
       - HTTPBearer: []
@@ -188,7 +190,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -234,7 +236,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -297,7 +299,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Not finished yet, or nothing could be read
+          description: Not finished yet, nothing could be read, or not deleted yet
           content:
             application/json:
               schema:
@@ -309,7 +311,60 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/documents/{document_id}/deletion-record:
+    get:
+      tags:
+      - documents
+      summary: Signed record of a deletion
+      description: What was done to a document that is gone, deleted by a caller or expired, signed by this server.
+      operationId: deletion_record_v1_documents__document_id__deletion_record_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletionRecord'
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Not finished yet, nothing could be read, or not deleted yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -366,12 +421,38 @@ components:
         deleted:
           type: boolean
           title: Deleted
+        record:
+          anyOf:
+          - $ref: '#/components/schemas/DeletionRecord'
+          - type: 'null'
+          description: Null when it could not be signed now; fetch it later
       type: object
       required:
       - id
       - object
       - deleted
+      - record
       title: Deleted
+    DeletionRecord:
+      properties:
+        statement:
+          type: string
+          title: Statement
+          description: 'The signed text, itself JSON: parse it after checking the signature'
+        signature:
+          type: string
+          title: Signature
+          description: SSH signature over the statement, namespace deletion-record
+        key_id:
+          type: string
+          title: Key Id
+          description: Fingerprint of the public key that verifies it
+      type: object
+      required:
+      - statement
+      - signature
+      - key_id
+      title: DeletionRecord
     Document:
       properties:
         id:

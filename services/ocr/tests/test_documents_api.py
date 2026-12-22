@@ -3,9 +3,11 @@
     services/ocr/.venv/bin/python -m unittest discover -s services/ocr/tests
 """
 import asyncio
+import hashlib
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +27,7 @@ import export_openapi  # noqa: E402
 import worker  # noqa: E402
 from documents import api, render  # noqa: E402
 from documents.identity import Gateway  # noqa: E402
+from documents.records import NAMESPACE, Signer  # noqa: E402
 from documents.scheduler import Scheduler  # noqa: E402
 from documents.store import Store  # noqa: E402
 
@@ -97,10 +100,13 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.store = Store(pathlib.Path(folder.name), ttl=3600)
         self.addCleanup(self.store.close)
         self.reader = Reader()
+        self.signer = Signer(pathlib.Path(folder.name) / "record-key")
+        self.signer.prepare()
         self.scheduler = Scheduler(self.store, self.reader, {"fast": 1, "dual": 1, "full": 1}, max_pages=5)
         self.documents = api.Documents(
             self.store, self.scheduler, Gateway("http://unused", get=gateway_answers),
-            max_bytes=10_000, max_active=2, max_queued=3, unavailable=lambda model, task: None)
+            max_bytes=10_000, max_active=2, max_queued=3, unavailable=lambda model, task: None,
+            signer=self.signer)
         worker.app.state.documents = self.documents
         await self.scheduler.start()
         self.base = await self.serve(worker.app)
@@ -317,6 +323,46 @@ class Api(unittest.IsolatedAsyncioTestCase):
         folder.chmod(0o700)
         status, _, body = await self.call("DELETE", path)
         self.assertEqual((status, body["deleted"], folder.exists()), (200, True, False))
+
+    def verifies(self, record: dict) -> bool:
+        """As the receiver of a record would check it, with only the public key."""
+        folder = self.signer.key.parent
+        kind, public = self.signer.key.with_suffix(".pub").read_text().split()[:2]
+        (folder / "signers").write_text(f"documents {kind} {public}\n")
+        (folder / "statement.sig").write_text(record["signature"])
+        return subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(folder / "signers"), "-I", "documents",
+                               "-n", NAMESPACE, "-s", str(folder / "statement.sig")],
+                              input=record["statement"].encode(), capture_output=True).returncode == 0
+
+    async def test_delete_returns_a_signed_record_that_can_be_fetched_again(self):
+        _, _, job = await self.upload()
+        await self.finished(job["id"])
+        path = f"/v1/documents/{job['id']}"
+        status, _, body = await self.call("GET", path + "/deletion-record")
+        self.assertEqual((status, body["error"]["message"][:30]), (409, "the document has not been dele"))
+        _, _, deleted = await self.call("DELETE", path)
+        record = deleted["record"]
+        self.assertTrue(self.verifies(record))
+        self.assertEqual(record["key_id"], self.signer.key_id)
+        statement = json.loads(record["statement"])
+        self.assertEqual((statement["id"], statement["sha256"], statement["reason"]),
+                         (job["id"], hashlib.sha256(PNG).hexdigest(), "requested"))
+        status, _, again = await self.call("GET", path + "/deletion-record")
+        self.assertEqual((status, again), (200, record))
+        self.assertEqual((await self.call("GET", path + "/deletion-record", "sk-bob"))[0], 404)
+        self.assertEqual((await self.call("GET", "/v1/documents/doc_none/deletion-record"))[0], 404)
+
+    async def test_a_record_that_cannot_be_signed_does_not_stop_the_deletion(self):
+        _, _, job = await self.upload()
+        await self.finished(job["id"])
+        self.signer.key.unlink()
+        path = f"/v1/documents/{job['id']}"
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            status, _, body = await self.call("DELETE", path)
+        self.assertEqual((status, body["deleted"], body["record"]), (200, True, None))
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            status, _, _ = await self.call("GET", path + "/deletion-record")
+        self.assertEqual(status, 503)
 
 
 class Rendering(unittest.TestCase):

@@ -264,3 +264,5 @@ scripts/service.sh uninstall
 ```bash
 scripts/service.sh uninstall --documents
 ```
+
+這也會刪掉[刪除紀錄](documents-api.md#刪除紀錄)與簽章金鑰，而被解除安裝刪掉的文件本身不會有紀錄。紀錄要留存時，先把文件資料夾裡的 `documents.db*` 與 `record-key*` 複製到別處。
