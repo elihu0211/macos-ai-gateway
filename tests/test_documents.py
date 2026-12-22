@@ -201,6 +201,22 @@ class Undeletable(Stored):
         self.assertEqual(len(self.store.pages(job_id)), 1)
         self.assertTrue(self.store.source(waiting).exists())  # a job that still needs its file keeps it
 
+    def test_half_an_upload_does_not_stop_the_start_and_is_tried_again(self):
+        incoming = self.store.incoming
+        self.addCleanup(incoming.chmod, 0o700)
+        left = incoming / "left"
+        left.write_bytes(b"half")
+        incoming.chmod(0o500)
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            self.store.recover()
+        self.assertTrue(left.exists())
+        incoming.chmod(0o700)
+        arriving = incoming / "arriving"
+        arriving.write_bytes(b"so far")
+        self.store.expire()
+        self.assertFalse(left.exists())
+        self.assertTrue(arriving.exists())  # an upload on its way is not a stray
+
 
 class Reader:
     """Stands in for the worker pools. `failures` maps a page to the errors it raises first."""

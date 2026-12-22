@@ -44,7 +44,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_DUAL_WORKERS` and `OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |
 | 500 `the job failed (…)` | A job met an error nobody expected | `job failed:` in the log has the kind of error and the place in the code; the message is left out because it may quote the page |
-| The log says `the file of document … could not be deleted` | The disk refuses to delete an upload; the service tries again every minute | Check the owner and permissions of that folder in `DOCUMENTS_DIR` |
+| The log says `the file of document … could not be deleted` or `half an upload, …, could not be deleted` | The disk refuses to delete an upload; the service tries again every minute | Check the owner, permissions and flags (`ls -lO`) of that file or folder, in `files` or `incoming` in `DOCUMENTS_DIR` |
 | Every request is 503 and so is `/health/readiness` | The database is down | Start PostgreSQL; it recovers within seconds |
 
 ## Recognition results
