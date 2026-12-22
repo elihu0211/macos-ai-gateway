@@ -1,0 +1,161 @@
+# Common document format `document.v1` (proposal)
+
+**English** · [繁體中文](../zh-TW/document-format.md)
+
+For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **This is a proposal and is not implemented**; for today's fields see the [API](api.md), the [Documents API](documents-api.md) and the [De-identification API](redact-api.md).
+
+## Goals
+
+- A caller writes one parser for single images, whole documents and de-identification.
+- Layout, coordinates, disputes and failures are data fields, not something to parse out of a string.
+- No existing caller breaks: without `schema`, answers are as they are today.
+
+## How to ask for it
+
+| Endpoint | How |
+| :--- | :--- |
+| `POST /v1/chat/completions` | `response_format` of `json_object`, plus `schema: "document.v1"` (in `extra_body` with the OpenAI SDK). The result is the JSON string in `choices[0].message.content` |
+| `GET /v1/documents/{id}/result` | `format=document.v1` |
+
+The JSON Schema goes in `docs/openapi/`, for callers to generate types from.
+
+## Structure
+
+```json
+{
+  "schema": "document.v1",
+  "id": "doc_5785a2f700069d093cfe87c0",
+  "status": "completed",
+  "source": {"media_type": "application/pdf", "sha256": "9f2c…", "page_count": 1},
+  "pages": [{
+    "page": 1, "status": "ok", "width": 1654, "height": 2339, "rotation": 0,
+    "text": "清運重量 230 公斤",
+    "markdown": "清運重量 230 公斤",
+    "lines": [{
+      "id": "p1-l1", "text": "清運重量 230 公斤", "confidence": 0.93, "review": true,
+      "bbox": [37, 142, 544, 199],
+      "polygon": [[37, 142], [544, 142], [544, 199], [37, 199]],
+      "writing": null
+    }],
+    "blocks": [{"id": "p1-b1", "type": "text", "bbox": [37, 142, 544, 199], "line_ids": ["p1-l1"], "html": null}],
+    "fields": [],
+    "model_versions": {"pp_ocrv6_rec": "sha256:9c09abf0957f"},
+    "error": null
+  }],
+  "review": [{
+    "page": 1, "line_id": "p1-l1", "reason": "readers_disagree", "span": [5, 8],
+    "alternatives": [{"text": "230", "source": "pp_ocrv6"}, {"text": "280", "source": "sikadeer_flash"}]
+  }],
+  "redactions": [],
+  "output": null,
+  "warnings": []
+}
+```
+
+### Top level
+
+| Field | Content |
+| :--- | :--- |
+| `schema` | Always `document.v1` |
+| `id` | The document job's ID; `null` for a single image |
+| `status` | `completed` or `failed`. One failed page makes it `failed`; the other pages are still given |
+| `source` | Type, SHA-256 and page count of the original file |
+| `pages` | One result per page |
+| `review` | Places a person should look at |
+| `redactions` | What was painted out, see [de-identification](#de-identification) |
+| `output` | A produced file: `{media_type, data}`, `data` being a data URI; de-identification only |
+| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy` |
+
+### Page
+
+| Field | Content |
+| :--- | :--- |
+| `page`, `status`, `error` | Page number from 1, `ok` or `failed`, and the [error object](#errors) of a failed page |
+| `width`, `height`, `rotation` | Size in pixels of the original image; degrees counterclockwise the page was turned upright |
+| `text` | Plain text in [reading order](api.md#reading-order), without `⟦…⟧` marks |
+| `markdown` | Only with `task` `markdown` or `json`, otherwise `null` |
+| `lines` | Per line `id`, `text`, `confidence`, `review`, `bbox`, `polygon`, `writing`; also `chars` when `char_boxes` is asked for |
+| `blocks` | Layout regions: `id`, `type`, `bbox`, `line_ids`, and `html` for a table. Only with `task` `markdown` or `json` |
+| `fields` | The fields of `task=kv`: `key`, `value`, `bbox`, `review` |
+| `model_versions` | See [Model versions](api.md#model-versions) |
+
+## Rules
+
+| Rule | Reason |
+| :--- | :--- |
+| `lines`, `blocks` and `fields` are flat and point at each other by ID | No deep nesting to walk, and a new level breaks no old code |
+| Coordinates are always pixels of the original image, `[x0, y0, x1, y1]`, origin top left | One unit; divide by the size for 0 to 1 ratios. Today's 0 to 999 boxes of `kv` have to be converted |
+| `confidence` is 0 to 1, or `null` when the engine has none | No false precision; engines are not comparable |
+| An engine without line boxes (`sikadeer-ocr`) gives empty `lines` and `blocks`, and still `text` | No invented places |
+| `writing` is `printed`, `handwritten` or `null` | There is no classifier yet, so always `null` |
+| A field without a value is `null` or an empty array, never left out | A caller need not tell a missing field from an empty one |
+
+### Disputes and review
+
+`text` has no marks and reads as ordinary text. A disputed line takes the first of its `alternatives` (`pp_ocrv6`), has `review` set to `true`, and `review[]` lists every reading; `span` is the range of characters `[start, end)` of the line's `text` in dispute.
+
+**This changes how an unsure character shows.** Today's `⟦a|b⟧` stays in the text, so a caller that reads only `text` sees it (O2 in the [OCR specification](ocr-spec.md#requirements)); with `document.v1` it takes a look at `review`. So:
+
+- When `review` is not empty, `text` is not confirmed content.
+- A dispute without a line (`kv`, a page whose reading did not end normally) has `line_id: null`.
+
+### De-identification
+
+`redact` answers with the same structure, holding places only:
+
+- In `pages[]` only `page`, `status`, `width`, `height`, `model_versions` and `error` have values; `text` and `markdown` are `null`, and `lines`, `blocks` and `fields` are empty.
+- `redactions[]` holds `{page, type, source, bbox}`, without what was painted out.
+- `output` is the painted image or PDF; `null` with `dry_run`.
+- If any page fails, the whole request fails and no partial result is returned ([fail closed](redact-spec.md#failure-model-and-privacy)).
+
+### Errors
+
+```json
+{"error": {"type": "rate_limit_error", "code": "queue_full", "message": "…",
+           "retryable": true, "retry_after": 2}}
+```
+
+`code` is a string that does not change; callers branch on it, not on `message`. On Chat Completions the gateway renames the `Retry-After` header ([API](api.md#errors)), so the interval is in the body too.
+
+| `code` | Status | `retryable` |
+| :--- | :--- | :--- |
+| `invalid_request`, `unsupported_media` | 400, 415, 422 | No |
+| `too_large` | 413 | No |
+| `queue_full` | 429 | Yes |
+| `unavailable` | 502, 503 | Yes |
+
+## Compatibility
+
+Within `document.v1` fields are only added and never change meaning; a change of meaning is `document.v2`. Callers ignore fields they do not know.
+
+## Where the ideas come from
+
+| Practice | Source |
+| :--- | :--- |
+| Flat arrays and references | Azure Document Intelligence, Amazon Textract |
+| Fixed error codes | `reason` of Google's [AIP-193](https://google.aip.dev/193), Azure's `code` |
+| A handwriting flag | Azure `isHandwritten`, Textract `TextType` |
+| Structure and Markdown together | Mistral OCR |
+| Status per page, a second reading, weight hashes, no personal data in answers | This project today |
+
+Not taken:
+
+- **Input by URL or cloud storage path:** the server could be made to connect out, and data would leave the machine.
+- **Webhooks:** they need outbound connections, and SSE is enough.
+- **A word level:** Chinese has no word boundaries.
+
+## Stages
+
+| Stage | Content | Needs first |
+| :--- | :--- | :--- |
+| 1 | `Retry-After` on the `202` of a document upload; fixed error codes | Checking that the gateway passes `error.code` on |
+| 2 | `document.v1` and its JSON Schema for OCR and the Documents API; layout blocks also have to return `line_ids` | Checking that the gateway passes `schema` unchanged |
+| 3 | A `pages` selection in the Documents API; `redact` moves to the same structure | Page splitting and the idempotency fingerprint change together |
+| 4 | Values for `writing`, detection scores for de-identification | Models and evaluation data |
+
+## Open questions
+
+| Question | Effect |
+| :--- | :--- |
+| Is `pp_ocrv6`'s reading the right `text` for a disputed line | For lines the decoder read, its reading may be better; to be compared on the [evaluation](ocr-evaluation.md) data |
+| Also give the text with its marks | Keeps today's property that reading the text alone shows disputes, at the cost of one more field |

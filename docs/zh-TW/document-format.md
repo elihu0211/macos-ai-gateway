@@ -1,0 +1,161 @@
+# 通用文件格式 `document.v1`（提案）
+
+[English](../en/document-format.md) · **繁體中文**
+
+給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**這是提案，尚未實作**；現在的欄位見 [API](api.md)、[文件 API](documents-api.md) 與[去識別化 API](redact-api.md)。
+
+## 目標
+
+- 呼叫端只寫一次解析程式，單張影像、整份文件與去識別化都適用。
+- 版面、座標、爭議與失敗是資料欄位，不用從字串裡剖析。
+- 不破壞現有呼叫端：不指定 `schema` 時，回應和現在一樣。
+
+## 怎麼要求
+
+| 端點 | 寫法 |
+| :--- | :--- |
+| `POST /v1/chat/completions` | `response_format` 設 `json_object`，另加 `schema: "document.v1"`（OpenAI SDK 放 `extra_body`）。結果是 `choices[0].message.content` 裡的 JSON 字串 |
+| `GET /v1/documents/{id}/result` | `format=document.v1` |
+
+JSON Schema 放在 `docs/openapi/`，呼叫端用它產生型別。
+
+## 結構
+
+```json
+{
+  "schema": "document.v1",
+  "id": "doc_5785a2f700069d093cfe87c0",
+  "status": "completed",
+  "source": {"media_type": "application/pdf", "sha256": "9f2c…", "page_count": 1},
+  "pages": [{
+    "page": 1, "status": "ok", "width": 1654, "height": 2339, "rotation": 0,
+    "text": "清運重量 230 公斤",
+    "markdown": "清運重量 230 公斤",
+    "lines": [{
+      "id": "p1-l1", "text": "清運重量 230 公斤", "confidence": 0.93, "review": true,
+      "bbox": [37, 142, 544, 199],
+      "polygon": [[37, 142], [544, 142], [544, 199], [37, 199]],
+      "writing": null
+    }],
+    "blocks": [{"id": "p1-b1", "type": "text", "bbox": [37, 142, 544, 199], "line_ids": ["p1-l1"], "html": null}],
+    "fields": [],
+    "model_versions": {"pp_ocrv6_rec": "sha256:9c09abf0957f"},
+    "error": null
+  }],
+  "review": [{
+    "page": 1, "line_id": "p1-l1", "reason": "readers_disagree", "span": [5, 8],
+    "alternatives": [{"text": "230", "source": "pp_ocrv6"}, {"text": "280", "source": "sikadeer_flash"}]
+  }],
+  "redactions": [],
+  "output": null,
+  "warnings": []
+}
+```
+
+### 最上層
+
+| 欄位 | 內容 |
+| :--- | :--- |
+| `schema` | 固定 `document.v1` |
+| `id` | 文件工作的 ID；單張影像是 `null` |
+| `status` | `completed` 或 `failed`。任一頁失敗是 `failed`，其他頁照常給 |
+| `source` | 原始檔的格式、SHA-256 與頁數 |
+| `pages` | 逐頁結果 |
+| `review` | 要人看的地方 |
+| `redactions` | 塗掉的地方，見[去識別化](#去識別化) |
+| `output` | 產生的檔案：`{media_type, data}`，`data` 是 data URI；只有去識別化有 |
+| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy` |
+
+### 頁
+
+| 欄位 | 內容 |
+| :--- | :--- |
+| `page`、`status`、`error` | 頁碼（從 1 起算）、`ok` 或 `failed`、失敗時的[錯誤物件](#錯誤) |
+| `width`、`height`、`rotation` | 原圖像素大小；整頁轉正時逆時針轉的度數 |
+| `text` | 依[閱讀順序](api.md#閱讀順序)的純文字，不含 `⟦…⟧` 標記 |
+| `markdown` | `task` 是 `markdown` 或 `json` 時才有，否則 `null` |
+| `lines` | 每行的 `id`、`text`、`confidence`、`review`、`bbox`、`polygon`、`writing`；要求 `char_boxes` 時另有 `chars` |
+| `blocks` | 版面區塊：`id`、`type`、`bbox`、`line_ids`，表格另有 `html`。`task` 是 `markdown` 或 `json` 時才有 |
+| `fields` | `task=kv` 的欄位：`key`、`value`、`bbox`、`review` |
+| `model_versions` | 見[模型版本](api.md#模型版本) |
+
+## 規則
+
+| 規則 | 理由 |
+| :--- | :--- |
+| `lines`、`blocks`、`fields` 平放，用 ID 互相指 | 不用走深層巢狀，新增一層不破壞舊程式 |
+| 座標一律原圖像素 `[x0, y0, x1, y1]`，左上原點 | 只有一種單位；要 0 到 1 的比例就除以寬高。`kv` 現在的 0 到 999 座標要換算 |
+| `confidence` 是 0 到 1，引擎給不出就是 `null` | 不放假精確的數字；不同引擎不能互比 |
+| 引擎沒有行框時（`sikadeer-ocr`），`lines` 與 `blocks` 是空陣列，`text` 照給 | 不編造位置 |
+| `writing` 是 `printed`、`handwritten` 或 `null` | 目前沒有分類器，一律 `null` |
+| 沒有值的欄位給 `null` 或空陣列，不省略 | 呼叫端不用分辨缺欄位和空值 |
+
+### 爭議與覆核
+
+`text` 不帶標記，讀起來就是一般文字。爭議行的文字取 `alternatives` 的第一個讀法（`pp_ocrv6`），該行 `review` 為 `true`，`review[]` 列出所有讀法；`span` 是爭議片段在該行 `text` 裡的字元範圍 `[起, 迄)`。
+
+**這改變了沒把握的字怎麼被看到。** 現在的 `⟦甲|乙⟧` 留在文字裡，只讀 `text` 的呼叫端也看得到（[OCR 規格書](ocr-spec.md#需求) O2）；`document.v1` 要看 `review` 才知道。因此：
+
+- `review` 不是空的時，`text` 不能當成已確認的內容。
+- 沒有行的爭議（`kv`、整頁讀取沒有正常結束）用 `line_id: null`。
+
+### 去識別化
+
+`redact` 回同一個結構，但只有位置：
+
+- `pages[]` 只有 `page`、`status`、`width`、`height`、`model_versions`、`error` 有值；`text`、`markdown` 是 `null`，`lines`、`blocks`、`fields` 是空陣列。
+- `redactions[]` 是 `{page, type, source, bbox}`，不含被塗掉的內容。
+- `output` 是塗好的影像或 PDF；`dry_run` 時是 `null`。
+- 任何一頁失敗就整個請求失敗，不回部分結果（[失敗時關閉](redact-spec.md#失敗模型與隱私)）。
+
+### 錯誤
+
+```json
+{"error": {"type": "rate_limit_error", "code": "queue_full", "message": "…",
+           "retryable": true, "retry_after": 2}}
+```
+
+`code` 是不變的字串，呼叫端依它分支，不比對 `message`。Chat Completions 經閘道時 `Retry-After` 標頭會改名（[API](api.md#錯誤)），所以間隔也放在內容裡。
+
+| `code` | 狀態 | `retryable` |
+| :--- | :--- | :--- |
+| `invalid_request`、`unsupported_media` | 400、415、422 | 否 |
+| `too_large` | 413 | 否 |
+| `queue_full` | 429 | 是 |
+| `unavailable` | 502、503 | 是 |
+
+## 相容性
+
+`document.v1` 內只加欄位，不改意義；要改意義就出 `document.v2`。呼叫端忽略不認得的欄位。
+
+## 取自哪些做法
+
+| 做法 | 來源 |
+| :--- | :--- |
+| 平放的陣列與參照 | Azure Document Intelligence、Amazon Textract |
+| 固定的錯誤代碼 | Google [AIP-193](https://google.aip.dev/193) 的 `reason`、Azure 的 `code` |
+| 手寫旗標 | Azure 的 `isHandwritten`、Textract 的 `TextType` |
+| 結構和 Markdown 並給 | Mistral OCR |
+| 逐頁狀態、第二讀法、權重雜湊、不回個資 | 本專案現有設計 |
+
+不採用：
+
+- **網址或雲端儲存路徑送檔：** 伺服器會被指使去連外，資料也會離開本機。
+- **webhook：** 需要對外連線，SSE 已經夠用。
+- **詞層階層：** 中文沒有詞界。
+
+## 分階段
+
+| 階段 | 內容 | 前提 |
+| :--- | :--- | :--- |
+| 1 | 文件上傳的 `202` 帶 `Retry-After`；固定的錯誤代碼 | 確認閘道轉得出 `error.code` |
+| 2 | OCR 與文件 API 的 `document.v1` 與 JSON Schema；版面區塊要多回 `line_ids` | 確認閘道原樣傳 `schema` |
+| 3 | 文件 API 的 `pages` 選頁；`redact` 改用同一結構 | 拆頁與冪等指紋一起改 |
+| 4 | `writing` 的值、去識別化的偵測分數 | 模型與評測資料 |
+
+## 待決定
+
+| 問題 | 影響 |
+| :--- | :--- |
+| 爭議行的 `text` 取 `pp_ocrv6` 的讀法是否合適 | 解碼器讀過的行，可能以解碼器的讀法較好，需要用[實測](ocr-evaluation.md)資料比較 |
+| 是否另給帶標記的文字 | 保留現在「只讀文字也看得到爭議」的性質，代價是多一個欄位 |

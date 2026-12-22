@@ -154,6 +154,7 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 | 手寫旗標 | 每行標手寫或印刷 | 分類器與評測資料 |
 | 真實單據評測集 | 上線門檻用自己的文件量 | 虛構個資的樣本與標準答案 |
 | 完成通知 | 暫不做；要做就照 [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) 簽章 | 對外連線，以及 SSRF 防護 |
+| 共用的結果結構 | OCR、文件與去識別化回同一種 JSON | [提案](document-format.md)，未實作 |
 
 ## 出處
 

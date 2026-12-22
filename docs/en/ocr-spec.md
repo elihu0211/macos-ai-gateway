@@ -154,6 +154,7 @@ None of these is done.
 | Handwriting flag | Mark each line handwritten or printed | A classifier and evaluation data |
 | An evaluation set of real paperwork | Set the bar for release on your own documents | Samples with invented personal data, and their ground truth |
 | Completion notification | Not for now; if added, sign as [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) does | Outbound connections and SSRF protection |
+| A common result structure | One kind of JSON from OCR, documents and de-identification | [Proposal](document-format.md), not implemented |
 
 ## Sources
 
