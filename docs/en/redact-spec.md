@@ -2,7 +2,19 @@
 
 **English** · [繁體中文](../zh-TW/redact-spec.md)
 
-For people who maintain or evaluate the `redact` model: what it is required to do, how it is built, which components were chosen and which were refused, and how it is checked. Request fields are in the [De-identification API](redact-api.md), settings in [Configuration](configuration.md#redact-service), and how the whole gateway fits together in [Architecture](architecture.md).
+For people who maintain or evaluate the `redact` model: its scope, what it is required to do, how it is built, how it compares with mainstream designs and how it is checked. Request fields are in the [De-identification API](redact-api.md), settings in [Configuration](configuration.md#redact-service), and how the whole gateway fits together in [Architecture](architecture.md).
+
+## Scope
+
+"De-identification" here means **erasing chosen content from an image or a PDF**. It is one means of de-identifying; it does not guarantee that the result is de-identified in law.
+
+- [Article 17 of the Enforcement Rules of Taiwan's Personal Data Protection Act](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=I0050022) treats data as not identifying a person when codes, anonymisation, hiding part of the data or other means leave no way to identify them. Erasing is "hiding part of the data", but whether that is enough depends on whether **what remains** can identify the person.
+- Under the [Act](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=I0050021), personal data includes whatever identifies a person directly or indirectly. Content that no detector looks for, context and layout can all be indirect clues.
+- [NIST SP 800-188](https://csrc.nist.gov/pubs/sp/800/188/final) defines de-identification as removing the association between the data and the person, and notes that tools which only mask may not be enough.
+
+So whether a result needs human review, and whether it may be used as de-identified data, depends on the use; ask legal counsel where it matters.
+
+Not done: tokenisation, pseudonymisation or date shifting of text and tables (Google's [`content:deidentify`](https://docs.cloud.google.com/sensitive-data-protection/docs/reference/rest/v2/projects.content/deidentify) does that); reversible masking; video.
 
 ## Requirements
 
@@ -15,8 +27,24 @@ For people who maintain or evaluate the `redact` model: what it is required to d
 | R5 | Nothing leaves the machine | Every part runs here; the one address it calls is the OCR service, on loopback unless `REDACT_OCR_URL` says otherwise | The code calls nothing else |
 | R6 | It is bounded | Limits on body, pages, megapixels, queue and job time | The refusals are tested here; the queue and the replacement of a hung worker are tested with the shared queueing module |
 | R7 | It looks like the rest of the gateway | OpenAI-compatible chat completions, routed by LiteLLM | A request through the gateway, in CI's install job, which runs on `main`, weekly and on demand, not on a pull request |
+| R8 | A new kind of data can be found without changing code | Rules in the file `REDACT_RULES_FILE` names are added after the built-in ones and cannot replace or remove them; a rule that cannot work stops the service at start | The rules-file unit tests |
 
 It is a set of detectors, not a guarantee: R1 holds for what the detectors find, and the [API reference](redact-api.md#what-it-does-not-do) lists what they cannot find.
+
+## Threat model
+
+Assume whoever holds a result wants the erased content back, or wants to identify the person from the file.
+
+| Attack | Answer | What is left |
+| :--- | :--- | :--- |
+| Read the text layer, form fields or annotations under a black box | The result is built from pixels alone | Closed |
+| Read EXIF, author and other metadata | The same | Closed |
+| Reverse a blur or a mosaic | Neither is used; the pixels are replaced | Closed |
+| Read strokes that stick out of the box | `pad`, and the ends of a box widen to take in ink that touches them | Strokes that reach past the widening limit |
+| Guess the content from the size of the box | Nothing | The length of a box shows roughly how many characters |
+| Identify the person from data that was not found, or from context | No complete answer | What detection misses or does not look for needs a person to review |
+| Get the original | Outside this service, which writes nothing to disk | The caller looks after the original |
+| Attack the service with a hostile file | PDFs parsed in a sandbox, limits on pixels and pages, a hung worker is replaced | Image decoding is not sandboxed |
 
 ## Architecture
 
@@ -182,6 +210,22 @@ Every component is open source under a licence that this project, which is MIT, 
 | Names without a label | **Not used** | | CKIP Transformers, and the CKIP models on Hugging Face, are GPL-3.0. Shipping them in an MIT project is a licensing decision for the maintainer, so it is open ([below](#open-decisions)) |
 | Photos, handwritten signatures | **Not used** | | Ultralytics YOLO is AGPL-3.0. A detector under Apache 2.0 or MIT has still to be chosen and evaluated |
 
+## Compared with mainstream designs
+
+| Mainstream practice | Here | Trade-off |
+| :--- | :--- | :--- |
+| One call returns the redacted image, optionally with box coordinates (Google DLP `image.redact` and `includeFindings`) | The image or PDF, plus `findings` | Adopted; `findings` carry no content |
+| Images only (DLP `image.redact` takes PNG, JPEG, BMP and SVG, and only the first frame of a multi-frame image) | Images and PDFs | Pages are split and rebuilt here |
+| The caller names the kinds to find (DLP `infoTypes`) | `entities`, `visual` | Adopted |
+| Each finding has a likelihood and a threshold can be set (DLP `minLikelihood`) | A rule either matches or not | Gap: no threshold to trade over-redaction against misses |
+| Formats, checksums and context words together (Presidio, DLP) | Patterns, checksums, field labels | Adopted |
+| Named-entity recognition for names (DLP `PERSON_NAME`, Presidio) | Only labelled names | Gap, held up by licences (see above) |
+| Custom detectors and lists (DLP custom infoTypes, Presidio allow and deny lists) | A rules file loaded at start | Partly adopted: no per-request lists |
+| Taiwan-specific kinds (the DLP list shows national ID and passport) | Also resident certificate, health card, account, Taiwan phone numbers and addresses | Built here for local paperwork |
+| The output keeps the document's structure (Azure document PII) | A PDF is always rebuilt as pictures | Not adopted: better to lose selectable text than to keep anything hidden underneath |
+| Processing in a cloud service | Everything on this machine | Not adopted: data does not leave |
+| Saying plainly that not everything will be found (Presidio, DLP) | No guarantee either | A page that matters needs a person |
+
 ## Failure model and privacy
 
 - **Fails closed.** The OCR service or Apple Vision not doing its part gives 503 (with `Retry-After`), a reading that does not belong to the image gives 502, and in neither case is there an image. The service never answers with less painted than was asked.
@@ -215,7 +259,17 @@ Finding the lines of a page takes 20 ms at 1240x1754, 32 ms at 1654x2339 and 98 
 
 Erasing took 0.14 s for twelve boxes on a full A4 page at 200 dpi, plus the reading, which is the larger part of the two seconds a page takes.
 
-Not yet checked: handwriting, whether a handwritten name or a signature is read and found at all; a request through the gateway for a PDF (the install job will be the first: `gh workflow run ci.yml --ref <branch>`), `hybrid-ocr` (its models are gated and were not on that machine), faces in a real photograph, and a PDF of the full 20 pages.
+Not yet checked: handwriting, whether a handwritten name or a signature is read and found at all; `hybrid-ocr` (its models are gated and were not on that machine), faces in a real photograph, and a PDF of the full 20 pages. A PDF through the gateway is checked by CI's install job, which passed on `main` on 2026-12-22.
+
+### Recall has not been measured
+
+The checks above show that features work, not how good detection is: there is no labelled evaluation set, so how much of each kind is missed is unknown. [Presidio's evaluation](https://presidio.dataprivacystack.org/evaluation/) measures precision, recall and F-beta, holds that recall matters more than precision for personal data, and suggests β = 2. To measure here:
+
+- Make Traditional Chinese pages laid out like real paperwork, filled with invented personal data, and label the kind and place of every value.
+- Run the whole pipeline, OCR included, with `dry_run`; a value counts as found only when a box covers all of it.
+- Look at recall and F2 per kind; a change of rules or models must not lower recall.
+
+The thresholds are set after the first measurement.
 
 ## Open decisions
 
@@ -225,3 +279,19 @@ Not yet checked: handwriting, whether a handwritten name or a signature is read 
 | Handwritten signatures and photos | A detector under a permissive licence, and the same evaluation set |
 | Allow list, deny list, custom patterns | A request field and a place to keep them |
 | Documents longer than the page limit | The asynchronous [Documents API](documents-api.md) does not de-identify yet |
+| An evaluation set and a bar for detection | Labelled pages of invented data, see [recall](#recall-has-not-been-measured) |
+| Likelihood scores and a threshold | A score per rule and a threshold in the request |
+| The rules version in the answer | A hash of the built-in and added rules files, so a reviewer knows which were used |
+
+## Sources
+
+Mainstream practice and the law were checked on 2026-12-22; read the originals again before relying on them.
+
+- [Google DLP: `image.redact`](https://docs.cloud.google.com/sensitive-data-protection/docs/reference/rest/v2/projects.image/redact)
+- [Google DLP: infoType list](https://docs.cloud.google.com/sensitive-data-protection/docs/infotypes-reference)
+- [Google DLP: `content.deidentify`](https://docs.cloud.google.com/sensitive-data-protection/docs/reference/rest/v2/projects.content/deidentify)
+- [Presidio: Image Redactor](https://presidio.dataprivacystack.org/image-redactor/)
+- [Presidio: evaluation](https://presidio.dataprivacystack.org/evaluation/)
+- [Azure: PII detection](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/overview)
+- [NIST SP 800-188](https://csrc.nist.gov/pubs/sp/800/188/final)
+- [Enforcement Rules of the Personal Data Protection Act (Chinese)](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=I0050022)

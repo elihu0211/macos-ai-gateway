@@ -2,7 +2,19 @@
 
 [English](../en/redact-spec.md) · **繁體中文**
 
-給維護或評估 `redact` 模型的人：它必須做到什麼、怎麼建的、選了哪些元件又拒絕了哪些，以及怎麼驗證。請求欄位見[去識別化 API](redact-api.md)，設定見[設定](configuration.md#去識別化服務)，整個閘道怎麼組起來見[架構](architecture.md)。
+給維護或評估 `redact` 模型的人：它的範圍、必須做到什麼、怎麼建的、和主流設計比取捨了什麼，以及怎麼驗證。請求欄位見[去識別化 API](redact-api.md)，設定見[設定](configuration.md#去識別化服務)，整個閘道怎麼組起來見[架構](architecture.md)。
+
+## 範圍
+
+這裡的「去識別化」是**把影像或 PDF 上指定的內容擦掉**。它是去識別化的一種手段，不保證結果在法律上已經去識別化。
+
+- [個資法施行細則第 17 條](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=I0050022)所稱無從識別特定當事人，是指以代碼、匿名、隱藏部分資料或其他方式，無從辨識該特定個人。擦掉屬於「隱藏部分資料」，但算不算達到，要看**剩下的內容**能不能認出人。
+- [個資法](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=I0050021)的個人資料包含可以直接或間接識別個人的資料。沒列為偵測目標的內容、上下文與版面特徵，都可能是間接線索。
+- [NIST SP 800-188](https://csrc.nist.gov/pubs/sp/800/188/final) 把去識別化定義為切斷資料和當事人的關聯，並指出只做遮蔽的工具未必足夠。
+
+所以結果要不要人工複核、能不能當成已去識別化的資料使用，由用途決定，需要時請法務確認。
+
+不做：文字或表格資料的代碼化、假名化與日期平移（Google 的 [`content:deidentify`](https://docs.cloud.google.com/sensitive-data-protection/docs/reference/rest/v2/projects.content/deidentify) 做這類）；可還原的遮蔽；影片。
 
 ## 需求
 
@@ -15,8 +27,24 @@
 | R5 | 資料不離開這台機器 | 全部在本機跑；唯一會呼叫的位址是 OCR 服務，預設在 loopback，除非 `REDACT_OCR_URL` 另設 | 程式碼沒有呼叫其他位址 |
 | R6 | 有上限 | 限制請求大小、頁數、像素、佇列與工作時間 | 拒絕的情況在這裡測；佇列與卡住的 worker 換掉，由共用的 queueing 模組的測試涵蓋 |
 | R7 | 和閘道其他部分長得一樣 | OpenAI 相容的 chat completions，由 LiteLLM 轉送 | CI 的 install 工作會經閘道送一次請求，它在 `main`、每週與手動觸發時跑，PR 不跑 |
+| R8 | 不改程式就能多找一種資料 | `REDACT_RULES_FILE` 指到的規則接在內建規則後面，不能取代或刪掉內建的；用不了的規則讓服務在啟動時停下來 | 單元測試裡的規則檔測試 |
 
 它是一組偵測器，不是保證：R1 只對偵測器找得到的內容成立，找不到的見 [API 參考](redact-api.md#它不做什麼)。
+
+## 威脅模型
+
+假設拿到結果檔的人，想把擦掉的內容找回來，或從檔案認出當事人。
+
+| 手法 | 對策 | 剩下的風險 |
+| :--- | :--- | :--- |
+| 讀黑框底下的文字層、表單欄位、註解 | 結果只由像素重建 | 這條路已封住 |
+| 讀 EXIF、作者等中繼資料 | 同上 | 這條路已封住 |
+| 還原模糊或馬賽克 | 不用這兩種，像素整個換掉 | 這條路已封住 |
+| 讀框外露出的筆畫 | 外加 `pad`，框的兩端再把碰到的墨跡包進來 | 伸出加寬上限的筆畫 |
+| 從框的大小猜內容 | 沒有對策 | 框的長度透露大概的字數 |
+| 從沒被找到的資料或上下文認出人 | 沒有完整的對策 | 偵測漏掉的、不在清單上的內容，要靠人複核 |
+| 取得原檔 | 不在這個服務的範圍；服務本身不寫入磁碟 | 呼叫端保管原檔 |
+| 用惡意檔案攻擊服務 | PDF 在沙箱解析、像素與頁數上限、逾時就換掉工作行程 | 圖片解碼沒有沙箱 |
 
 ## 架構
 
@@ -182,6 +210,22 @@ sequenceDiagram
 | 沒有標籤的姓名 | **不用** | | CKIP Transformers 與 Hugging Face 上的 CKIP 模型都是 GPL-3.0。把它放進 MIT 專案是維護者要做的授權決定，所以列為待決定（[見下](#待決定的事)） |
 | 照片、手寫簽名 | **不用** | | Ultralytics YOLO 是 AGPL-3.0。Apache 2.0 或 MIT 授權的偵測器還沒選定與評測 |
 
+## 和主流設計的對照
+
+| 主流做法 | 本專案 | 取捨 |
+| :--- | :--- | :--- |
+| 一次呼叫回塗好的影像，可附框的座標（Google DLP 的 `image.redact` 與 `includeFindings`） | 回影像或 PDF，加上 `findings` | 採用；`findings` 不含內容 |
+| 輸入限影像（DLP 的 `image.redact` 收 PNG、JPEG、BMP、SVG，多影格只處理第一格） | 影像與 PDF | 自己拆頁再重建 |
+| 呼叫端指定要找的類型（DLP 的 `infoTypes`） | `entities`、`visual` | 採用 |
+| 每個發現有可能性分數，可設門檻（DLP 的 `minLikelihood`） | 規則只有中或不中 | 缺口：不能用門檻在多塗和漏塗之間調整 |
+| 固定格式、檢查碼、上下文詞並用（Presidio、DLP） | 樣式、檢查碼、欄位標籤 | 採用 |
+| 用具名實體辨識找姓名（DLP 的 `PERSON_NAME`、Presidio） | 只找有標籤的姓名 | 缺口，卡在授權（見上） |
+| 自訂偵測器與清單（DLP 的 custom infoTypes、Presidio 的 allow／deny list） | 啟動時載入的規則檔 | 部分採用：沒有請求層級的清單 |
+| 臺灣專屬類型（DLP 清單查到身分證字號與護照） | 另有居留證、健保卡、帳號、臺灣電話與地址 | 為本地單據自建 |
+| 輸出保留原文件結構（Azure 的文件 PII） | PDF 一律重建成圖片 | 不採用：寧可失去可選取的文字，也不留藏在底下的內容 |
+| 雲端服務處理 | 全部在本機 | 不採用：資料不離開這台機器 |
+| 明說不保證找得到全部（Presidio、DLP） | 同樣不保證 | 重要的頁面要人工複核 |
+
 ## 失敗模型與隱私
 
 - **失敗時關閉。** OCR 服務或 Apple Vision 沒能做完就回 503（附 `Retry-After`），辨識結果不屬於這張影像就回 502，兩種情況都沒有影像。服務不會回一張比要求塗得少的影像。
@@ -215,7 +259,17 @@ python3 services/redact/smoke.py
 
 擦除一整頁 A4（200 dpi）上十二個框花 0.14 秒，另加讀取的時間，讀取是一頁約兩秒裡的大部分。
 
-還沒檢查的：手寫內容（手寫的姓名與簽名到底讀不讀得出來、找不找得到）；經閘道送 PDF（第一次會是 install 工作：`gh workflow run ci.yml --ref <分支>`）、`hybrid-ocr`（模型需授權下載，那台機器上沒有）、真實照片裡的人臉，以及整整 20 頁的 PDF。
+還沒檢查的：手寫內容（手寫的姓名與簽名到底讀不讀得出來、找不找得到）；`hybrid-ocr`（模型需授權下載，那台機器上沒有）、真實照片裡的人臉，以及整整 20 頁的 PDF。經閘道送 PDF 由 CI 的 install 工作檢查（2026-12-22 在 `main` 通過）。
+
+### 召回率還沒量
+
+上面是功能檢查，不是偵測品質的數字：沒有標註好的評測集，所以不知道每一類漏掉多少。[Presidio 的評估方式](https://presidio.dataprivacystack.org/evaluation/)量 precision、recall 與 F-beta，認為個資偵測的 recall 比 precision 重要，建議 β＝2。本專案要量的話：
+
+- 用虛構個資做版面接近真實單據的繁體中文頁面，標出每個值的類型與位置。
+- 用 `dry_run` 跑完整流程（含 OCR）；框蓋住整個值才算找到。
+- 逐類看 recall 與 F2；改規則或換模型時，recall 不能退步。
+
+門檻值等第一次量完再定。
 
 ## 待決定的事
 
@@ -225,3 +279,19 @@ python3 services/redact/smoke.py
 | 手寫簽名與照片 | 寬鬆授權的偵測器，以及同一組評測集 |
 | 白名單、黑名單、自訂規則 | 一個請求欄位，和存放它們的地方 |
 | 超過頁數上限的文件 | 非同步的[文件 API](documents-api.md) 目前還不做去識別化 |
+| 偵測品質的評測集與門檻 | 虛構個資的標註頁面，見[召回率](#召回率還沒量) |
+| 可能性分數與門檻 | 每條規則給分數，請求可以設門檻 |
+| 回應帶規則版本 | 內建與自訂規則檔的雜湊，複核時查得出用哪一版 |
+
+## 出處
+
+主流做法與法規查證於 2026-12-22，用之前請再看一次原文。
+
+- [Google DLP：`image.redact`](https://docs.cloud.google.com/sensitive-data-protection/docs/reference/rest/v2/projects.image/redact)
+- [Google DLP：infoType 清單](https://docs.cloud.google.com/sensitive-data-protection/docs/infotypes-reference)
+- [Google DLP：`content.deidentify`](https://docs.cloud.google.com/sensitive-data-protection/docs/reference/rest/v2/projects.content/deidentify)
+- [Presidio：Image Redactor](https://presidio.dataprivacystack.org/image-redactor/)
+- [Presidio：評估](https://presidio.dataprivacystack.org/evaluation/)
+- [Azure：PII 偵測](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/overview)
+- [NIST SP 800-188](https://csrc.nist.gov/pubs/sp/800/188/final)
+- [個資法施行細則](https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=I0050022)

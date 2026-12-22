@@ -120,7 +120,8 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [API](docs/en/api.md) | Reference | Endpoints, fields, errors and examples |
 | [Documents API](docs/en/documents-api.md) | How-to | Send whole PDFs, follow and fetch; [OpenAPI](docs/openapi/documents.yaml) |
 | [De-identification API](docs/en/redact-api.md) | Reference | Erase personal data from images and PDFs: fields, kinds, results and limits |
-| [De-identification specification](docs/en/redact-spec.md) | Explanation | What `redact` must do, how it is built, which components were chosen and refused, how it is checked |
+| [De-identification specification](docs/en/redact-spec.md) | Explanation | The scope, requirements, threat model, design trade-offs and verification of `redact` |
+| [OCR specification](docs/en/ocr-spec.md) | Explanation | What OCR must do, what its API design follows, the trade-offs against mainstream services and what is missing |
 | [Configuration](docs/en/configuration.md) | Reference | Settings, scripts, secrets and file locations |
 | [Choosing an OCR model](docs/en/ocr-models.md) | Explanation | Decide which OCR engine to use and know its limits |
 | [OCR evaluation](docs/en/ocr-evaluation.md) | Reference | Error rates by layout |

@@ -121,7 +121,8 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | [文件 API](docs/zh-TW/documents-api.md) | 操作指南 | 送整份 PDF，追進度、取結果；[OpenAPI](docs/openapi/documents.yaml) |
 | [設定](docs/zh-TW/configuration.md) | 參考 | 設定值、腳本、密鑰與檔案位置 |
 | [去識別化 API](docs/zh-TW/redact-api.md) | 參考 | 把影像與 PDF 上的個資擦掉：欄位、種類、結果與限制 |
-| [去識別化規格書](docs/zh-TW/redact-spec.md) | 說明 | `redact` 必須做到什麼、怎麼建的、選了與拒絕了哪些元件、怎麼驗證 |
+| [去識別化規格書](docs/zh-TW/redact-spec.md) | 說明 | `redact` 的範圍、需求、威脅模型、設計取捨與驗證 |
+| [OCR 規格書](docs/zh-TW/ocr-spec.md) | 說明 | OCR 必須做到什麼、API 照什麼設計、和主流服務比取捨了什麼、還缺什麼 |
 | [OCR 模型怎麼選](docs/zh-TW/ocr-models.md) | 說明 | 決定用哪個 OCR 引擎與它的限制 |
 | [OCR 實測](docs/zh-TW/ocr-evaluation.md) | 參考 | 各版面的錯誤率 |
 
