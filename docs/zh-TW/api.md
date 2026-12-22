@@ -148,7 +148,7 @@ for line in json.loads(reply.choices[0].message.content)["lines"]:
     print(line["bbox"], line["confidence"], line["text"])
 ```
 
-`max_retries` 讓 SDK 在 429 時自動退避重送；單頁含排隊可能要數分鐘，`timeout` 要放寬。用內附的 Caddy 時，讓客戶端信任它的根憑證：`SSL_CERT_FILE=root.crt python your_app.py`。
+`max_retries` 讓 SDK 在 429 時自動退避重送；單頁含排隊可能要數分鐘，`timeout` 要放寬。用內附的 Caddy 時，先[核對根憑證的指紋](deploy-server.md#交付根憑證)，再交給程式：`SSL_CERT_FILE=root.crt python your_app.py`。
 
 ### PDF
 

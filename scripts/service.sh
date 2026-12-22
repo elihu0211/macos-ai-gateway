@@ -1,7 +1,8 @@
 #!/bin/bash
 # launchd services: one per model service, the gateway, the daily backup, and the TLS proxy when
 # PROXY_HOSTNAME is set.
-# Usage: scripts/service.sh install | uninstall | restart | status
+# Usage: scripts/service.sh install | uninstall [--documents] | restart | status
+#   --documents also deletes the uploads and results of the documents API, which nothing expires any more
 source "$(dirname "$0")/env.sh"
 
 AGENT_DIR="${AGENT_DIR:-$HOME/Library/LaunchAgents}"
@@ -72,6 +73,12 @@ remove_all() {
   done
 }
 
+# by name, not the whole folder: DOCUMENTS_DIR is a setting and may point at a folder with other things in it
+remove_documents() {
+  rm -rf -- "$DOCUMENTS_DIR/files" "$DOCUMENTS_DIR/incoming" "$DOCUMENTS_DIR"/documents.db{,-wal,-shm}
+  rmdir -- "$DOCUMENTS_DIR" 2>/dev/null || true
+}
+
 case "${1:-}" in
 install)
   case "$ROOT/" in
@@ -90,8 +97,19 @@ install)
   echo "Installed. Check with scripts/service.sh status; logs are in $LOG_DIR"
   ;;
 uninstall)
+  case "${2:-}" in
+  "" | --documents) ;;
+  *) die "usage: scripts/service.sh uninstall [--documents]" ;;
+  esac
   remove_all
   echo "Services removed; the database, secrets and backups stay."
+  if [ "${2:-}" = --documents ]; then
+    remove_documents
+    echo "Uploads and results in $DOCUMENTS_DIR deleted."
+  elif [ -e "$DOCUMENTS_DIR/documents.db" ]; then
+    echo "Uploads and results in $DOCUMENTS_DIR stay too, and nothing expires them while the service is off."
+    echo "To delete them: scripts/service.sh uninstall --documents"
+  fi
   ;;
 restart)
   for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
@@ -115,6 +133,6 @@ status)
   echo
   ;;
 *)
-  die "usage: scripts/service.sh install | uninstall | restart | status"
+  die "usage: scripts/service.sh install | uninstall [--documents] | restart | status"
   ;;
 esac

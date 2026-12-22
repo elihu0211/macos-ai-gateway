@@ -19,9 +19,20 @@ smoke() {
   done
 }
 
+# What only the owner of the Mac can set. Advice, not a failure: an update must not roll back over it.
+advise() {
+  fdesetup isactive >/dev/null 2>&1 ||
+    echo "warning: FileVault is off, so whoever has this Mac can read the documents and the database" >&2
+  [ ! -d "$DOCUMENTS_DIR" ] || no_backup "$DOCUMENTS_DIR" ||
+    echo "warning: Time Machine keeps copies of deleted documents; run: tmutil addexclusion \"$DOCUMENTS_DIR\"" >&2
+  [ "$(pmset -g | awk '$1 == "sleep" { print $2 }')" = 0 ] ||
+    echo "warning: this Mac may sleep, which stops the services and can write memory to the disk (docs/en/deploy-server.md, step 1)" >&2
+}
+
 for _ in $(seq "${HEALTH_TRIES:-90}"); do
   if curl -sf -m 5 http://127.0.0.1:4000/health/readiness >/dev/null && services_up; then
     smoke || die "a smoke test failed, see $LOG_DIR"
+    advise
     echo "healthy"
     exit 0
   fi

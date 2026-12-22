@@ -300,6 +300,22 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 404)
         self.assertEqual(list(self.store.files.iterdir()), [])
 
+    async def test_delete_is_not_confirmed_while_the_file_is_there(self):
+        self.reader.release.clear()
+        _, _, job = await self.upload()
+        await asyncio.sleep(0.05)
+        folder, path = self.store.source(job["id"]).parent, f"/v1/documents/{job['id']}"
+        folder.chmod(0o500)
+        self.addCleanup(lambda: folder.exists() and folder.chmod(0o700))
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            status, _, body = await self.call("DELETE", path)
+        self.assertEqual((status, body["error"]["type"]), (500, "server_error"))
+        self.assertEqual((await self.call("GET", path))[0], 404)
+        self.assertEqual((await self.call("DELETE", path, "sk-bob"))[0], 404)
+        folder.chmod(0o700)
+        status, _, body = await self.call("DELETE", path)
+        self.assertEqual((status, body["deleted"], folder.exists()), (200, True, False))
+
 
 class Rendering(unittest.TestCase):
     def setUp(self):

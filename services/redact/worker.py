@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal, Protocol, TypedDict
 
 import redaction
-from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -202,6 +202,11 @@ def overloaded(_: Request, error: Overloaded) -> JSONResponse:
 @app.exception_handler(WorkerFailed)
 def worker_failed(_: Request, error: WorkerFailed) -> JSONResponse:
     return error_response(503, str(error), {"Retry-After": "5"})
+
+
+@app.exception_handler(JobFailed)
+def job_failed(_: Request, error: JobFailed) -> JSONResponse:
+    return error_response(500, str(error))
 
 
 @app.exception_handler(Abandoned)

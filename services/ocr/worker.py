@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import jobs
-from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
 from documents import api as documents_api
 from documents.identity import Gateway
 from documents.render import PageRef
@@ -315,6 +315,11 @@ def overloaded(_: Request, error: Overloaded):
 @app.exception_handler(WorkerFailed)
 def worker_failed(_: Request, error: WorkerFailed):
     return error_response(503, str(error), {"Retry-After": "5"})
+
+
+@app.exception_handler(JobFailed)
+def job_failed(_: Request, error: JobFailed):
+    return error_response(500, str(error))
 
 
 @app.exception_handler(Abandoned)

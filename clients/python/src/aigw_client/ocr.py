@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import random
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -34,6 +36,12 @@ class RateLimited(GatewayError):
 
 class Unavailable(GatewayError):
     """The gateway or its workers could not answer: 502, 503, 504, 524, no connection, or a timeout."""
+
+
+class Untrusted(GatewayError):
+    """The certificate did not verify: the root is missing or another one, or something on the way opens TLS.
+
+    Nothing was sent, neither the key nor the page, and trying again would not change it."""
 
 
 class Unauthorized(GatewayError):
@@ -150,16 +158,23 @@ def retry_after(headers: Mapping[str, str] | Message[str, str] | None) -> float 
 class OcrClient:
     """base_url: where `/v1/chat/completions` lives, without the path.
 
+    ca_file: the root certificate (PEM) of a gateway with its own authority, such as the bundled Caddy. It is then
+    the only one trusted: not the certificates of the system, nor SSL_CERT_FILE and SSL_CERT_DIR, so a firewall that
+    inspects TLS cannot stand in for the gateway even on a computer that trusts the firewall's own root.
     headers: sent with every request, for example the two of a Cloudflare Access service token.
     sleep and random: replaceable, so tests need no waiting."""
 
     def __init__(self, base_url: str, api_key: str, *, model: str = "hybrid-ocr", timeout: float = 600.0,
                  max_retries: int = 4, backoff: float = 1.0, headers: Mapping[str, str] | None = None,
+                 ca_file: str | os.PathLike[str] | None = None,
                  sleep: Callable[[float], None] = time.sleep, jitter: Callable[[], float] = random.random):
+        if ca_file is not None and not base_url.lower().startswith("https://"):
+            raise ValueError("ca_file needs an https:// base_url: without TLS there is no certificate to check")
         self.url = base_url.rstrip("/") + "/v1/chat/completions"
         self.api_key, self.model, self.timeout = api_key, model, timeout
         self.max_retries, self.backoff = max_retries, backoff
         self.headers = dict(headers or {})
+        self.context = None if ca_file is None else ssl.create_default_context(cafile=ca_file)
         self.sleep, self.jitter = sleep, jitter
 
     def request(self, image: bytes, media_type: str, banned_chars: str, char_boxes: bool, task: str) -> bytes:
@@ -179,11 +194,15 @@ class OcrClient:
             "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
             "User-Agent": "macos-ai-gateway-client", **self.headers})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as reply:  # noqa: S310 - a configured URL
+            with urllib.request.urlopen(request, timeout=self.timeout,  # noqa: S310 - a configured URL
+                                        context=self.context) as reply:
                 return json.loads(reply.read())
         except urllib.error.HTTPError as error:
             raise self._error(error) from error
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as error:
+            reason = getattr(error, "reason", None)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise Untrusted(f"the certificate of the gateway did not verify: {reason.verify_message}") from error
             raise Unavailable(f"no answer from the gateway: {error}") from error
         except ValueError as error:
             raise InvalidResponse(f"the answer is not JSON: {error}") from error

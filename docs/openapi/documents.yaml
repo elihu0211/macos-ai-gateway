@@ -144,7 +144,8 @@ paths:
       tags:
       - documents
       summary: Cancel and delete
-      description: Stops the remaining pages and removes the file and every result.
+      description: Stops the remaining pages and removes the file and every result. Confirmed only when the file
+        is gone.
       operationId: delete_document_v1_documents__document_id__delete
       security:
       - HTTPBearer: []
@@ -176,6 +177,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The file could not be deleted yet
           content:
             application/json:
               schema:

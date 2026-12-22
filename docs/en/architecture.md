@@ -321,6 +321,7 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | Boundary | Measure |
 | :--- | :--- |
 | Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
+| Who sees plain text | Through Caddy only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
 | Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true` |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |

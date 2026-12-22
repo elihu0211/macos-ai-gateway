@@ -25,7 +25,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| Certificate error | The caller does not trust Caddy's root | Trust `root.crt` there, or set `SSL_CERT_FILE` for Python |
+| Certificate error, or `Untrusted` from the Python client | The program was not given Caddy's root, the server has a new authority, or a firewall on the way inspects TLS | [Give the root to the program](deploy-server.md#hand-out-the-root-certificate). If it has it, see on the caller who issued the certificate received (`openssl s_client -connect <name>.local:443 -servername <name>.local </dev/null 2>/dev/null \| openssl x509 -noout -issuer`): if that is the company's authority, ask IT to exclude this host from decryption. Never turn verification off |
 | 403 `Forbidden` on `/ui` through Caddy | Your address is not in `PROXY_ADMIN_RANGES` | Use an SSH tunnel to port 4000, or add the address |
 | 524 through Cloudflare | No answer within 125 seconds | Send smaller pages, lower concurrency, or call over the LAN |
 
@@ -43,6 +43,8 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh` for PP-OCRv6, layout, table and Flash, do [step 6](deploy-server.md#6-download-the-sikadeer-weights) for the full model, then restart |
 | 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_DUAL_WORKERS` and `OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |
+| 500 `the job failed (…)` | A job met an error nobody expected | `job failed:` in the log has the kind of error and the place in the code; the message is left out because it may quote the page |
+| The log says `the file of document … could not be deleted` | The disk refuses to delete an upload; the service tries again every minute | Check the owner and permissions of that folder in `DOCUMENTS_DIR` |
 | Every request is 503 and so is `/health/readiness` | The database is down | Start PostgreSQL; it recovers within seconds |
 
 ## Recognition results
