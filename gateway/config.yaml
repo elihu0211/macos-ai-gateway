@@ -49,6 +49,9 @@ general_settings:
   supported_db_objects: []
   # inputs and results are sensitive: keep only usage and status
   store_prompts_in_spend_logs: false
+  # nor the error text of a service in the row of a failed request: its status stays, the text is in the gateway's log
+  spend_logs_metadata_fields:
+    exclude: [error_information]
   maximum_spend_logs_retention_period: 90d
   # clients connect directly, so the login rate limit uses their address
   # (gateway/run.sh replaces this when TRUST_LOCAL_PROXY or PROXY_HOSTNAME is set)
@@ -79,3 +82,8 @@ litellm_settings:
   turn_off_message_logging: true
   request_timeout: 600
   json_logs: true
+  # For a key made without limits of its own, so that one caller cannot take the whole gateway. gateway/run.sh puts
+  # the numbers in and leaves out a 0; LiteLLM would pass what it reads from the environment on as text.
+  default_key_generate_params:
+    max_parallel_requests: KEY_MAX_PARALLEL_REQUESTS
+    rpm_limit: KEY_RPM_LIMIT

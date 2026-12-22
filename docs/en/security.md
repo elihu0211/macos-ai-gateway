@@ -107,10 +107,11 @@ Neither is done. Ask your legal department whether a contract, the Personal Data
 
 What stays is a usage record for 90 days: time, model, key alias, source IP, status, and the `user` and tags the caller fills in. Do not put names or case numbers there.
 
+Two environment variables of LiteLLM would start recording content, so `settings.env` cannot turn them on: the gateway always starts with `STORE_PROMPTS_IN_SPEND_LOGS=false`, and it does not start with `LITELLM_LOG=DEBUG`.
+
 Gaps that remain:
 
-- **Error messages of the services are stored in the database and logged word for word.** Today they are fixed sentences that quote nothing from the page, and an unexpected error is logged by its type only.
-- **Two environment variables start recording content:** `STORE_PROMPTS_IN_SPEND_LOGS=true` overrides the settings file, and `LITELLM_LOG=DEBUG` logs prompts and results. Set neither in production.
+- **The gateway's log has the error messages of the services word for word.** The database keeps only the status of a failed request (rows from before this change keep their text until they expire). Today the messages are fixed sentences that quote nothing from the page, and an unexpected error is logged by its type only.
 - **An administrator can still connect an external logging service for a team and turn off the masking of its content.** The API accepts it; whether content is then really sent has not been tested. Models cannot be added there: they are loaded from `gateway/config.yaml` only. Keep that role to few people; there is no audit log of what administrators do.
 
 Masking logs is not a defence: the filter built into LiteLLM knows the pattern of keys, not names or ID numbers. So the rule is not to write content at all, rather than to mask it afterwards.
@@ -123,7 +124,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | LiteLLM | `127.0.0.1` by default | `GATEWAY_HOST` can open it, but as plain HTTP, for tests only |
 | Caddy | Every interface | Serves only the calling paths; the admin UI is for this machine by default; request sizes are limited |
 
-- **The proxy has no rate limit.** The standard build of Caddy does not include one. LiteLLM can limit the rate and concurrency of each key, but you have to set it; see [Issue keys](deploy-server.md#8-issue-keys). Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
+- **The proxy has no rate limit.** The standard build of Caddy does not include one. LiteLLM limits each key instead: a new one gets 16 requests at a time and 600 a minute unless you [give it others](deploy-server.md#8-issue-keys). Keys made before this default have no limit until you set one. Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
 - **`127.0.0.1` does not tell accounts apart.** Any program on the same Mac can use the inference services without a key, though it cannot see other callers' documents.
 - **Do not point a Cloudflare Tunnel at Caddy.** Requests would seem to come from this machine, and the admin UI could become public (inferred, not tested).
 
@@ -188,13 +189,12 @@ Checking the structure does not catch every decompression bomb; limiting resourc
 
 | Order | Item | Questions | Effort |
 | :--- | :--- | :--- | :--- |
-| 1 | Keep error texts out of the database, lock the two environment variables, default rate limits for keys | 8, 9 | Small |
-| 2 | Check how PostgreSQL authenticates local connections; a dedicated service account, tested | 7 | Medium |
-| 3 | Render PDFs in a sandboxed process of their own | 12 | Large |
-| 4 | Reading order of two columns; one measurement with real documents | 11 | Medium |
-| 5 | Deletion records | 5 | Medium |
-| 6 | Mutual TLS (optional) | 1 | Medium |
-| 7 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
+| 1 | Check how PostgreSQL authenticates local connections; a dedicated service account, tested | 7 | Medium |
+| 2 | Render PDFs in a sandboxed process of their own | 12 | Large |
+| 3 | Reading order of two columns; one measurement with real documents | 11 | Medium |
+| 4 | Deletion records | 5 | Medium |
+| 5 | Mutual TLS (optional) | 1 | Medium |
+| 6 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
 
 ## What to tell customers
 

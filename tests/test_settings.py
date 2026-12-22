@@ -150,6 +150,40 @@ class Scripts(unittest.TestCase):
         self.assertIn("--port 4100", output)
         self.assertEqual((env["OCR_API_BASE"], env["REDACT_REQUEST_TIMEOUT"]), ("http://127.0.0.1:9001/v1", "1800"))
 
+    def gateway_config(self, **environ):
+        """The settings file the gateway is started with."""
+        self.stub("litellm")
+        code, output, _ = self.script("gateway/run.sh", **environ)
+        self.assertEqual(code, 0, output)
+        found = re.search(r"--config (\S+)", output)
+        assert found, output
+        return cast("dict[str, Any]", yaml.safe_load((self.checkout / found[1]).read_text(encoding="utf-8")))
+
+    def test_a_new_key_gets_limits(self):
+        # as numbers: LiteLLM passes what it reads from the environment on as text, and the database refuses that
+        given = self.gateway_config()["litellm_settings"]["default_key_generate_params"]
+        self.assertEqual(given, {"max_parallel_requests": 16, "rpm_limit": 600})
+        given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="4", KEY_RPM_LIMIT="0", TRUST_LOCAL_PROXY="true")
+        self.assertEqual(given["litellm_settings"]["default_key_generate_params"], {"max_parallel_requests": 4})
+        self.assertEqual(given["general_settings"]["trusted_proxy_ranges"], ["127.0.0.1/32"])
+        given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="0", KEY_RPM_LIMIT="0")
+        self.assertFalse(given["litellm_settings"]["default_key_generate_params"])
+
+    def test_the_database_gets_no_error_texts(self):
+        kept_out = self.gateway_config()["general_settings"]["spend_logs_metadata_fields"]
+        self.assertEqual(kept_out, {"exclude": ["error_information"]})
+
+    def test_nothing_turns_on_the_recording_of_content(self):
+        self.stub("litellm")
+        self.settings.write_text("STORE_PROMPTS_IN_SPEND_LOGS=true\n")
+        code, output, env = self.script("gateway/run.sh", LITELLM_LOG="info")
+        self.assertEqual((code, env["STORE_PROMPTS_IN_SPEND_LOGS"], env["LITELLM_LOG"]), (0, "false", "info"), output)
+        for level in ("DEBUG", "debug", "verbose"):
+            code, output, _ = self.script("gateway/run.sh", LITELLM_LOG=level)
+            self.assertEqual(code, 1, output)
+            self.assertIn("LITELLM_LOG must be", output)
+            self.assertNotIn("--port", output)
+
     def test_the_proxy_lets_through_what_the_services_take(self):
         self.stub("caddy")
         code, output, env = self.script("scripts/proxy.sh", PROXY_HOSTNAME="ai.example.com")

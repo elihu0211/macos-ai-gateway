@@ -26,6 +26,8 @@
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
 | `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
 | `GATEWAY_MAX_REQUESTS` | 64 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
+| `KEY_MAX_PARALLEL_REQUESTS` | 16 | 新金鑰沒有自訂上限時，同時能有幾件請求，超過回 429。0 為不限。既有金鑰不變 |
+| `KEY_RPM_LIMIT` | 600 | 同上，每分鐘的請求數 |
 | `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
 | `PROXY_PORT` | 443 | Caddy 的埠 |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
@@ -37,7 +39,7 @@
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
 | `UI_USERNAME` | `admin` | 初始帳號名稱 |
-| `LITELLM_LOG` | `WARNING` | 閘道紀錄層級 |
+| `LITELLM_LOG` | `WARNING` | 閘道紀錄層級：`INFO`、`WARNING`、`ERROR` 或 `CRITICAL`。設成 `DEBUG` 時閘道不啟動，因為它會寫出提示、影像與結果 |
 | `PGPORT` | 5432 | PostgreSQL 埠；改了要刪掉 Keychain 的 `LITELLM_DATABASE_URL` 再跑 `setup.sh` |
 | `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | 每個工作一份紀錄 |
 | `LOG_MAX_MB` | 20 | 紀錄超過這個大小就由備份工作輪替 |
@@ -103,7 +105,7 @@
 | 檔案 | 內容 |
 | :--- | :--- |
 | `config/defaults.env` | `settings.env` 的所有設定與預設值 |
-| `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、用量留 90 天 |
+| `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、錯誤文字不入庫、用量留 90 天 |
 | `services/<name>/service.env` | 服務的本機埠取自哪個設定 |
 | `deploy/Caddyfile` | TLS、大小上限、哪些路徑公開 |
 | `deploy/cloudflared.example.yml` | Cloudflare Tunnel 的 ingress 規則範本 |

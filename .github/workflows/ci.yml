@@ -154,6 +154,25 @@ jobs:
           # and a PDF, which has to reach the service as it is and come back as a PDF
           /usr/bin/python3 services/redact/examples/redact.py two-pages.pdf redacted.pdf
           head -c 5 redacted.pdf | grep -q '%PDF-'
+      # with the real database, because LiteLLM decides at the insert what a row keeps
+      - name: A new key is limited, and a failed request leaves no error text in the database
+        run: |
+          key="$(scripts/documents-key.sh new ci-limits)"
+          echo "::add-mask::$key"
+          db() { "$(brew --prefix postgresql@18)/bin/psql" -d litellm -Atc "$1"; }
+          [ "$(db "select max_parallel_requests, rpm_limit from \"LiteLLM_VerificationToken\" where key_alias = 'ci-limits'")" = "16|600" ]
+
+          curl -s http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+            -d '{"model": "apple-vision", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,bm90IGFuIGltYWdl"}}]}]}' |
+            grep "cannot decode image" # the caller is told
+          for _ in $(seq 60); do # rows are written in batches
+            rows="$(db "select status, metadata from \"LiteLLM_SpendLogs\" where status = 'failure'")"
+            [ -z "$rows" ] || break
+            sleep 2
+          done
+          echo "$rows"
+          [ -n "$rows" ]
+          [ "$(db "select count(*) from \"LiteLLM_SpendLogs\" row where row::text like '%cannot decode%'")" = 0 ]
       - name: Backup
         run: scripts/backup.sh
       - name: Logs

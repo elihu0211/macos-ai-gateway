@@ -41,6 +41,8 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
 | 429 `request bodies already take …` | The requests being served hold as many megabytes as `OCR_BODY_BUDGET_MB` or `REDACT_BODY_BUDGET_MB` allows | Back off and retry, send smaller images, or lower concurrency; raise the setting if there is memory to spare |
+| 429 `Rate limit exceeded for api_key …` | The key is at its limit of requests at a time or a minute, which the message names | Lower the caller's concurrency, or raise the limits of that key in the Admin UI; the default for new keys is [a setting](configuration.md#gateway-and-access) |
+| A failed request has no error text on the **Logs** page | It is not stored in the database, on purpose | Search `gateway.log` for the time of the request |
 | 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
 | 503 `Worker at capacity` | The gateway holds `GATEWAY_MAX_REQUESTS` requests; a client that was still uploading may see a broken connection instead | Lower the callers' concurrency; if memory allows, raise [the setting](configuration.md#gateway-and-access) |
 | 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh` for PP-OCRv6, layout, table and Flash, do [step 6](deploy-server.md#6-download-the-sikadeer-weights) for the full model, then restart |

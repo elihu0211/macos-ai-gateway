@@ -41,6 +41,8 @@
 | 400 `Invalid model name passed in` | 用 master key 呼叫且 `model` 拼錯 | 修正名稱 |
 | 413 `request body larger than 32 MB` 或 `image larger than 50 megapixels` | 超過上限 | 縮小或切分影像 |
 | 429 `request bodies already take …` | 處理中的請求內文加起來到了 `OCR_BODY_BUDGET_MB` 或 `REDACT_BODY_BUDGET_MB` | 退避重送、縮小影像或降併發；記憶體有餘就調高設定 |
+| 429 `Rate limit exceeded for api_key …` | 金鑰到了同時請求數或每分鐘請求數的上限，訊息會寫是哪一個 | 呼叫端降併發，或在管理介面調高那把金鑰的上限；新金鑰的預設值是[設定](configuration.md#閘道與存取) |
+| 管理介面 **Logs** 頁看不到失敗請求的錯誤文字 | 刻意不存進資料庫 | 用請求的時間在 `gateway.log` 裡找 |
 | 429 `queue full` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
 | 503 `Worker at capacity` | 閘道手上已有 `GATEWAY_MAX_REQUESTS` 件請求；還在上傳的呼叫端看到的可能是斷線 | 呼叫端降併發；記憶體夠就調高[這個設定](configuration.md#閘道與存取) |
 | 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6、版面與表格、Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |

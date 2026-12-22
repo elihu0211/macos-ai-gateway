@@ -115,7 +115,7 @@ The gateway wraps the service's message, for example `litellm.RateLimitError: Ra
 | 401 | Invalid key | Use a valid key |
 | 403 | The key may not use the model, or the name does not exist | Fix the name or the key |
 | 413 | Request or image over the size limit | Send a smaller image |
-| 429 | Queue full, or no memory left for the request body | Back off and retry |
+| 429 | Queue full, no memory left for the request body, or the key is at its limit | Back off and retry, with fewer at a time |
 | 503 | Missing weights, a worker process replaced, the OCR service behind `redact` down, or database down | Retry later; contact the operator if it persists |
 | 503 `Worker at capacity`, or the connection breaks during the upload | The gateway already holds [as many requests as it takes](configuration.md#gateway-and-access) | Back off and retry, with fewer at a time |
 
