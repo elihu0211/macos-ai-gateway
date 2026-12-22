@@ -79,10 +79,16 @@ flowchart TB
   C --> E
   E --> gw
   A --> gw
+  subgraph rd["去識別化服務，8002 埠，只聽本機"]
+    R2["找出個資並塗掉<br/>規則、OpenCV、Apple Vision"]
+  end
   gw --> sv
+  gw --> rd
+  rd -->|"要辨識結果"| sv
   gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style rd fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
 只有閘道面向呼叫端。服務靠只聽本機保護；只有[文件 API](documents-api.md)另外自己向閘道確認金鑰。
@@ -107,6 +113,30 @@ scripts/          建置、常駐服務、更新、備份、TLS 代理
 deploy/           Caddy 與 Cloudflare Tunnel 設定
 ```
 
+## 套件清單
+
+直接相依的套件與系統元件。確切版本在各服務的 `uv.lock`，這裡不抄版本；模型與權重見 [OCR 設計文件](../../services/ocr/docs/ARCHITECTURE.md#3-模型與權重拆解)。
+
+| 套件 | 用在 | 做什麼 | 授權 |
+| :--- | :--- | :--- | :--- |
+| LiteLLM Proxy（`litellm[proxy,extra-proxy]`） | 閘道 | 金鑰、路由、用量、管理介面 | MIT；`enterprise/` 部分另有授權 |
+| Prisma Client Python | 閘道 | LiteLLM 的 PostgreSQL 用戶端 | Apache-2.0 |
+| FastAPI、Uvicorn、Pydantic | OCR、去識別化 | HTTP 介面與參數驗證 | MIT、BSD-3-Clause、MIT |
+| NumPy、OpenCV（`opencv-python-headless`） | OCR、去識別化 | 張量、影像前處理、輪廓、擦除 | BSD-3-Clause 等、Apache-2.0 |
+| Pillow | OCR、去識別化 | 影像解碼與編碼 | MIT-CMU |
+| pypdfium2 | OCR、去識別化 | PDF 轉圖與組回 | BSD-3-Clause、Apache-2.0 |
+| PyObjC（Vision、Quartz） | OCR、去識別化 | 呼叫 Apple Vision | MIT |
+| ONNX Runtime | OCR | 跑 ONNX 模型；CPU 與 Core ML provider | MIT |
+| PyTorch、Transformers、safetensors | OCR | 完整版模型（GPU 或 CPU）與 Flash 的備用路徑 | BSD 類、Apache-2.0、Apache-2.0 |
+| sikadeer-ocr、sikadeer-flash-ocr | OCR | 兩個模型的程式（git 固定 commit） | Apache-2.0 |
+| python-multipart、PyYAML | OCR | 文件上傳、設定檔 | Apache-2.0、MIT |
+| phonenumberslite | 去識別化 | 電話號碼 | Apache-2.0 |
+| python-stdnum | 去識別化 | 卡號的 Luhn 檢查 | LGPL-2.1-or-later |
+| PostgreSQL 18、uv、Node.js | 系統（Homebrew） | 閘道的資料庫、Python 環境、Prisma | PostgreSQL License、MIT 或 Apache-2.0、MIT |
+| Caddy 或 cloudflared | 系統（選用） | TLS 入口 | Apache-2.0 |
+
+`clients/python` 只用標準函式庫。
+
 ## 伺服器上的部署
 
 ```mermaid
@@ -124,7 +154,7 @@ flowchart TB
     subgraph ld["launchd LaunchAgents"]
       P["proxy，選用<br/>Caddy"]
       G["gateway"]
-      S["每個服務一個<br/>ocr"]
+      S["每個服務一個<br/>ocr、redact"]
       B["backup<br/>每天 03:30"]
     end
     DB[("PostgreSQL<br/>brew services")]
@@ -215,6 +245,33 @@ Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用�
 把照片編碼成 PNG 再交給 Vision，花的時間比辨識還多。改把解碼後的像素包成 `CGImage`：1200 萬像素照片從 0.89 秒降到 0.33 秒，結果完全相同（查證於 2026-12）。
 
 ### 推論：完整版用 GPU，其餘用 CPU
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  subgraph dflt["Apple GPU：預設"]
+    FULL["SikaDeer-OCR 完整版<br/>PyTorch mps<br/>full.device: auto"]
+  end
+  subgraph opt["Apple GPU：選用，預設關閉"]
+    direction LR
+    REC["PP-OCRv6 辨識<br/>Core ML，一次 2 行、6 種寬度<br/>OCR_COREML=1"] ~~~ DET["PP-OCRv6 偵測<br/>Core ML<br/>coreml.det_shapes 有列才用"]
+  end
+  subgraph cpu["CPU"]
+    direction LR
+    ORT["ONNX Runtime<br/>偵測、兩個 CTC 讀取器<br/>版面、表格、轉正"] ~~~ AV["Apple Vision 辨識<br/>指定 CPU"] ~~~ RD["去識別化<br/>規則、OpenCV"]
+  end
+  subgraph sys["由 macOS 決定裝置"]
+    FV["Apple Vision<br/>人臉、條碼"]
+  end
+  dflt ~~~ opt ~~~ cpu ~~~ sys
+  style dflt fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style opt fill:transparent,stroke:#10b981,stroke-width:1.5px,stroke-dasharray: 5 5
+  style cpu fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style sys fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
+```
 
 偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，Apple Vision 指定 CPU 運算裝置（改指定 GPU 或 Neural Engine，在 60 張產生的頁面上速度與文字都沒有變，查證於 2026-12）。完整版用 PyTorch 在 GPU 上執行（`full.device: auto`）：爭議行每行約 0.24 秒，CPU 是 0.7 秒（查證於 2026-12）。它在 GPU 上的記憶體還沒量過；`full.device: cpu` 可以關掉。
 

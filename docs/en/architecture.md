@@ -79,10 +79,16 @@ flowchart TB
   C --> E
   E --> gw
   A --> gw
+  subgraph rd["De-identification service, port 8002, loopback only"]
+    R2["finds personal data and paints it out<br/>rules, OpenCV, Apple Vision"]
+  end
   gw --> sv
+  gw --> rd
+  rd -->|"asks for a reading"| sv
   gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style rd fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
 Only the gateway faces callers. Services are protected by listening on loopback; only the [Documents API](documents-api.md) also confirms keys with the gateway itself.
@@ -107,6 +113,30 @@ scripts/          setup, services, update, backup, TLS proxy
 deploy/           Caddy and Cloudflare Tunnel configuration
 ```
 
+## Packages
+
+Direct dependencies and system components. Exact versions are in each service's `uv.lock` and are not copied here; the models and weights are in the [OCR design document](../../services/ocr/docs/ARCHITECTURE.md) (in Chinese).
+
+| Package | Used by | What for | Licence |
+| :--- | :--- | :--- | :--- |
+| LiteLLM Proxy (`litellm[proxy,extra-proxy]`) | gateway | keys, routing, usage, admin UI | MIT; its `enterprise/` part is licensed separately |
+| Prisma Client Python | gateway | LiteLLM's PostgreSQL client | Apache-2.0 |
+| FastAPI, Uvicorn, Pydantic | OCR, de-identification | HTTP interface and parameter checks | MIT, BSD-3-Clause, MIT |
+| NumPy, OpenCV (`opencv-python-headless`) | OCR, de-identification | tensors, image preparation, contours, erasing | BSD-3-Clause and others, Apache-2.0 |
+| Pillow | OCR, de-identification | image decoding and encoding | MIT-CMU |
+| pypdfium2 | OCR, de-identification | PDF to pictures and back | BSD-3-Clause, Apache-2.0 |
+| PyObjC (Vision, Quartz) | OCR, de-identification | calls Apple Vision | MIT |
+| ONNX Runtime | OCR | runs the ONNX models; CPU and Core ML providers | MIT |
+| PyTorch, Transformers, safetensors | OCR | the full model (GPU or CPU) and the Flash fallback | BSD-style, Apache-2.0, Apache-2.0 |
+| sikadeer-ocr, sikadeer-flash-ocr | OCR | code of the two models (git, pinned commits) | Apache-2.0 |
+| python-multipart, PyYAML | OCR | document uploads, settings files | Apache-2.0, MIT |
+| phonenumberslite | de-identification | phone numbers | Apache-2.0 |
+| python-stdnum | de-identification | Luhn check of card numbers | LGPL-2.1-or-later |
+| PostgreSQL 18, uv, Node.js | system (Homebrew) | the gateway's database, Python environments, Prisma | PostgreSQL License, MIT or Apache-2.0, MIT |
+| Caddy or cloudflared | system (optional) | TLS entry | Apache-2.0 |
+
+`clients/python` uses the standard library only.
+
 ## Deployment on the server
 
 ```mermaid
@@ -124,7 +154,7 @@ flowchart TB
     subgraph ld["launchd LaunchAgents"]
       P["proxy, optional<br/>Caddy"]
       G["gateway"]
-      S["one per service<br/>ocr"]
+      S["one per service<br/>ocr, redact"]
       B["backup<br/>daily 03:30"]
     end
     DB[("PostgreSQL<br/>brew services")]
@@ -214,6 +244,33 @@ Each process takes about 0.5 GB. The default is half the performance cores, whic
 Encoding a photo to PNG before handing it to Vision cost more than recognizing it. The decoded pixels are wrapped in a `CGImage` instead: a 12 MP photo went from 0.89 s to 0.33 s with identical results (checked 2026-12).
 
 ### Inference: the full model on the GPU, the rest on the CPU
+
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  subgraph dflt["Apple GPU: default"]
+    FULL["Full SikaDeer-OCR<br/>PyTorch mps<br/>full.device: auto"]
+  end
+  subgraph opt["Apple GPU: opt-in, off by default"]
+    direction LR
+    REC["PP-OCRv6 recognition<br/>Core ML, 2 lines a call, 6 widths<br/>OCR_COREML=1"] ~~~ DET["PP-OCRv6 detection<br/>Core ML<br/>only with coreml.det_shapes"]
+  end
+  subgraph cpu["CPU"]
+    direction LR
+    ORT["ONNX Runtime<br/>detector, both CTC readers<br/>layout, table, orientation"] ~~~ AV["Apple Vision OCR<br/>bound to the CPU"] ~~~ RD["De-identification<br/>rules, OpenCV"]
+  end
+  subgraph sys["macOS picks the device"]
+    FV["Apple Vision<br/>faces, barcodes"]
+  end
+  dflt ~~~ opt ~~~ cpu ~~~ sys
+  style dflt fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style opt fill:transparent,stroke:#10b981,stroke-width:1.5px,stroke-dasharray: 5 5
+  style cpu fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style sys fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
+```
 
 The detector and both CTC readers use the `CPUExecutionProvider` of ONNX Runtime, and Apple Vision is bound to the CPU compute device (naming the GPU or the Neural Engine instead changed neither its speed nor its text on 60 generated pages, checked 2026-12). The full model uses PyTorch on the GPU (`full.device: auto`): about 0.24 s a disputed line against 0.7 s on the CPU (checked 2026-12). Its memory on the GPU has not been measured; `full.device: cpu` keeps it off.
 

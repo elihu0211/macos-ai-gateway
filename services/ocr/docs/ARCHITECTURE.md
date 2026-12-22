@@ -62,15 +62,15 @@ flowchart TB
     direction LR
     O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> D["detector.py<br/>找行框、透視拉正"]
   end
-  subgraph read["逐行雙讀：CPU、CTC、不生成文字"]
+  subgraph read["逐行雙讀：CTC、不生成文字"]
     direction LR
-    A["Reader A<br/>PP-OCRv6 rec"] --> ARB{{"arbiter.py"}}
-    B["Reader B<br/>SikaDeer-Flash"] --> ARB
+    A["Reader A<br/>PP-OCRv6 rec<br/>CPU，可選 GPU"] --> ARB{{"arbiter.py"}}
+    B["Reader B<br/>SikaDeer-Flash<br/>CPU"] --> ARB
   end
-  T["完整版解碼器<br/>只看這行裁圖"]
+  T["完整版解碼器（GPU）<br/>只看這行裁圖"]
   OUT["文字與覆核標記<br/>每行框、信心度、讀法"]
   ST["structure.py<br/>版面與表格 → markdown、json"]
-  FULL["完整版<br/>轉正後讀整頁"]
+  FULL["完整版（GPU）<br/>轉正後讀整頁"]
   IMG -->|"pp-ocr、hybrid-ocr"| prep
   IMG -->|"kv、sikadeer-ocr"| FULL
   prep --> read
@@ -95,13 +95,13 @@ flowchart LR
     gw["LiteLLM<br/>:4000"] --> api["worker.py :8001<br/>HTTP、排隊<br/>仲裁收尾"]
     subgraph pools["行程池"]
         direction TB
-        f["fast ×4<br/>Apple Vision、PP-OCRv6<br/>版面與表格"] ~~~ d["dual ×2<br/>偵測＋兩個讀取器"] ~~~ u["full ×1<br/>SikaDeer-OCR"]
+        f["fast ×4：CPU<br/>Apple Vision、PP-OCRv6<br/>版面與表格"] ~~~ d["dual ×2：CPU<br/>偵測＋兩個讀取器"] ~~~ u["full ×1：GPU（mps）<br/>SikaDeer-OCR"]
     end
     api --> pools
   style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
-三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
+`OCR_COREML=1` 時，`fast` 與 `dual` 的 Reader A 改在 GPU 上執行（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
 
 ## 3. 模型與權重拆解
 
@@ -130,8 +130,8 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 
 | 模型 | 角色 | 參數 | 檔案 | 執行環境 |
 | --- | --- | ---: | --- | --- |
-| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（可開 Core ML 用 GPU，預設關閉） |
-| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（可開 Core ML 用 GPU，預設關閉） |
+| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（在 `coreml.det_shapes` 列出形狀才用 GPU） |
+| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=1` 用 GPU，預設關閉） |
 | SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
 | SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch GPU（`mps`），沒有時用 CPU |
 | PP-LCNet_x1_0_doc_ori | 整頁方向 | — | ONNX 7 MB | ONNX Runtime CPU |
