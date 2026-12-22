@@ -126,7 +126,7 @@ The server runs no self-hosted runner: on a public repository a pull request cou
 
 ## What to check after a change
 
-The automated tests cover queueing, arbitration, the Documents API, de-identification and the deploy script. Check the rest by hand according to what changed:
+The automated tests cover queueing, arbitration, the Documents API, de-identification, and the deploy and service scripts. Check the rest by hand according to what changed:
 
 | Changed | Check |
 | :--- | :--- |

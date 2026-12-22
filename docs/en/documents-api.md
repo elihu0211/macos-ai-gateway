@@ -113,7 +113,9 @@ Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`,
 curl -s -X DELETE http://127.0.0.1:4000/v1/documents/$ID -H "Authorization: Bearer $OCR_API_KEY"
 ```
 
-A running job stops; the source file and the results are removed.
+A running job stops; the source file and the results are removed. `"deleted": true` means the file is no longer in the folder.
+
+If the disk refuses to delete the file, the answer is `500`: the results are deleted and the job can no longer be found, but the source file is still there. The service tries again every minute. Repeat the same `DELETE`; `200` or `404` means the file is gone.
 
 ## Runnable examples
 
@@ -132,8 +134,8 @@ OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format 
 - **Fairness**: callers take turns, so one long document does not hold up everybody else.
 - **Retries**: a page whose worker crashed or timed out is tried up to 3 times; a problem in the file itself is not retried.
 - **Restarts**: work resumes where it stopped; finished pages are not read again.
-- **Retention**: the source file is deleted when the job ends; results are deleted 24 hours after it finished. A job still unfinished past that is deleted too.
-- **Privacy**: files and results stay in the OCR service's own folder ([where](configuration.md)). They are not written to the gateway database or the logs, and are not part of backups. Use FileVault for encryption at rest.
+- **Retention**: the source file is deleted when the job ends; results are deleted 24 hours after it finished. A job still unfinished past that is deleted too. Nothing is deleted while the service is off; it catches up at the next start.
+- **Privacy**: files and results stay in the OCR service's own folder ([where](configuration.md)). They are not written to the gateway database or the logs. `scripts/backup.sh` does not copy them, and the service excludes the folder from Time Machine backups when it starts. While an upload over 1 MB arrives, the gateway and the OCR service each hold a system temporary file of it. Use FileVault for encryption at rest. Deleting removes the file; it does not erase the blocks of the SSD.
 
 ## Limits
 
@@ -165,5 +167,5 @@ The shape of Chat Completions: `{"error": {"message": "...", "type": "..."}}`.
 | 415 | Not a supported format |
 | 422 | Invalid field value, or an `Idempotency-Key` reused for a different request |
 | 429 | Too many unfinished jobs, or over the key's RPM |
-| 500 | The gateway cannot reach the OCR service |
+| 500 | The gateway cannot reach the OCR service; for `DELETE`, the source file could not be deleted yet |
 | 503 | Model weights missing, or the gateway cannot confirm the key right now |

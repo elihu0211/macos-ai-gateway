@@ -12,6 +12,7 @@ import logging
 import math
 import multiprocessing
 import os
+import re
 import threading
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
@@ -40,6 +41,26 @@ class Rejected(Exception):
 
 class WorkerFailed(Exception):
     """A worker process hung or exited. It has been replaced, so the request can be retried."""
+
+
+class JobFailed(Exception):
+    """A job raised something nobody expected. It names the kind of error and never its message: that may quote
+    the page, and what an exception says ends up in logs."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"the job failed ({kind})")
+        self.kind = kind
+
+
+# one call in a formatted traceback; the lines of the message do not look like this
+_FRAME = re.compile(r'  File "(.+)", line (\d+), in (\S+)')
+
+
+def _where(error: BaseException) -> str:
+    """The last calls before an error in a worker process, which sends its traceback home as text."""
+    lines = getattr(error.__cause__, "tb", "").splitlines()
+    frames = [found.expand(r"\1:\2 \3") for line in lines if (found := _FRAME.fullmatch(line))]
+    return " > ".join(frames[-4:]) or "an unknown place"
 
 
 class Abandoned(Exception):
@@ -252,7 +273,9 @@ class WorkerPool:
                 self._fail(jobs, WorkerFailed(f"worker process {reason} and was restarted, please retry"))
             except Exception as error:  # the job itself failed; the process is still usable
                 if not isinstance(error, Rejected):
-                    log.exception("job failed")
+                    kind = type(error).__name__
+                    log.error("job failed: %s at %s", kind, _where(error))
+                    error = JobFailed(kind)
                 self._fail(jobs, error)
             else:
                 process.state = "ready"

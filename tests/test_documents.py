@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr")]
 from aigw.queueing import Lane, Overloaded, Rejected  # noqa: E402
 from documents.results import as_json, as_markdown, as_text, document, to_check  # noqa: E402
 from documents.scheduler import Scheduler  # noqa: E402
-from documents.store import MAX_ATTEMPTS, IdempotencyConflict, Store  # noqa: E402
+from documents.store import MAX_ATTEMPTS, IdempotencyConflict, NotDeleted, Store  # noqa: E402
 
 
 class Clock:
@@ -145,6 +145,61 @@ class Progress(Stored):
         self.assertEqual(self.store.expire(), [job["id"]])
         self.assertFalse(self.store.source(job["id"]).parent.exists())
         self.assertEqual(self.store.active(), 0)
+
+
+class Undeletable(Stored):
+    """The disk refuses to delete an upload: nobody is told it is gone, and it is tried again."""
+
+    def stuck(self, job_id: str) -> pathlib.Path:
+        folder = self.store.source(job_id).parent
+        folder.chmod(0o500)  # what is in a folder nobody may write to cannot be deleted
+        self.addCleanup(lambda: folder.exists() and folder.chmod(0o700))
+        return folder
+
+    def test_delete_says_so_and_can_be_asked_again(self):
+        job, _ = self.create(key="k")
+        job_id = self.split(1)
+        self.claimed("dual")
+        folder = self.stuck(job_id)
+        for _ in range(2):
+            with self.assertLogs("uvicorn.error", "ERROR"), self.assertRaises(NotDeleted):
+                self.store.delete(job_id, "alice")
+        self.assertIsNone(self.store.get(job_id, "alice"))
+        self.assertEqual((self.store.pages(job_id), self.store.active()), ([], 0))
+        self.assertFalse(self.store.delete(job_id, "bob"))
+        self.assertTrue(self.create(key="k", fingerprint="other")[1])  # its key is free again
+        folder.chmod(0o700)
+        self.assertTrue(self.store.delete(job_id, "alice"))
+        self.assertFalse(folder.exists())
+        self.assertFalse(self.store.delete(job_id, "alice"))
+
+    def test_the_sweep_tries_again_and_goes_on_with_the_others(self):
+        first, second = self.create()[0]["id"], self.create()[0]["id"]
+        folder = self.stuck(first)
+        self.clock.now += 101
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            self.store.expire()
+        self.assertTrue(folder.exists())
+        self.assertFalse(self.store.source(second).parent.exists())
+        folder.chmod(0o700)
+        self.store.expire()
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.store.expire(), [])
+
+    def test_the_file_of_a_finished_job_is_tried_again_and_its_result_stays(self):
+        self.create()
+        job_id = self.split(1)
+        self.claimed("dual")
+        folder = self.stuck(job_id)
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            self.store.page_done(job_id, 1, {"text": "one"})
+        self.assertEqual(self.got(job_id, "alice")["status"], "completed")
+        folder.chmod(0o700)
+        waiting = self.create()[0]["id"]
+        self.store.expire()
+        self.assertFalse(folder.exists())
+        self.assertEqual(len(self.store.pages(job_id)), 1)
+        self.assertTrue(self.store.source(waiting).exists())  # a job that still needs its file keeps it
 
 
 class Reader:

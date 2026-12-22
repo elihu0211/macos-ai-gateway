@@ -10,7 +10,7 @@ import contextlib
 import logging
 from typing import Protocol
 
-from aigw.queueing import Rejected
+from aigw.queueing import JobFailed, Rejected
 
 from documents.store import Store
 
@@ -111,7 +111,8 @@ class Scheduler:
                 self.store.page_failed(job_id, page, error.message, retry=False)
         except Exception as error:
             # the message of an unexpected error may quote the document, so only its type is logged
-            log.warning("document %s page %s: %s", job_id, number, type(error).__name__)
+            name = error.kind if isinstance(error, JobFailed) else type(error).__name__
+            log.warning("document %s page %s: %s", job_id, number, name)
             await asyncio.sleep(self.backoff)
             if kind == "split":
                 self.store.split_failed(job_id, "the file could not be processed", retry=True)

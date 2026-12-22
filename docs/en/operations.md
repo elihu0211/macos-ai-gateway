@@ -115,7 +115,7 @@ The database is backed up daily at 03:30 to `~/Library/Application Support/macos
 scripts/backup.sh
 ```
 
-Only the database is included, and it sits on the same disk. For off-machine copies, let Time Machine or a sync tool cover the backup folder; keep the salt key in a password manager; `models/` can be downloaded again.
+Only the database is included, and it sits on the same disk. For off-machine copies, let Time Machine or a sync tool cover the `backups/` folder; keep a sync tool away from `documents/` next to it, which holds the callers' documents: a copy made there does not expire with the original. Also keep the salt key in a password manager; `models/` can be downloaded again.
 
 ## Restore the database
 
@@ -168,4 +168,8 @@ Do it on a development machine, see [Development](development.md#upgrade-litellm
 scripts/service.sh uninstall
 ```
 
-This removes the services only; the database, Keychain items, weights and backups stay.
+This removes the services only; the database, Keychain items, weights and backups stay. So do the uploads and results of the documents API, and nothing expires them while the service is off. To delete them too, which cannot be undone:
+
+```bash
+scripts/service.sh uninstall --documents
+```

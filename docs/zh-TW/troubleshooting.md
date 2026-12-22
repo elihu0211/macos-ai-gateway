@@ -40,6 +40,8 @@
 | 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6、版面與表格、Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |
 | 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_DUAL_WORKERS`、`OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | 工作超過 `OCR_JOB_TIMEOUT` | 找出呼叫端是哪一頁造成；確屬正常就調高逾時 |
+| 500 `the job failed (…)` | 工作遇到沒預料到的錯誤 | 日誌的 `job failed:` 有錯誤類型與程式位置；訊息可能引用頁面內容，所以不記 |
+| 日誌出現 `the file of document … could not be deleted` | 磁碟拒絕刪除上傳檔，服務每分鐘再試 | 檢查 `DOCUMENTS_DIR` 裡該資料夾的擁有者與權限 |
 | 所有請求 503，`/health/readiness` 也是 503 | 資料庫中斷 | 啟動 PostgreSQL，幾秒內自己恢復 |
 
 ## 辨識結果

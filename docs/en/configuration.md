@@ -70,7 +70,7 @@ See the [Documents API](documents-api.md).
 | `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | Unfinished jobs of one caller |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | Unfinished jobs of everybody |
 | `DOCUMENTS_TTL_HOURS` | 24 | Hours a finished job is kept |
-| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | Job database and uploads |
+| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | Job database and uploads; the service excludes it from Time Machine backups when it starts |
 | `DOCUMENTS_GATEWAY_URL` | `http://127.0.0.1:4000` | The gateway the service asks about keys |
 
 ## Files shared by all machines
@@ -90,9 +90,9 @@ See the [Documents API](documents-api.md).
 | `scripts/service.sh install` | Writes and starts the LaunchAgents |
 | `scripts/service.sh status` | Job states, service health and gateway readiness |
 | `scripts/service.sh restart` | Restarts the running jobs |
-| `scripts/service.sh uninstall` | Removes the LaunchAgents |
+| `scripts/service.sh uninstall` | Removes the LaunchAgents; with `--documents` also the uploads and results of the documents API |
 | `scripts/update.sh` | Pulls a commit that passed CI, backs up, applies, runs smoke tests, rolls back on failure |
-| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine |
+| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine; warns, without failing, when FileVault is off, Time Machine would copy the documents, or the Mac may sleep |
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
 | `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |

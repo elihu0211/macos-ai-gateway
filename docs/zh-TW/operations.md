@@ -115,7 +115,7 @@ scripts/service.sh restart
 scripts/backup.sh
 ```
 
-備份只有資料庫，而且與資料庫在同一顆磁碟。要異地保存，讓 Time Machine 或同步工具涵蓋備份資料夾；salt key 另存密碼管理器，`models/` 可以重新下載。
+備份只有資料庫，而且與資料庫在同一顆磁碟。要異地保存，讓 Time Machine 或同步工具涵蓋 `backups/` 這個資料夾；同步工具不要涵蓋旁邊的 `documents/`，裡面是使用者的文件，複製出去的那份不會跟著到期刪除。salt key 另存密碼管理器，`models/` 可以重新下載。
 
 ## 還原資料庫
 
@@ -168,4 +168,8 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 scripts/service.sh uninstall
 ```
 
-只移除常駐服務；資料庫、Keychain 項目、權重與備份保留。
+只移除常駐服務；資料庫、Keychain 項目、權重與備份保留。文件 API 的上傳檔與結果也會留著，而且服務停了就不會到期刪除。要一併刪除（無法復原）：
+
+```bash
+scripts/service.sh uninstall --documents
+```

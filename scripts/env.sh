@@ -12,6 +12,7 @@ if [ -f "$SETTINGS_FILE" ]; then
 fi
 LOG_DIR="${LOG_DIR:-$HOME/Library/Logs/macos-ai-gateway}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/Library/Application Support/macos-ai-gateway/backups}"
+export DOCUMENTS_DIR="${DOCUMENTS_DIR:-$HOME/Library/Application Support/macos-ai-gateway/documents}"
 PGPORT="${PGPORT:-5432}"
 export PGPORT
 export PRISMA_BINARY_CACHE_DIR="$ROOT/var/prisma"
@@ -33,6 +34,9 @@ kc_get() { security find-generic-password -a "$USER" -s "$(kc_name "$1")" -w; }
 kc_set() {
   printf 'add-generic-password -a "%s" -s "%s" -U -w "%s"\n' "$USER" "$(kc_name "$1")" "$2" | security -i
 }
+
+# Does Time Machine leave this file or folder out?
+no_backup() { tmutil isexcluded "$1" 2>/dev/null | grep -q '^\[Excluded\]'; }
 
 die() {
   echo "error: $*" >&2

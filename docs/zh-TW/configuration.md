@@ -70,7 +70,7 @@
 | `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | 每個呼叫者未完成的工作數 |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | 全部未完成的工作數 |
 | `DOCUMENTS_TTL_HOURS` | 24 | 完成後保存幾小時 |
-| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔 |
+| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔；服務啟動時排除在 Time Machine 備份之外 |
 | `DOCUMENTS_GATEWAY_URL` | `http://127.0.0.1:4000` | 服務向哪個閘道查金鑰 |
 
 ## 各機器共用的檔案
@@ -90,9 +90,9 @@
 | `scripts/service.sh install` | 寫入並啟動各 LaunchAgent |
 | `scripts/service.sh status` | 工作狀態、服務健康與閘道 readiness |
 | `scripts/service.sh restart` | 重啟運行中的工作 |
-| `scripts/service.sh uninstall` | 移除 LaunchAgent |
+| `scripts/service.sh uninstall` | 移除 LaunchAgent；加 `--documents` 連同文件 API 的上傳檔與結果一起刪除 |
 | `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
-| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次 |
+| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
