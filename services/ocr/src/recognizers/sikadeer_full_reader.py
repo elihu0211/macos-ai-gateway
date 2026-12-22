@@ -33,20 +33,29 @@ class SikaDeerFullReader:
         self.dtype = torch.bfloat16 if device == "mps" else torch.float32
         self.model, self.charset = load(str(folder), device=device, dtype=self.dtype)
 
-    def _precision(self):
-        """Images arrive as FP32, so BF16 weights need autocast around every model call."""
-        return torch.autocast("mps", dtype=self.dtype) if self.device == "mps" else contextlib.nullcontext()
+    @contextlib.contextmanager
+    def _job(self):
+        """Around every call of the model. Images arrive as FP32, so BF16 weights need autocast; and PyTorch keeps the
+        GPU buffers of every size it has used, so without giving them back the process grows with each new page."""
+        if self.device != "mps":
+            yield
+            return
+        try:
+            with torch.autocast("mps", dtype=self.dtype):
+                yield
+        finally:
+            torch.mps.empty_cache()
 
     def read_lines(self, crops: list[np.ndarray]) -> list[str]:
         """Third reader for disputed line crops; crops of the same size share a batch.
         "" where the decoder ran into its limit or looped."""
-        with self._precision():
+        with self._job():
             results = cast("list[tuple[str, dict[str, Any]]]", llm_read(self.model, [np.ascontiguousarray(crop) for crop in crops], "text"))
         return [text.strip() if info["stop"] == "eos" else "" for text, info in results]
 
     def read(self, image: np.ndarray, task: str = "text") -> dict:
         """RGB page -> {text, stop, status?}."""
-        with self._precision():
+        with self._job():
             if task == "text":
                 # not read(task="text"): on white paper it re-checks line by line and splits widely
                 # spaced handwriting into single characters

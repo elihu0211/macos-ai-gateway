@@ -276,7 +276,7 @@ flowchart TB
   style sys fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
 ```
 
-偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，Apple Vision 指定 CPU 運算裝置（改指定 GPU 或 Neural Engine，在 60 張產生的頁面上速度與文字都沒有變，查證於 2026-12）。完整版用 PyTorch 在 GPU 上執行（`full.device: auto`）：爭議行每行約 0.24 秒，CPU 是 0.7 秒（查證於 2026-12）。它在 GPU 上的記憶體還沒量過；`full.device: cpu` 可以關掉。
+偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，Apple Vision 指定 CPU 運算裝置（改指定 GPU 或 Neural Engine，在 60 張產生的頁面上速度與文字都沒有變，查證於 2026-12）。完整版用 PyTorch 在 GPU 上執行（`full.device: auto`）：爭議行每行約 0.24 秒，CPU 是 0.7 秒（查證於 2026-12）。準確度與 CPU 相當：50 行與 4 張整頁共錯 362 字，CPU 是 363 字，都是產生的頁面（查證於 2026-12）。`full.device: cpu` 可以改用 CPU。
 
 PP-OCRv6 辨識（讀取器 A）也可以透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行，**預設關閉**，`OCR_COREML=true` 開啟。一次讀 2 行，補到 6 種寬度中容得下它們的最小一種；`fast` 行程的記憶體從 1.8 GB 變成 3.8 GB（讀完 80 頁後的 `footprint`，2026-12）。**開啟時要把 `OCR_FAST_WORKERS` 減半**：在一台忙碌的 M4 Pro 上，2 個 GPU 行程兩輪分別比 4 個 CPU 行程快 4.9 與 2.6 倍，記憶體峰值相近（9.5 GB 對 9.3 GB）；沒有在空閒的機器上量過。`dual` 行程也會載入讀取器 A，開啟時的用量沒量過。偵測留在 CPU，要在 `coreml.det_shapes` 列出形狀才會上 GPU：整頁大小的一個形狀就要約 2.7 GB。
 
@@ -288,7 +288,7 @@ Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度�
 
 ### 記憶體：按峰值配
 
-併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。以上是 `coreml:` 關閉、完整版在 CPU 上的數字。`redact` 程序處理 5000 萬像素的頁面時峰值 1.9 GB。[預設上限](configuration.md#ocr-服務)至少是這些峰值的兩倍；`full` 沒有上限，因為在 `mps` 上沒量過。`coreml:` 開啟時每個 `fast` 行程約多 2 GB，所以 `fast` 與 `dual` 的預設上限會加倍；`dual` 行程載入同一個辨識模型，開啟時沒量過。要用 `footprint` 量，常駐記憶體看不到 GPU 配置。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
+併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。以上是 `coreml:` 關閉、完整版在 CPU 上的數字，之後另一次量到完整版峰值 6.6 GB。在 GPU 上峰值 4.9 GB，兩件工作之間 3.6 到 3.8 GB：每件工作結束都會歸還 PyTorch 留著備用的 GPU 記憶體，不歸還時三頁就從 4.1 漲到 5.4 GB。`redact` 程序處理 5000 萬像素的頁面時峰值 1.9 GB。[預設上限](configuration.md#ocr-服務)至少是這些峰值的兩倍。`coreml:` 開啟時每個 `fast` 行程約多 2 GB，所以 `fast` 與 `dual` 的預設上限會加倍；`dual` 行程載入同一個辨識模型，開啟時沒量過。要用 `footprint` 量，常駐記憶體看不到 GPU 配置。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
 
 ### 原生、不用容器
 
