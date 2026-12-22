@@ -113,6 +113,7 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [Getting started](docs/en/getting-started.md) | Tutorial | Send your first request |
 | [Architecture](docs/en/architecture.md) | Explanation | Understand the parts, queueing and design choices |
 | [Server deployment](docs/en/deploy-server.md) | How-to | Take a Mac from empty to serving |
+| [Security and stability answers](docs/en/security.md) | Explanation | Transport, retention, keys, memory and hostile files: what is covered and what is not |
 | [Operations](docs/en/operations.md) | How-to | Update, tune, back up, restore, manage accounts |
 | [Troubleshooting](docs/en/troubleshooting.md) | How-to | Fix what you see |
 | [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |

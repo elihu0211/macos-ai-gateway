@@ -215,7 +215,7 @@ curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/roo
 1. 在伺服器上讀出指紋：
 
 ```bash
-openssl x509 -in "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" -noout -fingerprint -sha256
+cd ~/macos-ai-gateway && scripts/ca-fingerprint.sh
 ```
 
 2. 把 `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` 交給呼叫端，用什麼方式都可以。同一個資料夾的 `root.key` 是私鑰，不要交出去。
@@ -226,7 +226,7 @@ openssl x509 -in "$HOME/Library/Application Support/Caddy/pki/authorities/local/
 openssl x509 -in root.crt -noout -fingerprint -sha256
 ```
 
-5. 把檔案交給**程式**，不要裝進系統的信任區：[Python 客戶端](../../clients/python/README.md)用 `ca_file="root.crt"`，OpenAI SDK 用 `SSL_CERT_FILE=root.crt`。
+5. 把檔案交給**程式**，不要裝進系統的信任區：[Python 客戶端](../../clients/python/README.md)用 `ca_file="root.crt"`，範例 `documents.py`、`redact.py` 用 `--ca-file root.crt`，OpenAI SDK 用 `SSL_CERT_FILE=root.crt`。
 
 程式只信任這張根憑證時，企業防火牆的 SSL 檢查無法冒充伺服器：連線會失敗，內容不會外洩。這時請對方的 IT 把這台主機排除在解密之外。裝進系統信任區就沒有這層保護，因為企業自己的根憑證也在那裡；而且拿到 `root.key` 的人能對那台電腦冒充任何網站。
 
