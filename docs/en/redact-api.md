@@ -29,7 +29,7 @@ Same shape as OCR: `POST /v1/chat/completions` with exactly one image or PDF as 
 | `dpi` | 72 to 300, default 200 (`REDACT_PDF_DPI`) | PDF only: the resolution its pages are rendered and read at |
 | `stream` | Not supported | `true` returns 400 |
 
-Any format Pillow reads, such as PNG or JPEG. A request may be up to 32 MB, an image or a PDF page up to 50 megapixels, and a PDF up to 20 pages ([settings](configuration.md#redact-service)). A page that is too large is refused, not shrunk. Only inline data URIs; the service never fetches an address.
+PNG, JPEG, TIFF, WebP or BMP. A request may be up to 32 MB, an image or a PDF page up to 50 megapixels, and a PDF up to 20 pages ([settings](configuration.md#redact-service)). A page that is too large is refused, not shrunk. Only inline data URIs; the service never fetches an address.
 
 ### Entities
 

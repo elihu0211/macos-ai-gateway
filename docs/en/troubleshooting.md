@@ -31,12 +31,13 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | A URL was sent | Send a base64 data URI |
-| 400 `cannot decode image` | Unsupported format such as HEIC, or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | Not PNG, JPEG, TIFF, WebP or BMP (HEIC, for example), or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
 | 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
 | 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
 | 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
+| 503 `Worker at capacity` | The gateway holds `GATEWAY_MAX_REQUESTS` requests; a client that was still uploading may see a broken connection instead | Lower the callers' concurrency; if memory allows, raise [the setting](configuration.md#gateway-and-access) |
 | 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh` for PP-OCRv6, layout, table and Flash, do [step 6](deploy-server.md#6-download-the-sikadeer-weights) for the full model, then restart |
 | 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_DUAL_WORKERS` and `OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |

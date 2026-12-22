@@ -52,7 +52,7 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
-Any format Pillow reads, such as PNG or JPEG; HEIC is not supported. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
+PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
 
 ## Response
 
@@ -115,6 +115,7 @@ The gateway wraps the service's message, for example `litellm.RateLimitError: Ra
 | 413 | Request or image over the size limit | Send a smaller image |
 | 429 | Queue full | Back off and retry |
 | 503 | Missing weights, a worker process replaced, the OCR service behind `redact` down, or database down | Retry later; contact the operator if it persists |
+| 503 `Worker at capacity`, or the connection breaks during the upload | The gateway already holds [as many requests as it takes](configuration.md#gateway-and-access) | Back off and retry, with fewer at a time |
 
 Calling a service directly, an unknown model is 404 and a malformed body 422.
 

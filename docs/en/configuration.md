@@ -14,6 +14,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | Gateway listen address; `0.0.0.0` serves plain HTTP to the LAN |
 | `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
+| `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
 | `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
 | `PROXY_PORT` | 443 | Caddy's port |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |

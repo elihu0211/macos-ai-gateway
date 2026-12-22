@@ -14,6 +14,7 @@ from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from aigw.images import FORMATS, NAMES
 from aigw.queueing import Rejected
 from pipeline.layout import reading_order
 
@@ -35,11 +36,13 @@ def open_image(url: str):
     if not (head.startswith("data:") and head.endswith(";base64")):
         raise Rejected(400, "image_url must be an inline data:...;base64, URI")
     try:
-        image = Image.open(io.BytesIO(base64.b64decode(payload, validate=True)))
+        image = Image.open(io.BytesIO(base64.b64decode(payload, validate=True)), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         yield image
-    except (binascii.Error, UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+    except UnidentifiedImageError as error:
+        raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
+    except (binascii.Error, Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
 
 

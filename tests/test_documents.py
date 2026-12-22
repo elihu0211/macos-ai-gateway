@@ -10,7 +10,7 @@ from typing import Any
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr")]
 
-from aigw.queueing import Lane, Overloaded, Rejected  # noqa: E402
+from aigw.queueing import JobFailed, Lane, Overloaded, Rejected, WorkerFailed  # noqa: E402
 from documents.results import as_json, as_markdown, as_text, document, to_check  # noqa: E402
 from documents.scheduler import Scheduler  # noqa: E402
 from documents.store import MAX_ATTEMPTS, IdempotencyConflict, NotDeleted, Store  # noqa: E402
@@ -203,13 +203,15 @@ class Undeletable(Stored):
 
 
 class Reader:
-    """Stands in for the worker pools. `failures` maps a page to the errors it raises first."""
+    """Stands in for the worker pools. `failures` maps a page to the errors it raises first; 0 is the counting."""
 
     def __init__(self, pages=3, failures=None, block: asyncio.Event | None = None):
         self.pages, self.failures, self.block = pages, failures or {}, block
         self.read, self.started = [], asyncio.Event()
 
     async def count_pages(self, job):
+        if self.failures.get(0):
+            raise self.failures[0].pop(0)
         return self.pages
 
     async def read_page(self, job, number):
@@ -223,8 +225,8 @@ class Reader:
 
 
 class Scheduling(Stored, unittest.IsolatedAsyncioTestCase):
-    def scheduler(self, reader, max_pages=10):
-        return Scheduler(self.store, reader, {"fast": 1, "dual": 2}, max_pages=max_pages, backoff=0)
+    def scheduler(self, reader, max_pages=10, runners=2):
+        return Scheduler(self.store, reader, {"fast": 1, "dual": runners}, max_pages=max_pages, backoff=0)
 
     async def finished(self, scheduler, job_id):
         async def wait():
@@ -263,6 +265,44 @@ class Scheduling(Stored, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job["status"], "failed")
         self.assertEqual([p["status"] for p in states], ["completed", "failed", "completed"])
         self.assertEqual(states[1]["error"], "cannot render page 2")
+
+    async def test_a_page_that_takes_its_worker_down_is_tried_once_more(self):
+        for crashes, expected in ((1, "completed"), (2, "failed")):
+            job = await self.run_one(Reader(failures={2: [WorkerFailed("timed out")] * crashes}), runners=1)
+            pages = self.store.pages(job["id"])
+            self.assertEqual([p["status"] for p in pages], ["completed", expected, "completed"])
+            self.assertEqual(pages[1]["attempts"], 2)
+
+    async def test_a_document_whose_pages_keep_taking_workers_down_is_given_up(self):
+        crash = {number: [WorkerFailed("exited")] * 3 for number in range(2, 11)}
+        job = await self.run_one(Reader(pages=10, failures=crash), runners=1)
+        pages = self.store.pages(job["id"])
+        self.assertEqual((job["status"], job["error"]), ("failed", "9 page(s) failed"))
+        self.assertEqual([p["attempts"] for p in pages], [1, 2, 2] + [0] * 7)
+        self.assertEqual((pages[0]["status"], pages[9]["status"]), ("completed", "failed"))
+        self.assertIn("other pages of this file", self.store.page_states(job["id"])[9]["error"])
+
+    async def test_giving_up_stops_the_pages_being_read(self):
+        class Stuck(Reader):
+            async def read_page(self, job, number):
+                if number == 1:
+                    await asyncio.Event().wait()
+                raise WorkerFailed("exited")
+
+        job = await self.run_one(Stuck(pages=5))
+        self.assertEqual({p["status"] for p in self.store.page_states(job["id"])}, {"failed"})
+
+    async def test_a_page_that_is_read_in_between_keeps_the_document_going(self):
+        crash = {number: [WorkerFailed("exited")] * 2 for number in (1, 3, 5)}
+        job = await self.run_one(Reader(pages=6, failures=crash), runners=1)
+        self.assertEqual([p["status"] for p in self.store.page_states(job["id"])], ["failed", "completed"] * 3)
+
+    async def test_a_file_that_could_not_be_counted_is_tried_again(self):
+        for error, times, status, splits in ((JobFailed("KeyError"), 2, "completed", 3),
+                                             (WorkerFailed("exited"), 1, "completed", 2),
+                                             (WorkerFailed("exited"), 2, "failed", 2)):
+            job = await self.run_one(Reader(failures={0: [error] * times}))
+            self.assertEqual((job["status"], job["splits"]), (status, splits), (error, times))
 
     async def test_too_many_pages(self):
         job = await self.run_one(Reader(pages=11))

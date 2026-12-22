@@ -237,6 +237,14 @@ class TheJob(unittest.TestCase):
         self.assertTrue(uri_of(result["image"]).startswith("data:image/png;base64,"))
         self.assertEqual(self.ocr.asked[0]["messages"], "...")
 
+    def test_a_format_that_is_not_taken_is_refused_by_name(self):
+        for fmt in ("GIF", "PPM"):
+            with self.assertRaises(Rejected) as caught:
+                jobs.run(self.job(url=data_uri(fmt=fmt)))
+            self.assertEqual(caught.exception.status, 400)
+            self.assertIn("PNG, JPEG, TIFF, WebP or BMP", caught.exception.message)
+        self.assertEqual(self.ocr.asked, [])
+
     def test_pages_that_are_not_inline_images_are_refused_before_anything_is_read(self):
         for url in ("https://example.invalid/page.png", "data:image/png;base64,@@@", "data:image/png;base64,AAAA"):
             with self.assertRaises(Rejected) as caught:
