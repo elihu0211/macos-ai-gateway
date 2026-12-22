@@ -115,7 +115,7 @@ The database is backed up daily at 03:30 to `~/Library/Application Support/macos
 scripts/backup.sh
 ```
 
-Only the database is included, and it sits on the same disk. For off-machine copies, let Time Machine or a sync tool cover the backup folder; keep the salt key in a password manager; `models/` can be downloaded again.
+Only the database is included, and it sits on the same disk. For off-machine copies, let Time Machine or a sync tool cover the `backups/` folder; keep a sync tool away from `documents/` next to it, which holds the callers' documents: a copy made there does not expire with the original. Also keep the salt key in a password manager; `models/` can be downloaded again.
 
 ## Restore the database
 
@@ -153,6 +153,11 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 3. Run `scripts/setup.sh`, then copy the backup file, `models/` and `settings.env` from the old machine.
 4. Import with [Restore the database](#restore-the-database). Virtual keys, users and usage come with the database; the `admin` password is the one the new machine generated.
 
+With the bundled Caddy, its authority is not in the backup. The new machine would create its own, and no existing caller could connect. Choose one:
+
+- **Keep it**: before the first `scripts/service.sh install`, copy the whole of `~/Library/Application Support/Caddy/pki/` from the old machine to the same place on the new one over SSH, and delete it from the old one once the new one works. It holds the authority's private key, so keep it out of cloud drives and e-mail. With the same host name, callers change nothing.
+- **Replace it**: [hand out the root certificate](deploy-server.md#hand-out-the-root-certificate) and its new fingerprint again. Always do this if the old private key may have leaked.
+
 ## Upgrade dependencies
 
 Do it on a development machine, see [Development](development.md#upgrade-litellm); after pushing, the server only runs `scripts/update.sh`.
@@ -163,4 +168,8 @@ Do it on a development machine, see [Development](development.md#upgrade-litellm
 scripts/service.sh uninstall
 ```
 
-This removes the services only; the database, Keychain items, weights and backups stay.
+This removes the services only; the database, Keychain items, weights and backups stay. So do the uploads and results of the documents API, and nothing expires them while the service is off. To delete them too, which cannot be undone:
+
+```bash
+scripts/service.sh uninstall --documents
+```

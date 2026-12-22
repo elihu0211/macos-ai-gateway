@@ -12,10 +12,13 @@ import logging
 import math
 import multiprocessing
 import os
+import re
 import threading
 import time
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from typing import Any, Literal, overload
 
 log = logging.getLogger("uvicorn.error")
 
@@ -23,7 +26,7 @@ log = logging.getLogger("uvicorn.error")
 class Overloaded(Exception):
     """The lane's queue is full. `retry_after` estimates, in seconds, when a place frees up."""
 
-    def __init__(self, pending, retry_after):
+    def __init__(self, pending: int, retry_after: int) -> None:
         super().__init__(f"queue full ({pending} jobs), retry later")
         self.retry_after = retry_after
 
@@ -31,13 +34,33 @@ class Overloaded(Exception):
 class Rejected(Exception):
     """A job found the request itself unacceptable. Raised inside a worker process; `status` is HTTP."""
 
-    def __init__(self, status, message):
+    def __init__(self, status: int, message: str) -> None:
         super().__init__(status, message)  # both arguments, so that it survives pickling
         self.status, self.message = status, message
 
 
 class WorkerFailed(Exception):
     """A worker process hung or exited. It has been replaced, so the request can be retried."""
+
+
+class JobFailed(Exception):
+    """A job raised something nobody expected. It names the kind of error and never its message: that may quote
+    the page, and what an exception says ends up in logs."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"the job failed ({kind})")
+        self.kind = kind
+
+
+# one call in a formatted traceback; the lines of the message do not look like this
+_FRAME = re.compile(r'  File "(.+)", line (\d+), in (\S+)')
+
+
+def _where(error: BaseException) -> str:
+    """The last calls before an error in a worker process, which sends its traceback home as text."""
+    lines = getattr(error.__cause__, "tb", "").splitlines()
+    frames = [found.expand(r"\1:\2 \3") for line in lines if (found := _FRAME.fullmatch(line))]
+    return " > ".join(frames[-4:]) or "an unknown place"
 
 
 class Abandoned(Exception):
@@ -47,7 +70,7 @@ class Abandoned(Exception):
 class Lane:
     """Admission control: `slots` jobs run and `queue` more wait; anything beyond is rejected at once."""
 
-    def __init__(self, slots, queue):
+    def __init__(self, slots: int, queue: int) -> None:
         self.slots, self.queue = slots, queue
         self.pending = self.done = self.rejected = 0
         self.seconds = 1.0  # moving average of one job, used to estimate Retry-After
@@ -55,7 +78,7 @@ class Lane:
         self.freed = asyncio.Event()
 
     @contextlib.contextmanager
-    def admit(self):
+    def admit(self) -> Generator[None]:
         """Take a place before doing any expensive work; reject when there is none."""
         if self.pending >= self.slots + self.queue:
             self.rejected += 1
@@ -68,7 +91,7 @@ class Lane:
             self._leave()
 
     @contextlib.asynccontextmanager
-    async def background(self):
+    async def background(self) -> AsyncGenerator[None]:
         """A place for work that can wait, which is never rejected.
 
         It is taken only while a process is free, so callers waiting for an answer come first. One
@@ -85,30 +108,32 @@ class Lane:
             self.patient -= 1
             self._leave()
 
-    def _leave(self):
+    def _leave(self) -> None:
         self.pending -= 1
         self.freed.set()
 
-    def record(self, seconds):
+    def record(self, seconds: float) -> None:
         self.done += 1
         self.seconds += 0.2 * (seconds - self.seconds)
 
-    def stats(self):
+    def stats(self) -> dict[str, float]:
         return {"slots": self.slots, "queue": self.queue, "pending": self.pending,
                 "done": self.done, "rejected": self.rejected, "seconds": round(self.seconds, 3)}
 
 
-def _die_with_parent():
+def _die_with_parent() -> None:
     """A worker of a service that was killed must go too: nothing tells it, and it would keep its models
     in memory beside those of the restarted service."""
     parent = multiprocessing.parent_process()
+    if parent is None:  # not a child: nothing to follow
+        return
     threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
 
 
 class _Process:
     """One worker process. Its own executor, so that a crash or a kill affects nothing else."""
 
-    def __init__(self, preload):
+    def __init__(self, preload: Callable[[], object] | None) -> None:
         self.executor = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
                                             initializer=_die_with_parent)
         self.state = "absent"
@@ -117,7 +142,7 @@ class _Process:
             self.state = "loading"
             self.executor.submit(preload).add_done_callback(self._loaded)
 
-    def _loaded(self, future):
+    def _loaded(self, future: Future[object]) -> None:
         if future.cancelled():
             return
         error = future.exception()
@@ -125,17 +150,22 @@ class _Process:
         if error:
             log.error("worker failed to start: %s", error)
 
-    def kill(self):
+    def kill(self) -> None:
         # before Python 3.14 there is no public way to stop a hung child of an executor
-        for process in list((self.executor._processes or {}).values()):
+        children: dict[int, Any] = getattr(self.executor, "_processes", None) or {}
+        for process in list(children.values()):
             process.kill()
         self.executor.shutdown(wait=False, cancel_futures=True)
 
 
 class _Job:
-    def __init__(self, function, payload, batch, wanted):
+    """A call that is waiting. What it takes and gives is the caller's business, so it is `Any` in here; `run`
+    is typed for the caller."""
+
+    def __init__(self, function: Callable[[Any], Any], payload: Any, batch: bool,
+                 wanted: Callable[[], Awaitable[bool]] | None) -> None:
         self.function, self.payload, self.batch, self.wanted = function, payload, batch, wanted
-        self.future = asyncio.get_running_loop().create_future()
+        self.future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
 
 
 class WorkerPool:
@@ -145,41 +175,55 @@ class WorkerPool:
     are concatenated (up to `batch_limit` items) and run as one call; each caller gets its own part back.
     """
 
-    def __init__(self, size, preload=None, batch_limit=0, timeout=300, record=None):
+    def __init__(self, size: int, preload: Callable[[], object] | None = None, batch_limit: int = 0,
+                 timeout: float = 300, record: Callable[[float], None] | None = None) -> None:
         self.preload, self.batch_limit, self.timeout = preload, batch_limit, timeout
         self.record = record  # called with the duration of the call, once per job, waiting time excluded
         self.processes = [_Process(preload) for _ in range(size)]
-        self.jobs = collections.deque()
+        self.jobs: collections.deque[_Job] = collections.deque()
         self.arrived = asyncio.Event()
         self.merged = 0
         self.tasks = [asyncio.create_task(self._serve(index)) for index in range(size)]
 
-    async def run(self, function, payload, batch=False, wanted=None):
+    @overload
+    async def run[T, R](self, function: Callable[[list[T]], list[R]], payload: list[T], batch: Literal[True],
+                        wanted: Callable[[], Awaitable[bool]] | None = None) -> list[R]: ...
+
+    @overload
+    async def run[P, R](self, function: Callable[[P], R], payload: P, batch: Literal[False] = False,
+                        wanted: Callable[[], Awaitable[bool]] | None = None) -> R: ...
+
+    @overload
+    async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool,
+                  wanted: Callable[[], Awaitable[bool]] | None = None) -> Any: ...
+
+    async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool = False,
+                  wanted: Callable[[], Awaitable[bool]] | None = None) -> Any:
         """Queue `function(payload)`. `wanted` is awaited just before running; False drops the job."""
         job = _Job(function, payload, batch, wanted)
         self.jobs.append(job)
         self.arrived.set()
         return await job.future
 
-    async def close(self):
+    async def close(self) -> None:
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         for process in self.processes:
             process.kill()
 
-    def state(self):
+    def state(self) -> str:
         """'ready' when any process can serve, else the most hopeful state among them."""
         states = {process.state for process in self.processes}
         return next(state for state in ("ready", "loading", "absent", "failed") if state in states)
 
-    async def _next(self):
+    async def _next(self) -> _Job:
         while not self.jobs:
             self.arrived.clear()
             await self.arrived.wait()
         return self.jobs.popleft()
 
-    async def _take(self):
+    async def _take(self) -> list[_Job]:
         """The next job, plus the neighbours that can share its call."""
         batch = [await self._next()]
         first = batch[0]
@@ -190,7 +234,7 @@ class WorkerPool:
                 job = self.jobs.popleft()
                 size += len(job.payload)
                 batch.append(job)
-        wanted = []
+        wanted: list[_Job] = []
         for job in batch:
             if job.future.done():
                 continue
@@ -200,7 +244,7 @@ class WorkerPool:
             wanted.append(job)
         return wanted
 
-    async def _serve(self, index):
+    async def _serve(self, index: int) -> None:
         while True:
             jobs = await self._take()
             if not jobs:
@@ -229,7 +273,9 @@ class WorkerPool:
                 self._fail(jobs, WorkerFailed(f"worker process {reason} and was restarted, please retry"))
             except Exception as error:  # the job itself failed; the process is still usable
                 if not isinstance(error, Rejected):
-                    log.exception("job failed")
+                    kind = type(error).__name__
+                    log.error("job failed: %s at %s", kind, _where(error))
+                    error = JobFailed(kind)
                 self._fail(jobs, error)
             else:
                 process.state = "ready"
@@ -246,7 +292,7 @@ class WorkerPool:
                         job.future.set_result(part)
 
     @staticmethod
-    def _fail(jobs, error):
+    def _fail(jobs: list[_Job], error: BaseException) -> None:
         for job in jobs:
             if not job.future.done():
                 job.future.set_exception(error)

@@ -1,14 +1,20 @@
 import http.server
 import json
+import os
 import pathlib
+import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "clients" / "python" / "src"))
 
 from aigw_client import (GatewayError, InvalidResponse, OcrClient, RateLimited, Rejected, Unauthorized,  # noqa: E402
-                         Unavailable)
+                         Unavailable, Untrusted)
 from aigw_client.ocr import parse  # noqa: E402
 
 RESULT = {
@@ -44,7 +50,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def log_message(self, *_):
+    def log_message(self, format: str, *args: Any) -> None:
         pass
 
 
@@ -74,6 +80,7 @@ class Client(unittest.TestCase):
         reading = self.client.read(b"png", char_boxes=True, banned_chars="\u51c8")
         self.assertEqual((reading.text, reading.width, reading.engine, reading.truncated), ("\u91cd\u91cf230", 900, "pp-ocr", False))
         first, second = reading.lines
+        assert first.chars is not None and second.chars is not None  # asked for char_boxes
         self.assertEqual(first.bbox, (1, 2, 3, 4))
         self.assertEqual([c.text for c in first.chars], ["\u91cd", "\u91cf"])
         self.assertEqual(first.chars[0].polygon, ((1, 2), (2, 2), (2, 4), (1, 4)))
@@ -186,8 +193,104 @@ class Client(unittest.TestCase):
         self.assertTrue(self.client.read(b"png").truncated)
 
     def test_every_error_is_a_gateway_error(self):
-        for kind in (RateLimited, Unavailable, Unauthorized, Rejected, InvalidResponse):
+        for kind in (RateLimited, Unavailable, Untrusted, Unauthorized, Rejected, InvalidResponse):
             self.assertTrue(issubclass(kind, GatewayError))
+
+
+EXTENSIONS = """
+[req]
+distinguished_name = name
+[name]
+[root]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+[server]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = IP:127.0.0.1
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+"""
+
+
+def authority(folder: pathlib.Path, name: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """A root of its own and a certificate for 127.0.0.1 signed by it: (root, certificate with its key)."""
+    def openssl(*args: str) -> None:
+        subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True)
+
+    (folder / "openssl.cnf").write_text(EXTENSIONS)
+    for who in ("root", "server"):
+        openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", f"{name}-{who}.key")
+    # -sha256: the openssl of macOS still signs with SHA-1 unless told otherwise, and Python refuses that
+    openssl("req", "-x509", "-new", "-sha256", "-config", "openssl.cnf", "-extensions", "root", "-key", f"{name}-root.key",
+            "-subj", f"/CN={name} root", "-days", "2", "-out", f"{name}-root.pem")
+    openssl("req", "-new", "-config", "openssl.cnf", "-key", f"{name}-server.key", "-subj", f"/CN={name} server",
+            "-out", f"{name}-server.csr")
+    openssl("x509", "-req", "-sha256", "-in", f"{name}-server.csr", "-CA", f"{name}-root.pem", "-CAkey", f"{name}-root.key",
+            "-set_serial", "1", "-days", "2", "-extfile", "openssl.cnf", "-extensions", "server",
+            "-out", f"{name}-server.pem")
+    both = folder / f"{name}.pem"
+    both.write_text((folder / f"{name}-server.pem").read_text() + (folder / f"{name}-server.key").read_text())
+    return folder / f"{name}-root.pem", both
+
+
+class Tls(unittest.TestCase):
+    """The gateway behind its own authority, and a firewall that answers in its place with a certificate of the
+    company's authority. SSL_CERT_FILE stands for the certificates the computer trusts."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.root, ours = authority(pathlib.Path(folder.name), "gateway")
+        cls.company, theirs = authority(pathlib.Path(folder.name), "company")
+        cls.gateway, cls.firewall = cls.serve(ours), cls.serve(theirs)
+
+    @classmethod
+    def serve(cls, certificate: pathlib.Path) -> str:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+        server.handle_error = lambda request, client_address: None  # a refused handshake is what is tested
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(certificate)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        return f"https://127.0.0.1:{server.server_port}"
+
+    def setUp(self):
+        Gateway.script, Gateway.seen = [(200, completion(), {})], []
+        self.slept = []
+
+    def read(self, url, trusted, **options):
+        # urllib keeps the certificates it loaded for its first call: start each test without them
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(trusted)}), mock.patch("urllib.request._opener", None):
+            return OcrClient(url, "key", timeout=5, max_retries=2, sleep=self.slept.append, **options).read(b"png")
+
+    def test_the_root_given_is_enough(self):
+        self.assertEqual(self.read(self.gateway, self.company, ca_file=self.root).text, RESULT["text"])
+
+    def test_a_firewall_the_computer_trusts_reads_the_page_without_ca_file(self):
+        self.read(self.firewall, self.company)
+        self.assertEqual(Gateway.seen[0][1]["authorization"], "Bearer key")
+
+    def test_with_ca_file_it_gets_nothing(self):
+        with self.assertRaises(Untrusted) as caught:
+            self.read(self.firewall, self.company, ca_file=self.root)
+        self.assertIsNone(caught.exception.status)
+        self.assertEqual((Gateway.seen, self.slept), ([], []))  # neither key nor page was sent, and no retry
+
+    def test_an_unknown_root_is_untrusted_not_unavailable(self):
+        with self.assertRaises(Untrusted):
+            self.read(self.gateway, self.company)
+        self.assertEqual((Gateway.seen, self.slept), ([], []))
+
+    def test_a_root_without_tls_is_refused(self):
+        with self.assertRaises(ValueError):
+            OcrClient("http://ocr.example.org", "key", ca_file=self.root)
 
 
 if __name__ == "__main__":

@@ -88,13 +88,13 @@ def prepare(image: np.ndarray, options: Preprocess, turn: int = 0) -> PreparedPa
     angle = estimate_skew(image, options.deskew_max_angle) if options.deskew else 0.0
     if abs(angle) >= 0.7:
         height, width = image.shape[:2]
-        turn = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1.0)
-        cos, sin = abs(turn[0, 0]), abs(turn[0, 1])
+        rotation = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1.0)
+        cos, sin = abs(rotation[0, 0]), abs(rotation[0, 1])
         size = (int(height * sin + width * cos), int(height * cos + width * sin))
-        turn[0, 2] += (size[0] - width) / 2
-        turn[1, 2] += (size[1] - height) / 2
-        image = cv2.warpAffine(image, turn, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-        matrix = np.vstack([turn, [0, 0, 1]]) @ matrix
+        rotation[0, 2] += (size[0] - width) / 2
+        rotation[1, 2] += (size[1] - height) / 2
+        image = cv2.warpAffine(image, rotation, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        matrix = np.vstack([rotation, [0, 0, 1]]) @ matrix
     else:
         angle = 0.0
 

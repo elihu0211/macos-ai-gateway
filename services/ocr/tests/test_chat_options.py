@@ -6,6 +6,7 @@ import json
 import pathlib
 import sys
 import unittest
+from typing import Any
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -35,10 +36,15 @@ class Asked:
         return False
 
 
+def request(**fields: Any) -> Any:
+    """An Asked, which has what the handler reads of a Request, as one."""
+    return Asked(**fields)
+
+
 class ChatOptions(unittest.IsolatedAsyncioTestCase):
     async def refused(self, **fields):
         with self.assertRaises(HTTPException) as caught:
-            await worker.chat_completions(Asked(**fields))
+            await worker.chat_completions(request(**fields))
         return caught.exception.status_code
 
     async def test_only_the_ctc_readers_take_them(self):
@@ -57,8 +63,8 @@ class ChatOptions(unittest.IsolatedAsyncioTestCase):
             return (10, 10), {"text": "", "lines": []}
 
         with mock.patch.object(worker, "run_fast", run_fast), mock.patch.object(worker, "require"):
-            await worker.chat_completions(Asked(banned_chars="\u51c8", char_boxes=True))
-            await worker.chat_completions(Asked())
+            await worker.chat_completions(request(banned_chars="\u51c8", char_boxes=True))
+            await worker.chat_completions(request())
         self.assertEqual(seen[0], (jobs.pp_ocr, jobs.Read(IMAGE, ReadOptions("\u51c8", True))))
         self.assertEqual(seen[1][1].options, ReadOptions())
 
@@ -70,7 +76,7 @@ class ChatOptions(unittest.IsolatedAsyncioTestCase):
             return (10, 10), {"text": "", "lines": []}
 
         with mock.patch.object(worker, "run_hybrid", run_hybrid):
-            await worker.chat_completions(Asked(model="hybrid-ocr", banned_chars="x"))
+            await worker.chat_completions(request(model="hybrid-ocr", banned_chars="x"))
         self.assertEqual(seen, [ReadOptions("x", False)])
 
 

@@ -48,7 +48,7 @@
 | Service | Models | What it does | More |
 | :--- | :--- | :--- | :--- |
 | OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting; returns ruled tables as Markdown and turns sideways pages upright | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
-| Redact | `redact` | Paints personal data out of an image: Taiwan ID, phone, e-mail, card and labelled values in the text; seals, pictures, faces and barcodes besides. Returns the new image and where it painted, never what it said | [De-identification API](docs/en/redact-api.md) |
+| Redact | `redact` | Erases personal data from an image or a PDF, in black or as blank paper: Taiwan ID, resident certificate, passport, health card, phone, e-mail, card, address and labelled values in the text, form cells included; seals, pictures, faces and barcodes besides. Returns the new image and where it erased, never what it said | [De-identification API](docs/en/redact-api.md) |
 
 Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).
 
@@ -118,7 +118,8 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |
 | [API](docs/en/api.md) | Reference | Endpoints, fields, errors and examples |
 | [Documents API](docs/en/documents-api.md) | How-to | Send whole PDFs, follow and fetch; [OpenAPI](docs/openapi/documents.yaml) |
-| [De-identification API](docs/en/redact-api.md) | Reference | Paint personal data out of images: fields, kinds, results and limits |
+| [De-identification API](docs/en/redact-api.md) | Reference | Erase personal data from images and PDFs: fields, kinds, results and limits |
+| [De-identification specification](docs/en/redact-spec.md) | Explanation | What `redact` must do, how it is built, which components were chosen and refused, how it is checked |
 | [Configuration](docs/en/configuration.md) | Reference | Settings, scripts, secrets and file locations |
 | [Choosing an OCR model](docs/en/ocr-models.md) | Explanation | Decide which OCR engine to use and know its limits |
 | [OCR evaluation](docs/en/ocr-evaluation.md) | Reference | Error rates by layout |

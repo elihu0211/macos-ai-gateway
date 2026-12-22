@@ -10,7 +10,7 @@ import contextlib
 import logging
 from typing import Protocol
 
-from aigw.queueing import Rejected
+from aigw.queueing import JobFailed, Rejected
 
 from documents.store import Store
 
@@ -91,6 +91,7 @@ class Scheduler:
 
     async def _run(self, kind: str, job: dict, number: int | None) -> None:
         job_id = job["id"]
+        page = number if number is not None else 0  # a split has no page of its own
         try:
             if kind == "split":
                 count = await self.reader.count_pages(job)
@@ -98,7 +99,7 @@ class Scheduler:
                     raise Rejected(413, f"{count} pages; a document may have 1 to {self.max_pages}")
                 self.store.set_pages(job_id, count)
             else:
-                self.store.page_done(job_id, number, await self.reader.read_page(job, number))
+                self.store.page_done(job_id, page, await self.reader.read_page(job, page))
         except asyncio.CancelledError:
             if self.stopping:
                 self.store.release(job_id, number)
@@ -107,15 +108,16 @@ class Scheduler:
             if kind == "split":
                 self.store.split_failed(job_id, error.message, retry=False)
             else:
-                self.store.page_failed(job_id, number, error.message, retry=False)
+                self.store.page_failed(job_id, page, error.message, retry=False)
         except Exception as error:
             # the message of an unexpected error may quote the document, so only its type is logged
-            log.warning("document %s page %s: %s", job_id, number, type(error).__name__)
+            name = error.kind if isinstance(error, JobFailed) else type(error).__name__
+            log.warning("document %s page %s: %s", job_id, number, name)
             await asyncio.sleep(self.backoff)
             if kind == "split":
                 self.store.split_failed(job_id, "the file could not be processed", retry=True)
             else:
-                self.store.page_failed(job_id, number, "the page could not be processed", retry=True)
+                self.store.page_failed(job_id, page, "the page could not be processed", retry=True)
         finally:
             self.notify(job_id)
             self.wake()

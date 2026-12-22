@@ -11,9 +11,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import yaml
 
-from pipeline.detector import MEAN, STD, cpu_session
+from pipeline.detector import MEAN, STD, cpu_session, infer, read_yaml
 from pipeline.preprocessor import quarter_turn
 
 TITLES = {"doc_title": "#", "paragraph_title": "##"}
@@ -46,7 +45,7 @@ def overlap(line: list[float], box: tuple[float, float, float, float]) -> float:
 
 class Layout:
     def __init__(self, folder: Path, threads: int):
-        shipped = yaml.safe_load((folder / "inference.yml").read_text(encoding="utf-8"))
+        shipped = read_yaml(folder / "inference.yml")
         self.labels, self.threshold = shipped["label_list"], shipped["draw_threshold"]
         self.session = cpu_session(folder / "inference.onnx", threads)
 
@@ -57,7 +56,7 @@ class Layout:
         feed = {"im_shape": np.array([[800, 800]], np.float32),
                 "image": (resized.astype(np.float32) / 255).transpose(2, 0, 1)[None],
                 "scale_factor": np.array([[800 / height, 800 / width]], np.float32)}
-        found = self.session.run(None, feed)[0]
+        found = infer(self.session, feed)[0]
         regions = [Region(self.labels[int(row[0])], float(row[1]),
                           (float(row[2]), float(row[3]), float(row[4]), float(row[5])), float(row[6]))
                    for row in found if int(row[0]) >= 0 and row[1] >= self.threshold]
@@ -97,7 +96,7 @@ def decode_table(tokens: list[str], boxes: np.ndarray) -> list[Cell]:
 
 class Table:
     def __init__(self, folder: Path, threads: int):
-        shipped = yaml.safe_load((folder / "inference.yml").read_text(encoding="utf-8"))
+        shipped = read_yaml(folder / "inference.yml")
         self.tokens = table_tokens(shipped["PostProcess"]["character_dict"])
         self.session = cpu_session(folder / "inference.onnx", threads)
 
@@ -109,7 +108,7 @@ class Table:
         pixels = (resized.astype(np.float32) / 255 - MEAN) / STD
         canvas = np.zeros((488, 488, 3), np.float32)
         canvas[:pixels.shape[0], :pixels.shape[1]] = pixels[:488, :488]
-        boxes, scores = self.session.run(None, {self.session.get_inputs()[0].name: canvas.transpose(2, 0, 1)[None]})
+        boxes, scores = infer(self.session, {self.session.get_inputs()[0].name: canvas.transpose(2, 0, 1)[None]})[:2]
         tokens, at = [], []
         for step, index in enumerate(scores[0].argmax(1)):
             token = self.tokens[index]
@@ -140,7 +139,7 @@ def ruled_cells(image: np.ndarray, text_height: float) -> list[Cell]:
     length = max(8, int(text_height * 1.1))
     across = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (length * 2, 1)))
     down = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, length)))
-    lines = cv2.dilate(across | down, np.ones((3, 3), np.uint8))
+    lines = cv2.dilate(cv2.bitwise_or(across, down), np.ones((3, 3), np.uint8))
     count, _, stats, _ = cv2.connectedComponentsWithStats(255 - lines, connectivity=4)
     height, width = gray.shape
     boxes = []

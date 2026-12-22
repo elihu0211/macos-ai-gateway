@@ -54,7 +54,10 @@
 | `REDACT_OCR_URL` | `http://127.0.0.1:8001` | 讀頁面的 OCR 服務 |
 | `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
 | `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
-| `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限 |
+| `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限，也是 PDF 單頁在所用解析度下的上限 |
+| `REDACT_MAX_PAGES` | 20 | 一份 PDF 的頁數上限 |
+| `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
+| `REDACT_RULES_FILE` | 無 | 一個 TOML 檔，裡面的規則加在內建規則之後（格式看 `services/redact/src/redaction/rules.toml`）。服務啟動時讀取；用不了的規則會讓服務停下來，並說出是哪個檔案的哪一條 |
 
 ### 文件 API
 
@@ -67,7 +70,7 @@
 | `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | 每個呼叫者未完成的工作數 |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | 全部未完成的工作數 |
 | `DOCUMENTS_TTL_HOURS` | 24 | 完成後保存幾小時 |
-| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔 |
+| `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔；服務啟動時排除在 Time Machine 備份之外 |
 | `DOCUMENTS_GATEWAY_URL` | `http://127.0.0.1:4000` | 服務向哪個閘道查金鑰 |
 
 ## 各機器共用的檔案
@@ -87,9 +90,9 @@
 | `scripts/service.sh install` | 寫入並啟動各 LaunchAgent |
 | `scripts/service.sh status` | 工作狀態、服務健康與閘道 readiness |
 | `scripts/service.sh restart` | 重啟運行中的工作 |
-| `scripts/service.sh uninstall` | 移除 LaunchAgent |
+| `scripts/service.sh uninstall` | 移除 LaunchAgent；加 `--documents` 連同文件 API 的上傳檔與結果一起刪除 |
 | `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
-| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次 |
+| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
@@ -131,4 +134,4 @@
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
-| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，呼叫端要信任的根憑證 |
+| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，[交給呼叫端程式](deploy-server.md#交付根憑證)的根憑證 |

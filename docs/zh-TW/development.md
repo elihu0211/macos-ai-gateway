@@ -74,14 +74,51 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 
 ## CI 做什麼
 
-每次推送與 PR 由 GitHub 代管的 runner 執行 [`ci.yml`](../../.github/workflows/ci.yml)，每週也跑一次，抓 Homebrew、runner 映像與模型主機的變動：
+[`ci.yml`](../../.github/workflows/ci.yml) 由 GitHub 代管的 runner 執行。**PR 只跑 `lint`**，在 Linux 上。推送到 `main`、每週排程（抓 Homebrew、runner 映像與模型主機的變動）與手動觸發，才會全部跑：
 
 | 工作 | 內容 |
 | :--- | :--- |
-| `lint` | shellcheck、ruff（語法與 pyflakes）、actionlint |
-| `test` | 三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
-| `install` | 在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
-| `ci` | 上面三項都成功才成功；`update.sh` 只認這一項 |
+| `lint` | 每種觸發都跑：shellcheck、ruff（語法與 pyflakes）、actionlint |
+| `test` | PR 不跑，在 macOS 上：`scripts/test.sh`，三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
+| `install` | PR 不跑，在 macOS 上：在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
+| `ci` | 該跑的工作都成功才成功：三項都要，PR 上則是只有 `lint`。`update.sh` 只認這一項，而且是看 `main` 上的提交，那裡三項都跑過 |
+
+### 在自己的 Mac 上測
+
+macOS runner 要等很久，每分鐘的費用又是 Linux 的好幾倍，所以 PR 不用它。因此 PR 綠燈只代表 `lint` 過了，不代表測試過了。推送前先跑：
+
+```bash
+scripts/test.sh
+```
+
+它用鎖定的相依跑那三組測試，接著對整個 repo 的 Python 做型別檢查（`scripts/typecheck.sh`，也可以單獨跑），和 `test` 工作跑的是同一支腳本。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。
+
+### 編輯器的警告，與提交前的檢查
+
+檢查器是 pyright。它的設定只有一份：repo 根目錄的 [`pyrightconfig.json`](../../pyrightconfig.json)，VS Code（Pylance）與 `scripts/typecheck.sh` 讀的是同一份：去識別化服務、共用的函式庫與客戶端用 strict，OCR 服務與所有測試用 standard。每個服務各是一個環境，指向自己虛擬環境的 `site-packages`，所以開著整個 repo 的編輯器，不管選了哪個直譯器，看到的都是服務看到的套件。import 被畫底線，就是那個虛擬環境還沒裝：
+
+```bash
+uv sync --project services/ocr --group client
+uv sync --project services/redact
+```
+
+沒附型別的套件（pypdfium2）所需的型別宣告檔放在 `services/redact/typings/`。PyObjC 沒辦法標型別，所以它的模組是 `Any`，載入它們的 `importlib.import_module` 就是唯一說明這件事的地方。ONNX Runtime 的輸出型別是陣列、串列、字典或稀疏張量的聯集，所以都經 `pipeline/detector.py` 的 `infer()`。
+
+要在每次提交前跑 `lint` 工作的檢查與型別檢查、每次推送前跑測試，裝一次 hook：
+
+```bash
+uv tool install pre-commit && pre-commit install
+```
+
+[`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) 列出它們。工具與版本就是 `lint` 工作的，有測試保證兩邊一樣。沒通過 hook 的提交不會成立；`git commit --no-verify` 可以略過，而 pull request 的 `lint` 工作會把前三項再跑一次。
+
+`install` 工作需要一台乾淨的機器，所以改到安裝腳本、launchd、`gateway/config.yaml` 或那個工作會動到的檔案時，合併前用手動觸發檢查：
+
+```bash
+gh workflow run ci.yml --ref <你的分支>
+```
+
+合併到 `main` 時會再全部跑一次，伺服器只部署 `ci` 通過的提交。
 
 CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在內，`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
 
@@ -89,10 +126,11 @@ CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在�
 
 ## 改完要驗什麼
 
-自動化測試涵蓋排隊、仲裁、文件 API、去識別化與部署腳本，其餘依改動範圍手動驗：
+自動化測試涵蓋排隊、仲裁、文件 API、去識別化、部署與服務腳本，其餘依改動範圍手動驗：
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
+| 任何改動 | `scripts/test.sh`，服務已啟動時再跑 `scripts/test.sh --live` |
 | `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
 | `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`，再在 OCR 服務執行中跑 `services/redact/smoke.py 8002` |
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |

@@ -1,0 +1,151 @@
+# What the de-identification service looks for in text. This file is data: detect.py is the engine that reads it.
+#
+# To add to it, point REDACT_RULES_FILE at a file of the same shape. Its rule tables come after these, the list of
+# field names is joined to these, and a [checksum.<name>] is a new name; nothing here is replaced or removed. A bad
+# rule stops the service at start, naming the file and the number of the rule, rather than being skipped.
+#
+# Every [[rule]] has a `kind` (what a caller asks for in `entities`) and a `detector`:
+#   pattern       `pattern` is a regular expression; a group in it is the part to erase, so a label can stay.
+#                 `check`, if given, is a validator the text of the group has to pass: `luhn` (python-stdnum) or
+#                 the name of a [checksum.<name>] below, which takes the option `second`.
+#   phonenumbers  Google's libphonenumber, through the `phonenumbers` package: the numbers that are valid in `region`
+#                 (or written with a country code), found at `leniency`: POSSIBLE, VALID, STRICT_GROUPING or
+#                 EXACT_GROUPING.
+#   labelled      `value` is a regular expression for what follows one of `labels` (each a regular expression). On a
+#                 form the label and the value are often two cells, so a line that is only a label, and a line that
+#                 is only a value, are paired by where they stand on the page (plan.py).
+#   address       A Taiwan street address, built from the words below: a road, a number ending in the number word,
+#                 and what is written around them. The road and the number carry it; the parts before are optional.
+
+[fields]
+# what is written between a label and its value
+separators = ":：#"
+# Other names of a field on a form (regular expressions). They are not values of a kind of their own, but a heading
+# is never the value of the label beside it: in a row of 姓名 電話 地址, 電話 is not a name.
+names = [
+  "電話", "手機", "行動電話", "聯絡電話", "市話", "傳真", "地址", "通訊地址", "戶籍地址", "住址",
+  "電子郵件", "E-?mail", "身分證字號", "身分證統一編號", "統一編號", "統編", "公司名稱", "出生日期", "生日",
+  "性別", "國籍", "職稱", "部門", "日期", "金額", "備註", "簽名", "簽章", "品名", "數量", "單價",
+]
+
+# A letter and digits with a weighted check, which is how a Taiwan national ID and a resident certificate of the new
+# kind are checked: a letter, 1 or 2 (8 or 9), eight digits. The letter has a value (10 for the first, and so on, in
+# this order) whose tens and units are weighed by `letter_weights`, the digits by `weights`, and the sum is a multiple
+# of `modulus`. No package does this for a person's number (python-stdnum has only the company number), so the table
+# is here, where it can be read and checked against the official one.
+[checksum.tw_id]
+letters = "ABCDEFGHJKLMNPQRSTUVXYWZIO"
+first_value = 10
+letter_weights = [1, 9]
+weights = [8, 7, 6, 5, 4, 3, 2, 1, 1]
+modulus = 10
+
+[[rule]]
+kind = "tw_id"
+detector = "pattern"
+pattern = '(?<![A-Za-z0-9])([A-Za-z][12]\d{8})(?!\d)'
+check = "tw_id"
+second = "12"
+
+# Phone numbers: libphonenumber knows the formats (brackets, 0800, an extension) and the numbers that exist...
+[[rule]]
+kind = "phone"
+detector = "phonenumbers"
+region = "TW"
+leniency = "VALID"
+
+# ...and these two are a net for what is shaped like a Taiwan number but not in its table (a prefix it does not have
+# yet). Erasing a number that is not one costs a field; missing one costs a person's number.
+[[rule]]
+kind = "phone"
+detector = "pattern"
+pattern = '(?<![\d+])((?:\+886[-\s]?9\d{2}|09\d{2})[-\s]?\d{3}[-\s]?\d{3})(?!\d)'
+
+[[rule]]
+kind = "phone"
+detector = "pattern"
+pattern = '(?<![\d+])(0[2-8][-\s]?\d{3,4}[-\s]?\d{4})(?!\d)'
+
+[[rule]]
+kind = "email"
+detector = "pattern"
+pattern = '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
+
+[[rule]]
+kind = "card"
+detector = "pattern"
+pattern = '(?<!\d)(\d(?:[ -]?\d){12,18})(?!\d)'
+check = "luhn"
+
+# A resident certificate of the new kind: the check of a national ID, with 8 or 9 for 1 or 2
+[[rule]]
+kind = "arc"
+detector = "pattern"
+pattern = '(?<![A-Za-z0-9])([A-Za-z][89]\d{8})(?!\d)'
+check = "tw_id"
+second = "89"
+
+# and of the old kind (two letters, eight digits), which has no check digit of this kind: by its label
+[[rule]]
+kind = "arc"
+detector = "labelled"
+labels = ["居留證(?:號碼|號)?", "統一證號", "外僑居留證(?:號碼|號)?"]
+value = '[A-Za-z]{1,2}\d{8,9}(?![A-Za-z0-9])'
+
+[[rule]]
+kind = "passport"
+detector = "labelled"
+labels = ["護照(?:號碼|號)?"]
+value = '(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,12}(?![A-Za-z0-9])'
+
+[[rule]]
+kind = "health_card"
+detector = "labelled"
+labels = ["健保(?:IC)?卡(?:號碼|號)?"]
+value = '\d(?:[\s-]?\d){11}(?!\d)'
+
+# The number of a company (統一編號, 統編) is public business information, not personal data: it is not here, so
+# it stays.
+[[rule]]
+kind = "account"
+detector = "labelled"
+labels = ["銀行帳號", "匯款帳號", "帳號"]
+value = '\d[\d\s-]{5,22}\d'
+
+[[rule]]
+kind = "name"
+detector = "labelled"
+labels = ["姓名", "收件人", "收貨人", "聯絡人", "申請人"]
+value = '[\u4e00-\u9fff]{2,4}'
+
+[[rule]]
+kind = "address"
+detector = "address"
+# the characters a name of a place is made of (the inside of a character class)
+han = '\u4e00-\u9fff'
+# a county or city; 臺 and 台 are the same character to a reader, so each pair of `variants` is matched either way
+cities = [
+  "臺北", "新北", "桃園", "臺中", "臺南", "高雄", "基隆", "新竹", "嘉義", "宜蘭", "花蓮", "臺東", "苗栗", "彰化",
+  "南投", "雲林", "屏東", "澎湖", "金門", "連江",
+]
+variants = [["臺", "台"]]
+city_suffixes = ["縣", "市"]
+district_suffixes = ["區", "鄉", "鎮", "市"]
+village_suffixes = ["村", "里"]
+neighbourhood = "鄰"
+# a road is one to four characters and one of these, but not after a character that makes it something else:
+# 公路 (a highway), 鐵路 (a railway) and 道路 (a road in general) are not roads one lives on
+roads = ["路", "街", "大道"]
+not_before_road = ["公", "鐵", "道"]
+section = "段"
+lane = "巷"
+alley = "弄"
+number = "號"
+floor = "樓"
+room = "室"
+# a floor written as 5F or 5f
+floor_latin = "Ff"
+# between a number and the number after it: 12之3號 or 12-3號; and between a floor and a unit of it: 3樓之2
+number_joiners = "之-"
+floor_joiner = "之"
+numerals = "一二三四五六七八九十百"

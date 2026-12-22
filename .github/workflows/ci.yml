@@ -1,5 +1,9 @@
 # CI for every commit. Deployment is pull based: scripts/update.sh applies a commit on the server only
 # when the `ci` job below passed for it. No runner and no secret of this repository lives on the server.
+#
+# A pull request runs the Linux job only. The macOS jobs are slow to get a runner and cost many times as much
+# a minute, so they run where a result is needed before a deploy: on main, weekly, and on demand
+# (`gh workflow run ci.yml --ref <branch>`). Before pushing, run scripts/test.sh on your own Mac.
 name: ci
 
 on:
@@ -36,6 +40,7 @@ jobs:
         run: uvx --from actionlint-py==1.7.12.25 actionlint
 
   test:
+    if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -45,16 +50,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - name: Queues, arbiter, deploy script
-        run: uv run --locked --project services/ocr python -m unittest discover -s tests
-      - name: Documents API over HTTP
-        run: uv run --locked --project services/ocr python -m unittest discover -s services/ocr/tests
-      - name: De-identification
-        run: uv run --locked --project services/redact python -m unittest discover -s services/redact/tests
+      - name: Unit tests (queues, arbiter, deploy script, Documents API, de-identification)
+        run: scripts/test.sh
 
   # The documented installation on a clean Mac, up to launchd services that read real text. The two
   # SikaDeer models are gated on Hugging Face and stay out, so this runs apple-vision and pp-ocr.
   install:
+    if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -102,6 +104,9 @@ jobs:
           # the redact model with its own parameters (extra_body) through LiteLLM, on a page without data to paint
           /usr/bin/python3 services/redact/examples/redact.py samples/hello.png redacted.png --visual barcodes
           test -s redacted.png
+          # and a PDF, which has to reach the service as it is and come back as a PDF
+          /usr/bin/python3 services/redact/examples/redact.py two-pages.pdf redacted.pdf
+          head -c 5 redacted.pdf | grep -q '%PDF-'
       - name: Backup
         run: scripts/backup.sh
       - name: Logs
@@ -119,9 +124,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every job passed
+      - name: Every job that should have run passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          # a pull request runs lint alone; every other event runs the three
+          WANT: ${{ github.event_name == 'pull_request' && 'success skipped skipped' || 'success success success' }}
         run: |
-          echo "$RESULTS"
-          [ "$RESULTS" = "success success success" ]
+          echo "$RESULTS (want $WANT)"
+          [ "$RESULTS" = "$WANT" ]

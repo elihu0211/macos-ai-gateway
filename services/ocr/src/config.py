@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import yaml
 
@@ -104,7 +104,7 @@ T = TypeVar("T")
 
 def _section(kind: type[T], values: dict[str, Any] | None, name: str) -> T:
     values = values or {}
-    unknown = set(values) - {f.name for f in fields(kind)}
+    unknown = set(values) - {f.name for f in fields(cast("Any", kind))}
     if unknown:
         raise ValueError(f"unknown keys in section {name}: {', '.join(sorted(unknown))}")
     return kind(**values)
@@ -123,6 +123,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as error:
         raise ValueError(f"cannot read {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"cannot read {path}: it is not a mapping of sections")
+    data = cast("dict[str, Any]", data)
     sections = {f.name for f in fields(Config)}
     if set(data) - sections:
         raise ValueError(f"unknown sections in {path}: {', '.join(sorted(set(data) - sections))}")

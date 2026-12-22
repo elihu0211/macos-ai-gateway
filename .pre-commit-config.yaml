@@ -1,0 +1,37 @@
+# What runs before a commit and before a push. Install it once, on your Mac:
+#   uv tool install pre-commit && pre-commit install
+# The tools and their versions are the ones the `lint` job of .github/workflows/ci.yml runs (tests/test_hooks.py
+# keeps the two the same), and the push runs what the macOS `test` job runs.
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (syntax and pyflakes)
+        entry: uvx ruff@0.15.0 check --select E9,F
+        language: system
+        types: [python]
+      - id: shellcheck
+        name: shellcheck
+        entry: uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
+        language: system
+        files: ^(scripts|services/ocr|services/redact|gateway)/.*\.sh$
+      - id: actionlint
+        name: actionlint
+        entry: uvx --from actionlint-py==1.7.12.25 actionlint
+        language: system
+        files: ^\.github/workflows/
+        pass_filenames: false
+      - id: pyright
+        name: pyright (scripts/typecheck.sh)
+        entry: scripts/typecheck.sh
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: tests
+        name: unit tests (scripts/test.sh)
+        entry: scripts/test.sh
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]

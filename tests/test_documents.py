@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr")]
@@ -12,7 +13,7 @@ sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr")]
 from aigw.queueing import Lane, Overloaded, Rejected  # noqa: E402
 from documents.results import as_json, as_markdown, as_text, document, to_check  # noqa: E402
 from documents.scheduler import Scheduler  # noqa: E402
-from documents.store import MAX_ATTEMPTS, IdempotencyConflict, Store  # noqa: E402
+from documents.store import MAX_ATTEMPTS, IdempotencyConflict, NotDeleted, Store  # noqa: E402
 
 
 class Clock:
@@ -38,8 +39,19 @@ class Stored(unittest.TestCase):
                                  filename="a.pdf", media_type="application/pdf", size=5, fingerprint=fingerprint,
                                  idempotency_key=key)
 
+    def claimed(self, lane: str) -> tuple[str, dict, Any]:
+        """store.claim() for a test that has put work in: it is there."""
+        claim = self.store.claim(lane)
+        assert claim is not None
+        return claim
+
+    def got(self, job_id: str, owner: str) -> dict:
+        job = self.store.get(job_id, owner)
+        assert job is not None
+        return job
+
     def split(self, pages):
-        kind, job, _ = self.store.claim("fast")
+        kind, job, _ = self.claimed("fast")
         self.assertEqual(kind, "split")
         self.store.set_pages(job["id"], pages)
         return job["id"]
@@ -81,9 +93,9 @@ class Progress(Stored):
         job, _ = self.create()
         job_id = self.split(2)
         for _ in range(2):
-            _, _, number = self.store.claim("dual")
+            _, _, number = self.claimed("dual")
             self.store.page_done(job_id, number, {"text": f"page {number}", "review": number - 1})
-        done = self.store.get(job_id, "alice")
+        done = self.got(job_id, "alice")
         self.assertEqual(done["status"], "completed")
         self.assertFalse(self.store.source(job_id).exists())
         self.assertEqual([p["review"] for p in self.store.page_states(job_id)], [0, 1])
@@ -93,16 +105,16 @@ class Progress(Stored):
         self.create()
         job_id = self.split(1)
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            self.store.claim("dual")
+            self.claimed("dual")
             self.assertEqual(self.store.page_failed(job_id, 1, "boom", retry=True), attempt < MAX_ATTEMPTS)
-        job = self.store.get(job_id, "alice")
+        job = self.got(job_id, "alice")
         self.assertEqual((job["status"], job["error"]), ("failed", "1 page(s) failed"))
 
     def test_callers_take_turns(self):
         self.create("alice")
         self.create("bob")
         alice, bob = self.split(3), self.split(3)
-        claimed = [self.store.claim("dual")[1]["id"] for _ in range(4)]
+        claimed = [self.claimed("dual")[1]["id"] for _ in range(4)]
         self.assertEqual(claimed, [alice, bob, alice, bob])
 
     def test_lanes_only_get_their_own_jobs(self):
@@ -115,16 +127,16 @@ class Progress(Stored):
     def test_restart_resumes_where_it_stopped(self):
         self.create()
         job_id = self.split(2)
-        _, _, number = self.store.claim("dual")
+        _, _, number = self.claimed("dual")
         self.store.page_done(job_id, number, {"text": "one"})
-        self.store.claim("dual")  # in progress when the service dies
+        self.claimed("dual")  # in progress when the service dies
         (self.folder / "files" / "stray").mkdir()
         self.store.close()
         self.store = Store(self.folder, ttl=100, clock=self.clock)
         self.store.recover()
         self.assertFalse((self.folder / "files" / "stray").exists())
         self.assertTrue(self.store.source(job_id).exists())
-        kind, job, number = self.store.claim("dual")
+        kind, job, number = self.claimed("dual")
         self.assertEqual((kind, job["id"], number), ("page", job_id, 2))
 
     def test_expired_jobs_are_removed(self):
@@ -135,10 +147,65 @@ class Progress(Stored):
         self.assertEqual(self.store.active(), 0)
 
 
+class Undeletable(Stored):
+    """The disk refuses to delete an upload: nobody is told it is gone, and it is tried again."""
+
+    def stuck(self, job_id: str) -> pathlib.Path:
+        folder = self.store.source(job_id).parent
+        folder.chmod(0o500)  # what is in a folder nobody may write to cannot be deleted
+        self.addCleanup(lambda: folder.exists() and folder.chmod(0o700))
+        return folder
+
+    def test_delete_says_so_and_can_be_asked_again(self):
+        job, _ = self.create(key="k")
+        job_id = self.split(1)
+        self.claimed("dual")
+        folder = self.stuck(job_id)
+        for _ in range(2):
+            with self.assertLogs("uvicorn.error", "ERROR"), self.assertRaises(NotDeleted):
+                self.store.delete(job_id, "alice")
+        self.assertIsNone(self.store.get(job_id, "alice"))
+        self.assertEqual((self.store.pages(job_id), self.store.active()), ([], 0))
+        self.assertFalse(self.store.delete(job_id, "bob"))
+        self.assertTrue(self.create(key="k", fingerprint="other")[1])  # its key is free again
+        folder.chmod(0o700)
+        self.assertTrue(self.store.delete(job_id, "alice"))
+        self.assertFalse(folder.exists())
+        self.assertFalse(self.store.delete(job_id, "alice"))
+
+    def test_the_sweep_tries_again_and_goes_on_with_the_others(self):
+        first, second = self.create()[0]["id"], self.create()[0]["id"]
+        folder = self.stuck(first)
+        self.clock.now += 101
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            self.store.expire()
+        self.assertTrue(folder.exists())
+        self.assertFalse(self.store.source(second).parent.exists())
+        folder.chmod(0o700)
+        self.store.expire()
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.store.expire(), [])
+
+    def test_the_file_of_a_finished_job_is_tried_again_and_its_result_stays(self):
+        self.create()
+        job_id = self.split(1)
+        self.claimed("dual")
+        folder = self.stuck(job_id)
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            self.store.page_done(job_id, 1, {"text": "one"})
+        self.assertEqual(self.got(job_id, "alice")["status"], "completed")
+        folder.chmod(0o700)
+        waiting = self.create()[0]["id"]
+        self.store.expire()
+        self.assertFalse(folder.exists())
+        self.assertEqual(len(self.store.pages(job_id)), 1)
+        self.assertTrue(self.store.source(waiting).exists())  # a job that still needs its file keeps it
+
+
 class Reader:
     """Stands in for the worker pools. `failures` maps a page to the errors it raises first."""
 
-    def __init__(self, pages=3, failures=None, block=None):
+    def __init__(self, pages=3, failures=None, block: asyncio.Event | None = None):
         self.pages, self.failures, self.block = pages, failures or {}, block
         self.read, self.started = [], asyncio.Event()
 
@@ -163,7 +230,7 @@ class Scheduling(Stored, unittest.IsolatedAsyncioTestCase):
         async def wait():
             while True:
                 changed = scheduler.changed(job_id)
-                job = self.store.get(job_id, "alice")
+                job = self.got(job_id, "alice")
                 if job["status"] in ("completed", "failed"):
                     return job
                 await changed.wait()
@@ -227,6 +294,7 @@ class Scheduling(Stored, unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(reader.started.wait(), 10)
             scheduler.cancel(first["id"])
             self.store.delete(first["id"], "alice")
+            assert reader.block is not None  # this test made it blocking
             reader.block.set()
             second, _ = self.create()
             scheduler.wake()

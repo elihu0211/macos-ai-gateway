@@ -21,7 +21,7 @@ from documents.identity import Caller, Gateway
 from documents.render import media_type
 from documents.results import as_json, as_markdown, as_text, document
 from documents.scheduler import Scheduler
-from documents.store import COMPLETED, FAILED, IdempotencyConflict, Store
+from documents.store import COMPLETED, FAILED, IdempotencyConflict, NotDeleted, Store
 
 PATH = "/v1/documents"
 Model = Literal["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision"]
@@ -113,7 +113,8 @@ def errors(*codes: int) -> dict:
                403: "The key may not do this", 404: "No such document for this caller",
                409: "Not finished yet, or nothing could be read", 413: "Too large", 415: "Not a PDF or a supported image",
                422: "Invalid field, or an Idempotency-Key reused for a different request",
-               429: "Too many unfinished documents", 503: "Model or gateway not available"}
+               429: "Too many unfinished documents", 500: "The file could not be deleted yet",
+               503: "Model or gateway not available"}
     return {code: {"model": Error, "description": meaning[code]} for code in codes}
 
 
@@ -287,14 +288,19 @@ async def document_result(document_id: str, format: Literal["json", "text", "mar
 
 
 @router.delete("/{document_id}", response_model=Deleted, summary="Cancel and delete",
-               responses=errors(401, 403, 404, 503))
+               responses=errors(401, 403, 404, 500, 503))
 async def delete_document(document_id: str, caller: Caller = Depends(current_caller),
                           documents: Documents = Depends(service)):
-    """Stops the remaining pages and removes the file and every result."""
-    find(documents, document_id, caller)
+    """Stops the remaining pages and removes the file and every result. Confirmed only when the file is gone."""
+    try:
+        found = documents.store.delete(document_id, caller.owner)
+    except NotDeleted:
+        documents.scheduler.cancel(document_id)
+        raise HTTPException(500, "the results are deleted, but the file could not be; the service tries again every "
+                                 "minute, and repeating this request tells whether it is gone") from None
+    if not found:
+        raise HTTPException(404, "no such document")
     documents.scheduler.cancel(document_id)
-    documents.store.delete(document_id, caller.owner)
-    documents.scheduler.notify(document_id)
     return {"id": document_id, "object": "document", "deleted": True}
 
 

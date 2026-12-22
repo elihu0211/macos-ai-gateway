@@ -6,10 +6,11 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
-from aigw.queueing import Abandoned, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool  # noqa: E402
+from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool  # noqa: E402
 
 
 # job functions live at module level so that spawned processes can import them
@@ -32,7 +33,7 @@ def crash(_):
 
 
 def fail(_):
-    raise ValueError("bad input")
+    raise ValueError("cannot place the line SECRET OF THE PAGE")
 
 
 def reject(_):
@@ -55,6 +56,7 @@ class OrphanTest(unittest.TestCase):
         service = subprocess.Popen([sys.executable, "-B", "-c", SERVICE], stdout=subprocess.PIPE, text=True,
                                    env={**os.environ,
                                         "PYTHONPATH": os.pathsep.join([str(pathlib.Path(__file__).parent), *sys.path])})
+        assert service.stdout is not None
         try:
             worker = int(service.stdout.readline())
         finally:
@@ -134,10 +136,14 @@ class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.5)
         self.assertEqual(await pool.run(sleep, 0.1), 0.1)
 
-    async def test_failing_job_reports_its_error_and_keeps_the_process(self):
+    async def test_failing_job_tells_where_and_what_kind_but_not_the_message_and_keeps_the_process(self):
         pool = await self.pool()
-        with self.assertRaises(ValueError):
+        with self.assertLogs("uvicorn.error", "ERROR") as log, self.assertRaises(JobFailed) as caught:
             await pool.run(fail, None)
+        told = "".join(traceback.format_exception(caught.exception))  # what a server logs when nobody handles it
+        self.assertIn("ValueError", told)
+        self.assertNotIn("SECRET", told + "".join(log.output))
+        self.assertRegex(log.output[0], r"ValueError at .*test_queueing\.py:\d+ fail")
         self.assertEqual(await pool.run(sleep, 0.1), 0.1)
 
     async def test_rejection_reaches_the_caller_intact(self):

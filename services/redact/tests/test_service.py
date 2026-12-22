@@ -13,6 +13,7 @@ import threading
 import traceback
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, cast
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -24,11 +25,17 @@ import jobs  # noqa: E402
 import redaction  # noqa: E402
 import worker  # noqa: E402
 from aigw.queueing import Lane, Overloaded, Rejected  # noqa: E402
-from fastapi import HTTPException  # noqa: E402
+from fastapi import HTTPException, Request  # noqa: E402
 from PIL import Image  # noqa: E402
 from test_redaction import line, region  # noqa: E402
 
 SECRET = "A123456789"
+
+
+def uri_of(value: str | None) -> str:
+    """A data URI of an answer, which has to be there."""
+    assert value is not None
+    return value
 
 
 def data_uri(size=(400, 100), fmt="PNG", media="image/png"):
@@ -61,7 +68,7 @@ class FakeOcr:
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def log_message(self, *_):
+            def log_message(self, format: str, *args: Any) -> None:
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -91,6 +98,11 @@ class Asked:
 
     async def is_disconnected(self):
         return False
+
+
+async def chat(request: object) -> dict[str, Any]:
+    """worker.chat_completions with a stand-in for the request, which needs only `stream()` and `is_disconnected()`."""
+    return await worker.chat_completions(cast(Request, request))
 
 
 class Inline:
@@ -123,9 +135,9 @@ class WhatMayBeAsked(unittest.TestCase):
         self.assertEqual(worker.plan_of(request_of(entities=[], visual=["barcodes"])).options.entities, ())
 
     def test_unknown_kinds_are_named_with_what_is_available(self):
-        status, message = self.refused(entities=["passport"])
+        status, message = self.refused(entities=["blood_type"])
         self.assertEqual(status, 400)
-        self.assertIn("passport", message)
+        self.assertIn("blood_type", message)
         self.assertIn("tw_id", message)
         status, message = self.refused(visual=["signature"])
         self.assertEqual(status, 400)
@@ -139,10 +151,19 @@ class WhatMayBeAsked(unittest.TestCase):
         self.assertEqual(self.refused(visual=["seal"], ocr_model="apple-vision")[0], 400)
         self.assertEqual(self.refused(visual=["image"], ocr_model="apple-vision")[0], 400)
         worker.plan_of(request_of(visual=["faces", "barcodes"], ocr_model="apple-vision"))  # Vision runs here
+        worker.plan_of(request_of(visual=["red_seal"], ocr_model="apple-vision"))  # colour needs no layout model
 
     def test_only_hybrid_ocr_has_lines_to_review(self):
         self.assertEqual(self.refused(mask_review=True)[0], 400)
         self.assertTrue(worker.plan_of(request_of(mask_review=True, ocr_model="hybrid-ocr")).options.mask_review)
+
+    def test_the_fill_is_black_or_the_background_and_nothing_else(self):
+        self.assertEqual(worker.plan_of(request_of()).options.fill, "black")
+        self.assertEqual(worker.plan_of(request_of(fill="background")).options.fill, "background")
+        with self.assertRaises(HTTPException) as caught:
+            worker.plan_of(request_of(fill="blur"))
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("black, background", caught.exception.detail)
 
     def test_padding_has_limits(self):
         self.assertEqual(self.refused(pad=-1)[0], 400)
@@ -172,7 +193,7 @@ class TheJob(unittest.TestCase):
 
     def test_it_paints_the_data_and_says_where_but_never_what(self):
         result = jobs.run(self.job())
-        painted = Image.open(io.BytesIO(base64.b64decode(result["image"].partition(",")[2])))
+        painted = Image.open(io.BytesIO(base64.b64decode(uri_of(result["image"]).partition(",")[2])))
         self.assertEqual(painted.size, (400, 100))
         self.assertEqual(painted.getpixel((60, 25)), (0, 0, 0))
         self.assertEqual(painted.getpixel((350, 25)), (255, 255, 255))
@@ -203,7 +224,7 @@ class TheJob(unittest.TestCase):
         self.ocr.reading = page(line("ok"), regions=[region("seal", (100, 20, 140, 60))])
         result = jobs.run(self.job(visual=("seal",)))
         self.assertEqual((result["counts"], [f["source"] for f in result["findings"]]), ({"seal": 1}, ["layout"]))
-        painted = Image.open(io.BytesIO(base64.b64decode(result["image"].partition(",")[2])))
+        painted = Image.open(io.BytesIO(base64.b64decode(uri_of(result["image"]).partition(",")[2])))
         self.assertEqual(painted.getpixel((120, 40)), (0, 0, 0))
 
     def test_what_the_reading_left_unsure_is_reported(self):
@@ -213,7 +234,7 @@ class TheJob(unittest.TestCase):
 
     def test_any_image_format_goes_in_and_a_png_comes_out(self):
         result = jobs.run(self.job(url=data_uri(fmt="JPEG", media="image/jpeg")))
-        self.assertTrue(result["image"].startswith("data:image/png;base64,"))
+        self.assertTrue(uri_of(result["image"]).startswith("data:image/png;base64,"))
         self.assertEqual(self.ocr.asked[0]["messages"], "...")
 
     def test_pages_that_are_not_inline_images_are_refused_before_anything_is_read(self):
@@ -274,28 +295,38 @@ class TheEndpoint(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patcher.stop)
 
     async def test_the_answer_is_a_chat_completion_that_holds_one_json_document(self):
-        reply = await worker.chat_completions(Asked())
+        reply = await chat(Asked())
         self.assertEqual((reply["object"], reply["model"]), ("chat.completion", "redact"))
         (choice,) = reply["choices"]
         self.assertEqual(choice["finish_reason"], "stop")
         result = json.loads(choice["message"]["content"])
         self.assertEqual(result["counts"], {"tw_id": 1})
-        self.assertTrue(result["image"].startswith("data:image/png;base64,"))
+        self.assertTrue(uri_of(result["image"]).startswith("data:image/png;base64,"))
 
     async def test_the_options_reach_the_job(self):
-        reply = await worker.chat_completions(Asked(entities=["email"], dry_run=True))
+        reply = await chat(Asked(entities=["email"], dry_run=True))
         result = json.loads(reply["choices"][0]["message"]["content"])
         self.assertEqual((result["findings"], result["image"]), ([], None))
 
     async def refused(self, **fields):
         with self.assertRaises(HTTPException) as caught:
-            await worker.chat_completions(Asked(**fields))
+            await chat(Asked(**fields))
         return caught.exception.status_code
+
+    async def test_an_image_url_with_no_url_is_not_an_image(self):
+        class NoUrl(Asked):
+            def __init__(self):
+                self.body = json.dumps({"model": "redact", "messages": [{"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"detail": "high"}}]}]}).encode()
+
+        with self.assertRaises(HTTPException) as caught:
+            await chat(NoUrl())
+        self.assertEqual(caught.exception.status_code, 400)
 
     async def test_the_model_name_and_streaming(self):
         self.assertEqual(await self.refused(model="pp-ocr"), 404)
         self.assertEqual(await self.refused(stream=True), 400)
-        reply = await worker.chat_completions(Asked(model="openai/redact"))
+        reply = await chat(Asked(model="openai/redact"))
         self.assertEqual(reply["model"], "redact")
 
     async def test_a_body_that_is_not_a_request(self):
@@ -304,20 +335,20 @@ class TheEndpoint(unittest.IsolatedAsyncioTestCase):
                 self.body = b'{"model": "redact"}'
 
         with self.assertRaises(HTTPException) as caught:
-            await worker.chat_completions(Garbage())
+            await chat(Garbage())
         self.assertEqual(caught.exception.status_code, 422)
 
     async def test_a_full_lane_answers_at_once_and_reads_nothing(self):
         worker.state["lane"] = lane = Lane(1, 0)
         with lane.admit(), self.assertRaises(Overloaded):  # its one place is taken
-            await worker.chat_completions(Asked())
+            await chat(Asked())
         self.assertEqual(self.ocr.asked, [])
 
     async def test_a_refusal_of_a_job_reaches_the_caller_in_the_openai_error_shape(self):
-        reply = worker.rejected(None, Rejected(400, "cannot decode image: x"))
+        reply = worker.rejected(cast(Request, None), Rejected(400, "cannot decode image: x"))
         self.assertEqual(reply.status_code, 400)
-        self.assertEqual(json.loads(reply.body)["error"]["type"], "invalid_request_error")
-        busy = worker.rejected(None, Rejected(503, "later"))
+        self.assertEqual(json.loads(bytes(reply.body))["error"]["type"], "invalid_request_error")
+        busy = worker.rejected(cast(Request, None), Rejected(503, "later"))
         self.assertEqual((busy.status_code, busy.headers["retry-after"]), (503, "5"))
 
     async def test_health_says_whether_the_workers_run(self):
@@ -329,7 +360,7 @@ class TheEndpoint(unittest.IsolatedAsyncioTestCase):
                 return self._state
 
         for pool, status in (("ready", 200), ("loading", 200), ("failed", 503)):
-            worker.state["pool"] = Pool(pool)
+            worker.state["pool"] = cast(worker.Runner, Pool(pool))
             self.assertEqual((await worker.health()).status_code, status)
 
     def test_the_only_model_is_listed(self):

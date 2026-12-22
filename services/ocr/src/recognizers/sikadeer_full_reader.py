@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -40,7 +41,7 @@ class SikaDeerFullReader:
         """Third reader for disputed line crops; crops of the same size share a batch.
         "" where the decoder ran into its limit or looped."""
         with self._precision():
-            results = llm_read(self.model, [np.ascontiguousarray(crop) for crop in crops], "text")
+            results = cast("list[tuple[str, dict[str, Any]]]", llm_read(self.model, [np.ascontiguousarray(crop) for crop in crops], "text"))
         return [text.strip() if info["stop"] == "eos" else "" for text, info in results]
 
     def read(self, image: np.ndarray, task: str = "text") -> dict:
@@ -49,7 +50,7 @@ class SikaDeerFullReader:
             if task == "text":
                 # not read(task="text"): on white paper it re-checks line by line and splits widely
                 # spaced handwriting into single characters
-                text, info = llm_read(self.model, [image], "text")[0]
+                text, info = cast("list[tuple[str, dict[str, Any]]]", llm_read(self.model, [image], "text"))[0]
                 return {"text": text, "stop": info["stop"]}
             result = read(self.model, self.charset, image, task=task)
         output = {"text": result.get("marked") or result["text"], "stop": result["stop"]}

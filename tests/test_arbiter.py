@@ -2,6 +2,7 @@ import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
+from typing import Any, cast
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
 
@@ -10,7 +11,7 @@ from pipeline.arbiter import (AGREED, RESOLVED, REVIEW, Arbitrator, align, apply
 from recognizers.base import LineRead, frames_to_text  # noqa: E402
 
 OPTIONS = SimpleNamespace(accept_confidence=0.9, margin=0.2, dictionary_weight=0.2)
-arbitrate = Arbitrator(OPTIONS, frozenset("重量公斤車號已己清運"))
+arbitrate = Arbitrator(cast("Any", OPTIONS), frozenset("重量公斤車號已己清運"))
 
 
 def line(text, confidence=0.99, **at):

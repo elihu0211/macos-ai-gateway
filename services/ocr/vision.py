@@ -6,17 +6,22 @@ four recognise about three times as many pages as one.
 import base64
 import binascii
 import contextlib
+import importlib
 import io
 import os
 
-import objc
-import Quartz
-import Vision
-from Foundation import NSData
+from typing import Any
+
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from aigw.queueing import Rejected
 from pipeline.layout import reading_order
+
+# PyObjC has no types: its modules are `Any`, and everything that comes out of them is checked where it is used
+objc: Any = importlib.import_module("objc")
+Quartz: Any = importlib.import_module("Quartz")
+Vision: Any = importlib.import_module("Vision")
+NSData: Any = importlib.import_module("Foundation").NSData
 
 LANGUAGES = os.environ.get("OCR_LANGUAGES", "zh-Hant,en-US").split(",")
 MAX_PIXELS = int(os.environ.get("OCR_MAX_MEGAPIXELS") or 50) * 1_000_000

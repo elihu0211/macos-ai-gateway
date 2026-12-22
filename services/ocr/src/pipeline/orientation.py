@@ -11,7 +11,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from pipeline.detector import MEAN, STD, cpu_session
+from pipeline.detector import MEAN, STD, cpu_session, infer
 
 PAGE_ANGLES = (0, 90, 180, 270)  # counterclockwise turns that bring the page upright
 # fewer text boxes than this is not a page: on a lone line or column the classifier is often sure and wrong
@@ -31,7 +31,7 @@ class Orientation:
                            interpolation=cv2.INTER_AREA)
         top, left = (small.shape[0] - 224) // 2, (small.shape[1] - 224) // 2
         pixels = (small[top:top + 224, left:left + 224].astype(np.float32) / 255 - MEAN) / STD
-        scores = self.session.run(None, {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]})[0][0]
+        scores = infer(self.session, {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]})[0][0]
         best = int(scores.argmax())
         turn = PAGE_ANGLES[best] if scores[best] >= self.confidence else 0
         if turn and len(self.detector(np.ascontiguousarray(np.rot90(image, turn // 90)))) < PAGE_LINES:

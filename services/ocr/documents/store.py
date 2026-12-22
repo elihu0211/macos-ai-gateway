@@ -2,11 +2,12 @@
 
 One process owns the database. Every lookup made on behalf of a caller takes the owner, so one caller
 can never reach another caller's job. Uploaded files are removed as soon as a job ends; the results
-stay until the job expires.
+stay until the job expires. A file the disk refuses to delete is reported, and tried again at every sweep.
 """
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import shutil
 import sqlite3
@@ -19,6 +20,8 @@ QUEUED, PROCESSING, COMPLETED, FAILED = "queued", "processing", "completed", "fa
 PENDING = "pending"
 ACTIVE = (QUEUED, PROCESSING)
 MAX_ATTEMPTS = 3
+
+log = logging.getLogger("uvicorn.error")
 
 SCHEMA = """
 pragma journal_mode = wal;
@@ -47,6 +50,10 @@ class IdempotencyConflict(Exception):
     """The same Idempotency-Key came with a different request."""
 
 
+class NotDeleted(Exception):
+    """The uploaded file is still on the disk. The sweep tries again, and so does another delete."""
+
+
 class Store:
     def __init__(self, folder: Path, ttl: float, clock: Callable[[], float] = time.time):
         self.folder, self.ttl, self.clock = Path(folder), ttl, clock
@@ -73,6 +80,13 @@ class Store:
         rows = self._all(sql, *values)
         return rows[0] if rows else None
 
+    def _total(self, sql: str, *values) -> dict:
+        """The one row of a query that always gives one, such as an aggregate."""
+        row = self._one(sql, *values)
+        if row is None:
+            raise RuntimeError("an aggregate query gave no row")
+        return row
+
     # what callers see
 
     def get(self, job_id: str, owner: str) -> dict | None:
@@ -89,8 +103,8 @@ class Store:
         """Jobs not finished yet, of one owner or of everybody."""
         sql = "select count(*) as n from jobs where status in ('queued', 'processing') and expires > ?"
         if owner is None:
-            return self._one(sql, self.clock())["n"]
-        return self._one(sql + " and owner = ?", self.clock(), owner)["n"]
+            return self._total(sql, self.clock())["n"]
+        return self._total(sql + " and owner = ?", self.clock(), owner)["n"]
 
     def replay(self, owner: str, key: str, fingerprint: str) -> dict | None:
         """The job an earlier request with this Idempotency-Key created."""
@@ -125,22 +139,53 @@ class Store:
                     " values (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job_id, owner, lane, model, task, dpi, filename, media_type, size, fingerprint,
                      idempotency_key, now, now, now + self.ttl))
-            return self.get(job_id, owner), True
+            created = self.get(job_id, owner)
+            if created is None:
+                raise RuntimeError("the job that was just inserted is gone")
+            return created, True
 
     def delete(self, job_id: str, owner: str) -> bool:
+        """False when the caller has no such job. NotDeleted when its file could not be removed."""
         with self.lock:
-            if not self.get(job_id, owner):
+            # not get(): a job whose file could not be deleted has expired, and is found here to try again
+            if not self._one("select id from jobs where id = ? and owner = ?", job_id, owner):
                 return False
-            self._remove(job_id)
+            if not self._remove(job_id):
+                raise NotDeleted
             return True
 
-    def _remove(self, job_id: str) -> None:
+    def _remove(self, job_id: str) -> bool:
+        """Results first, then the file, and the row only once the file is gone: it is what expire() finds."""
         with self.lock:
             with self.db:
-                self.db.execute("delete from jobs where id = ?", (job_id,))
+                self.db.execute("delete from pages where job_id = ?", (job_id,))
+                self.db.execute("update jobs set expires = 0, idempotency_key = null where id = ?", (job_id,))
+            gone = self._discard(job_id)
+            if gone:
+                with self.db:
+                    self.db.execute("delete from jobs where id = ?", (job_id,))
             # the write-ahead log still holds the deleted rows until it is truncated
             self.db.execute("pragma wal_checkpoint(truncate)")
-        shutil.rmtree(self.files / job_id, ignore_errors=True)
+        return gone
+
+    def _discard(self, job_id: str) -> bool:
+        """Delete the uploaded file; False when the disk refuses."""
+        try:
+            shutil.rmtree(self.files / job_id)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.error("the file of document %s could not be deleted: %s", job_id, error.strerror)
+            return False
+        return True
+
+    def _discard_unneeded(self) -> None:
+        """Files of no unfinished job: strays of a crash, and what could not be deleted when its job ended."""
+        with self.lock:
+            needed = {row["id"] for row in self._all("select id from jobs where status in ('queued', 'processing')")}
+            for folder in self.files.iterdir():
+                if folder.is_dir() and folder.name not in needed:
+                    self._discard(folder.name)
 
     # what the scheduler does
 
@@ -225,7 +270,7 @@ class Store:
                                 " where job_id = ? and number = ? and status = 'processing'", (job_id, number))
 
     def _settle(self, job_id: str) -> None:
-        counts = self._one(
+        counts = self._total(
             "select sum(status in ('pending', 'processing')) as open, sum(status = 'failed') as failed"
             " from pages where job_id = ?", job_id)
         if counts["open"] == 0:
@@ -238,17 +283,14 @@ class Store:
         now = self.clock()
         self.db.execute("update jobs set status = ?, error = ?, updated = ?, expires = ? where id = ?",
                         (status, error, now, now + self.ttl, job_id))
-        shutil.rmtree(self.files / job_id, ignore_errors=True)
+        self._discard(job_id)
 
     def recover(self) -> None:
         """After a restart: whatever was in progress is waiting again, and stray files are removed."""
         with self.lock, self.db:
             self.db.execute("update pages set status = 'pending' where status = 'processing'")
             self.db.execute("update jobs set status = 'queued' where status = 'processing' and pages is null")
-            known = {row["id"] for row in self._all("select id from jobs where status in ('queued', 'processing')")}
-        for folder in self.files.iterdir():
-            if folder.name not in known:
-                shutil.rmtree(folder, ignore_errors=True)
+        self._discard_unneeded()
         for leftover in self.incoming.iterdir():
             leftover.unlink(missing_ok=True)
 
@@ -256,4 +298,5 @@ class Store:
         expired = [row["id"] for row in self._all("select id from jobs where expires <= ?", self.clock())]
         for job_id in expired:
             self._remove(job_id)
+        self._discard_unneeded()
         return expired

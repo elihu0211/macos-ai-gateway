@@ -182,7 +182,7 @@ The gateway listens on loopback only. Skip this step if every caller runs on the
 | | Caddy (bundled) | Cloudflare Tunnel |
 | :--- | :--- | :--- |
 | Reach | LAN or VPN | Internet, no open ports |
-| Certificate | Caddy's own authority; callers must trust its root | Public, nothing to install |
+| Certificate | Caddy's own authority; the calling program is given its root | Public, nothing to install |
 | Path of the data | Stays on your network | Passes through Cloudflare and is decrypted there |
 | Limits | Your own (32 MB) | 100 MB upload on Free and Pro, 125 s to answer ([Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), checked 2026-12) |
 
@@ -202,11 +202,39 @@ mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOS
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-Copy `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` to each caller and trust it there. Callers use `https://<name>.local/v1`. Check from the server:
+Check from the server:
 
 ```bash
 curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
 ```
+
+#### Hand out the root certificate
+
+Callers use `https://<name>.local/v1` and recognise this server by Caddy's root certificate. The root is no secret, but nobody may swap it on the way, so the file and its fingerprint travel by **different channels**:
+
+1. Read the fingerprint on the server:
+
+```bash
+openssl x509 -in "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" -noout -fingerprint -sha256
+```
+
+2. Give `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` to the caller in any way you like. `root.key` in the same folder is the private key: never hand it out.
+3. Give the fingerprint separately: in the contract or handover document, in person, or read out over a phone number you already knew. In the same e-mail as the file it proves nothing, because whoever can swap the file can swap the fingerprint.
+4. The caller computes it from the file received, and uses the file only if everything after the equals sign is identical:
+
+```bash
+openssl x509 -in root.crt -noout -fingerprint -sha256
+```
+
+5. Give the file to the **program**, not to the system's trust store: `ca_file="root.crt"` in the [Python client](../../clients/python/README.md), `SSL_CERT_FILE=root.crt` for the OpenAI SDK.
+
+A program that trusts only this root cannot be fooled by a corporate firewall that inspects TLS: the connection fails and nothing leaks. Ask their IT to exclude this host from decryption. In the system's trust store that protection is gone, because the company's own root is there too; and whoever obtains `root.key` could pose as any website to that computer.
+
+The `curl` that ships with macOS accepts certificates the system trusts even with `--cacert` (checked 2026-12), so the `curl` above shows that the server answers, not that nobody inspects the connection.
+
+The root is valid for 10 years, so it is compared once. The server certificate lasts 12 hours and gets a new key at every renewal: do not compare that one.
+
+#### Limits and open paths
 
 Document uploads have their own size limit (51 MB). A key needs extra access for the [Documents API](documents-api.md).
 
@@ -225,6 +253,8 @@ cd ~/macos-ai-gateway && scripts/service.sh restart
 ```
 
 Callers use `https://your-hostname/v1`. Give every caller its own key with a rate limit: the endpoint is now reachable by anyone.
+
+Cloudflare opens the TLS connection and can see files, keys and results. Documents that no third party may see go over a VPN to Caddy instead, where TLS ends on this Mac.
 
 ## 11. Acceptance
 

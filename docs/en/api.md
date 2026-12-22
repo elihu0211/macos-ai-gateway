@@ -148,7 +148,7 @@ for line in json.loads(reply.choices[0].message.content)["lines"]:
     print(line["bbox"], line["confidence"], line["text"])
 ```
 
-`max_retries` lets the SDK back off and retry on 429. A page can take minutes including queueing, so allow a long `timeout`. With the bundled Caddy, point the client at its root certificate: `SSL_CERT_FILE=root.crt python your_app.py`.
+`max_retries` lets the SDK back off and retry on 429. A page can take minutes including queueing, so allow a long `timeout`. With the bundled Caddy, [compare the fingerprint of its root certificate](deploy-server.md#hand-out-the-root-certificate), then give it to the program: `SSL_CERT_FILE=root.crt python your_app.py`.
 
 ### PDF
 
