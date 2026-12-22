@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/deploy-server.md)
 
-Take an Apple Silicon Mac from a fresh install to serving requests. You need an administrator account, a network and a Hugging Face account (skip step 6 if you only use `apple-vision`). See [Architecture](architecture.md) for how the parts fit, and [Troubleshooting](troubleshooting.md) when something fails.
+Take an Apple Silicon Mac from a fresh install to serving requests. You need an administrator account, a network, a Hugging Face account (skip step 6 if you only use `apple-vision` and `pp-ocr`) and, to be safe, 10 GB of free disk or more (about 3 GB of weights, plus the Python environments and database backups). See [Architecture](architecture.md) for how the parts fit and [how much memory they take](architecture.md#memory-size-for-the-peak), and [Troubleshooting](troubleshooting.md) when something fails.
 
 Commands run in zsh, the macOS default. Everything except steps 1 and 2 works over SSH.
 
@@ -141,7 +141,7 @@ Then look at the jobs:
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr` and `gateway` should be `running`, the OCR health should show `"status":"ok"` with `fast`, `dual` and `full` all `ready`, and readiness `healthy`; `backup` not running is normal. `full` as `absent` means the full weights are missing: `hybrid-ocr` still works and only marks disputed lines.
+`ocr`, `redact` and `gateway` should be `running`, the health of both `ocr` and `redact` should show `"status":"ok"`, the OCR's `fast`, `dual` and `full` should all be `ready`, and readiness `healthy`; `backup` not running is normal. `full` as `absent` means the full weights are missing: `hybrid-ocr` still works and only marks disputed lines.
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
@@ -165,15 +165,33 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 Under **Virtual Keys**, create one key per caller with its models, budget, rate limit and expiry. A key without limits gets [the defaults](configuration.md#gateway-and-access): 16 requests at a time, 600 a minute. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
 
-## 9. Send a test image
+## 9. Try the three kinds of call
+
+Make one more key for this test. It can use every model and the [documents API](documents-api.md). An alias can be used once, so delete the old key in the Admin UI before running this again:
 
 ```bash
-cd ~/macos-ai-gateway && read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
+cd ~/macos-ai-gateway && OCR_API_KEY="$(scripts/documents-key.sh new acceptance)" && export OCR_API_KEY
 ```
 
+Read one image; the text on the sample is printed:
+
 ```bash
-uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
+cd ~/macos-ai-gateway && uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
 ```
+
+Send the same image through the documents API (upload, wait, delete); the result is printed:
+
+```bash
+cd ~/macos-ai-gateway && python3 services/ocr/examples/documents.py samples/hello.png
+```
+
+De-identify it: one line of JSON is printed and `/tmp/redacted.png` is written. The sample has no personal data, so `found` is empty:
+
+```bash
+cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
+```
+
+Without the SikaDeer weights, give `client.py` the model `pp-ocr` and add `--model pp-ocr` to `documents.py`. When you are done, delete `acceptance` under **Virtual Keys** in the Admin UI.
 
 ## 10. Let other machines in
 
@@ -295,6 +313,8 @@ mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOC
 cd ~/macos-ai-gateway && scripts/service.sh restart
 ```
 
+Do not set LiteLLM's `PROXY_BASE_URL` in `settings.env`: with it, signing in to the Admin UI over an SSH tunnel sends you to the public address.
+
 Callers use `https://your-hostname/v1`. Give every caller its own key with a rate limit: the endpoint is now reachable by anyone.
 
 Cloudflare opens the TLS connection and can see files, keys and results. Documents that no third party may see go over a VPN to Caddy instead, where TLS ends on this Mac.
@@ -304,6 +324,7 @@ Cloudflare opens the TLS connection and can see files, keys and results. Documen
 | Check | Passes when |
 | :--- | :--- |
 | Reboot and recover as chosen in step 2 | `scripts/service.sh status` shows every service `running` |
+| The three calls of step 9 | Both readings print text, and de-identification writes an image |
 | `scripts/backup.sh` | It prints the backup file path |
 | Run the models on your real documents | The error rate is acceptable (the [evaluation](ocr-evaluation.md) numbers do not represent your documents) |
 | A call from another machine, if step 10 applies | It succeeds over `https://`, and `/ui` is refused |

@@ -141,7 +141,14 @@ The automated tests cover queueing, arbitration, the Documents API, de-identific
 
 ## Upgrade LiteLLM
 
-1.82.7, 1.82.8 and 1.107.0 are [malicious releases](https://github.com/advisories/GHSA-92x9-889m-jgmw). Read the [security advisories](https://github.com/BerriAI/litellm/security/advisories) (checked 2026-12), change the version in `gateway/pyproject.toml`, then relock:
+1.82.7, 1.82.8 and 1.107.0 are [malicious releases](https://github.com/advisories/GHSA-92x9-889m-jgmw). Two critical advisories of 2026-12 also rule out these versions (checked 2026-12):
+
+| Versions | Vulnerability |
+| :--- | :--- |
+| Below 1.108.33, 1.109.0–1.112.8, 1.113.0–1.113.6, 1.114.0 | [Any virtual key can read the gateway's credentials](https://github.com/BerriAI/litellm/security/advisories/GHSA-6g5v-v6mm-qqfv) |
+| Below 1.108.21, 1.109.0–1.111.0 | [`proxy_admin` can be taken without any key](https://github.com/BerriAI/litellm/security/advisories/GHSA-pr9m-xfj5-j534) |
+
+The list changes, so read the [security advisories](https://github.com/BerriAI/litellm/security/advisories) before picking a version. Change it in `gateway/pyproject.toml`, then relock:
 
 ```bash
 uv lock --project gateway
