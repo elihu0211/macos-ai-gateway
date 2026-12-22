@@ -4,6 +4,9 @@ The PDF that comes out is made of the painted pictures alone. The text layer of 
 annotations, attachments and document information are not in it, so nothing hides under a black box and nothing
 else is carried over either. Pages are built one at a time and merged at the end, so a long document is never
 held as decoded pictures all at once.
+
+The PDF of the caller is parsed in a sandboxed process of its own (aigw/pdf.py); only pictures painted here are
+turned into a PDF in this one.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pypdfium2
+from aigw import pdf as sandbox
 from PIL import Image
 
 
@@ -37,35 +41,33 @@ def open_pages(raw: bytes, dpi: int, max_pages: int, max_pixels: int):
     would be refused is refused before any of it is read. A page that is too large is refused, not shrunk:
     the pictures and the PDF built from them must keep the size of the pages."""
     try:
-        document = pypdfium2.PdfDocument(raw)
-    except pypdfium2.PdfiumError as error:
+        document = sandbox.Document(raw, max_pixels=max_pixels)
+    except sandbox.Unreadable as error:
         raise PdfRefused(400, "cannot open the PDF: it is damaged or needs a password") from error
-    try:
-        count = len(document)
+    with document:
+        count = document.count
         if count == 0:
             raise PdfRefused(400, "the PDF has no pages")
         if count > max_pages:
             raise PdfRefused(413, f"the PDF has {count} pages; the limit is {max_pages}")
         scale = dpi / 72
         for number in range(count):
-            # in points, 72 to the inch; document[number].get_size() would unpack the whole content of the page first,
-            # and a file of 1 KB can unpack to hundreds of megabytes
-            width, height = document.get_page_size(number)
+            try:
+                width, height = document.size(number)  # in points, 72 to the inch
+            except sandbox.Unreadable as error:
+                raise PdfRefused(400, f"cannot read page {number + 1} of the PDF") from error
             if math.ceil(width * scale) * math.ceil(height * scale) > max_pixels:
                 raise PdfRefused(413, f"page {number + 1} is larger than {max_pixels // 1_000_000} megapixels "
                                       f"at {dpi} dpi")
-        document.init_forms()  # without this the filled-in fields of a PDF form are not drawn
 
         def render() -> Iterator[Image.Image]:
             for number in range(count):
                 try:
-                    yield document[number].render(scale=scale).to_pil().convert("RGB")
-                except pypdfium2.PdfiumError as error:
+                    yield document.render(number, scale)
+                except sandbox.Unreadable as error:
                     raise PdfRefused(400, f"cannot render page {number + 1} of the PDF") from error
 
         yield count, render()
-    finally:
-        document.close()
 
 
 def page_pdf(image: Image.Image, dpi: int) -> bytes:

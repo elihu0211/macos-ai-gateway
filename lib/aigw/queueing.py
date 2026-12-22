@@ -46,7 +46,9 @@ class Rejected(Exception):
 
 
 class WorkerFailed(Exception):
-    """A worker process hung, exited or took too much memory. It has been replaced, so the request can be retried."""
+    """A worker process hung, exited or took too much memory. It has been replaced, so the request can be retried.
+
+    A job raises it, or a kind of it, when a process it started itself did: the worker stays then."""
 
 
 class _TooLarge(Exception):
@@ -377,7 +379,7 @@ class WorkerPool:
                 self._replace(index)
                 self._fail(jobs, WorkerFailed(f"worker process {reason} and was restarted, please retry"))
             except Exception as error:  # the job itself failed; the process is still usable
-                if not isinstance(error, Rejected):
+                if not isinstance(error, (Rejected, WorkerFailed)):
                     kind = type(error).__name__
                     log.error("job failed: %s at %s", kind, _where(error))
                     error = JobFailed(kind)

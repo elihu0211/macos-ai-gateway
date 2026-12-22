@@ -17,7 +17,7 @@ For security teams, legal and audit staff, and architects. Each question gets it
 | [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the proxy has no rate limit |
 | [10. Memory](#10-does-memory-run-out-when-many-people-upload-large-files) | Partly | Not with ordinary scans; it may when every limit is reached at once |
 | [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes, except two columns | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
-| [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Partly | Scripts never run, and a crash or too much memory costs one job; there is no sandbox |
+| [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Yes | Scripts never run; a PDF is parsed in a sandboxed process, and too much time or memory costs one job |
 
 ## Transport
 
@@ -145,6 +145,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | Unfinished documents | 10 per caller, 100 in total | `DOCUMENTS_MAX_ACTIVE_JOBS`, `DOCUMENTS_MAX_QUEUED_JOBS` |
 | Time of one job | OCR 300 s, de-identification 900 s | `OCR_JOB_TIMEOUT`, `REDACT_JOB_TIMEOUT` |
 | Memory of one worker process | fast and de-identification 4 GB, dual 5 GB, the full model 14 GB; fast and dual double with CoreML on | `OCR_FAST_MAX_MEMORY_MB` and so on |
+| Memory of the PDF parser | 1.5 GB, on top of the worker's; one beside each worker that has a PDF | `PDF_MAX_MEMORY_MB` |
 
 - Pixels, requests at a time and the content of a PDF decide how much memory is needed, not the size of the file.
 - A process over its limit is replaced and the request gets a 503. This contains one bad page; it does not lower what all processes take together.
@@ -170,7 +171,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 
 ### 12. What protects against a hostile PDF
 
-**Embedded scripts never run, and a parser that crashes, hangs or takes too much memory costs only that one job. But there is no sandbox, so a PDF made to exhaust resources can still slow the service down.**
+**Embedded scripts never run. A PDF is parsed in a sandboxed process of its own: a parser that is broken into cannot read other files, write or connect, and one that takes too much time or memory is ended and costs only that job.**
 
 | Defence | State |
 | :--- | :--- |
@@ -178,23 +179,25 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | Fetching outside addresses | Never: only what is in the request is read |
 | Image formats | PNG, JPEG, TIFF, WebP and BMP only |
 | Number and size of pages | Checked before a page is rendered |
-| Crashes and hangs | Parsed in a separate process, which is replaced when it breaks; after two such pages in a row the rest of the document is not read |
-| Memory limit | Checked every 0.1 seconds while a job runs; a process over it is replaced |
+| Sandbox | Each PDF has its own parser process in a macOS sandbox that denies everything by default: it reads system files, fonts, its own Python and that one upload, writes nothing, has no network, starts no program, reaches no other process and gets none of the environment of the service |
+| Time and memory | A page that takes more than 30 s, or a parser over 1.5 GB (looked at every 0.05 s), ends the parser and gives a 503; `PDF_TIMEOUT`, `PDF_MAX_MEMORY_MB` |
+| Bad pages in a row | After two pages in a row that break the parser or the worker, the rest of the document is not read |
 | Output of de-identification | The PDF is rebuilt from pixels, without scripts, attachments or text of the original |
-| Sandbox | **Not done** |
 
-Checking the structure does not catch every decompression bomb; limiting resources does. Only holders of a valid key can send files, so issue keys per person and set rate limits.
+- **Images have no sandbox.** Pillow decodes PNG, JPEG and the rest in the worker process; the list of formats, the pixel limit and the memory limit of the worker are what holds there.
+- The sandbox is entered with `sandbox_init`. Apple calls it deprecated, and offers a program no other way to close itself in; where it fails, no PDF is parsed.
+- The cost: about 0.06 s more for each page of an OCR document (measured here in 2026-12: an A4 page at 200 dpi took 70 ms to render instead of 10).
+- A heavy file that stays within the limits still occupies a worker. Checking the structure does not catch every decompression bomb; limiting resources does. Only holders of a valid key can send files, so issue keys per person and set rate limits.
 
 ## Not done yet
 
 | Order | Item | Questions | Effort |
 | :--- | :--- | :--- | :--- |
 | 1 | A dedicated service account, tested | 7 | Medium |
-| 2 | Render PDFs in a sandboxed process of their own | 12 | Large |
-| 3 | Reading order of two columns; one measurement with real documents | 11 | Medium |
-| 4 | Deletion records | 5 | Medium |
-| 5 | Mutual TLS (optional) | 1 | Medium |
-| 6 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
+| 2 | Reading order of two columns; one measurement with real documents | 11 | Medium |
+| 3 | Deletion records | 5 | Medium |
+| 4 | Mutual TLS (optional) | 1 | Medium |
+| 5 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
 
 ## What to tell customers
 

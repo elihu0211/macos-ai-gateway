@@ -27,6 +27,13 @@
   ],
   "executionEnvironments": [
     {
+      "root": "lib",
+      "extraPaths": [
+        "lib",
+        "services/redact/.venv/lib/python3.13/site-packages"
+      ]
+    },
+    {
       "root": "services/redact",
       "extraPaths": [
         "services/redact/src",

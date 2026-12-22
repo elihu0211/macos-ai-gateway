@@ -86,6 +86,15 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |
 | `REDACT_RULES_FILE` | None | A TOML file of rules added to the built-in ones (`services/redact/src/redaction/rules.toml` shows the shape). Read when the service starts; a rule that cannot be used stops it, naming the file and the rule |
 
+### PDF parsing
+
+Each PDF, in the OCR service and in de-identification, is parsed in a [sandboxed process of its own](security.md).
+
+| Name | Default | Effect |
+| :--- | :--- | :--- |
+| `PDF_TIMEOUT` | 30 | Seconds the parser may take for one page; then it is ended and the page gets a 503 |
+| `PDF_MAX_MEMORY_MB` | 1536 | Memory the parser may take, on top of what its worker takes; above it the same. 0 is no limit |
+
 ### Documents API
 
 See the [Documents API](documents-api.md).
