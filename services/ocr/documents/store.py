@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from documents.records import statement
@@ -37,7 +37,7 @@ create table if not exists jobs (
   filename text not null, media_type text not null, bytes integer not null, fingerprint text not null,
   pages integer, splits integer not null default 0, error text, idempotency_key text,
   created real not null, updated real not null, expires real not null,
-  sha256 text, file_deleted real, results_deleted real, delete_reason text,
+  sha256 text, file_deleted real, results_deleted real, delete_reason text, page_selection text,
   unique (owner, idempotency_key)
 );
 create table if not exists pages (
@@ -52,7 +52,8 @@ create table if not exists deletions (
 );
 """
 # columns a database made by an earlier version lacks; an earlier version ignores them, so it can be gone back to
-ADDED = {"sha256": "text", "file_deleted": "real", "results_deleted": "real", "delete_reason": "text"}
+ADDED = {"sha256": "text", "file_deleted": "real", "results_deleted": "real", "delete_reason": "text",
+         "page_selection": "text"}
 
 
 class IdempotencyConflict(Exception):
@@ -141,7 +142,7 @@ class Store:
 
     def create(self, owner: str, upload: Path, *, lane: str, model: str, task: str, dpi: int, filename: str,
                media_type: str, size: int, sha256: str, fingerprint: str,
-               idempotency_key: str | None) -> tuple[dict, bool]:
+               idempotency_key: str | None, page_selection: str | None = None) -> tuple[dict, bool]:
         """Takes over the uploaded file. Returns (job, created); created is False for a replay."""
         with self.lock:
             if idempotency_key:
@@ -161,10 +162,10 @@ class Store:
             with self.db:
                 self.db.execute(
                     "insert into jobs (id, owner, status, lane, model, task, dpi, filename, media_type, bytes,"
-                    " sha256, fingerprint, idempotency_key, created, updated, expires)"
-                    " values (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " sha256, fingerprint, idempotency_key, created, updated, expires, page_selection)"
+                    " values (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job_id, owner, lane, model, task, dpi, filename, media_type, size, sha256, fingerprint,
-                     idempotency_key, now, now, now + self.ttl))
+                     idempotency_key, now, now, now + self.ttl, page_selection))
             created = self.get(job_id, owner)
             if created is None:
                 raise RuntimeError("the job that was just inserted is gone")
@@ -266,14 +267,16 @@ class Store:
                             " where job_id = ? and number = ?", (now, row["id"], number))
             return "page", row, number
 
-    def set_pages(self, job_id: str, count: int) -> None:
+    def set_pages(self, job_id: str, pages: int | Sequence[int]) -> None:
+        """`pages`: how many, from 1, or the numbers of those the caller chose."""
+        numbers = range(1, pages + 1) if isinstance(pages, int) else pages
         with self.lock, self.db:
             if not self._one("select id from jobs where id = ?", job_id):
                 return
             now = self.clock()
             self.db.executemany("insert or ignore into pages (job_id, number, status, updated) values (?, ?, 'pending', ?)",
-                                [(job_id, number, now) for number in range(1, count + 1)])
-            self.db.execute("update jobs set pages = ?, updated = ? where id = ?", (count, now, job_id))
+                                [(job_id, number, now) for number in numbers])
+            self.db.execute("update jobs set pages = ?, updated = ? where id = ?", (len(numbers), now, job_id))
 
     def page_done(self, job_id: str, number: int, result: dict) -> None:
         with self.lock, self.db:

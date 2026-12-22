@@ -2,13 +2,13 @@
 
 [English](../en/document-format.md) · **繁體中文**
 
-給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**目前實作到哪裡：** 兩個服務的 `POST /v1/ocr` 與 `POST /v1/redact` 直接回這個結構（單張影像；`redact` 也收 PDF）。閘道還沒開這兩條路徑，其他部分仍是提案。
+給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**目前實作到哪裡：** 兩個服務的 `POST /v1/ocr` 與 `POST /v1/redact`，以及文件 API 的 `format=document.v1`，都回這個結構。閘道還沒開 `/v1/ocr` 與 `/v1/redact`，`writing` 與偵測分數仍是提案。
 
 ## 目標
 
 - 呼叫端只寫一次解析程式，單張影像、整份文件與去識別化都適用。
 - 版面、座標、爭議與失敗是資料欄位，不用從字串裡剖析。
-- 不破壞現有呼叫端：不指定 `schema` 時，回應和現在一樣。
+- 不破壞現有呼叫端：用新的路徑或 `format` 才拿到這個結構，原有端點的回應不變。
 
 ## 怎麼要求
 
@@ -17,7 +17,7 @@
 | `POST /v1/ocr` | OCR，`127.0.0.1:8001` | 已實作 |
 | `POST /v1/redact` | 去識別化，`127.0.0.1:8002` | 已實作 |
 | 閘道 `:4000` 的同名路徑 | 要決定金鑰的模型限制與速率限制怎麼套 | 提案 |
-| `GET /v1/documents/{id}/result?format=document.v1` | 文件 API | 提案 |
+| `GET /v1/documents/{id}/result?format=document.v1` | [文件 API](documents-api.md)，經閘道 | 已實作 |
 
 請求是一個 JSON 物件，影像放 `file`（base64 data URI），其餘欄位和 [OCR](api.md#請求) 與[去識別化](redact-api.md#請求)的請求相同：
 
@@ -27,7 +27,23 @@
 
 可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑。
 
-回應本體就是下面的物件。`/v1/chat/completions` 不變。錯誤目前沿用現有格式，下面的固定代碼還沒做。
+兩個端點也收 `multipart/form-data`：`file` 欄位直接選檔，其他欄位同上；`redact` 的 `entities` 與 `visual` 可以重複給，或用逗號分隔。
+
+```bash
+curl -s http://127.0.0.1:8001/v1/ocr -F file=@scan.pdf -F model=pp-ocr -F pages=1-3
+curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phone -F 'fill=#FFFFFF'
+```
+
+`/v1/ocr` 收圖片、PDF 與多頁 TIFF，一次最多讀 `OCR_SYNC_MAX_PAGES`（[5](configuration.md#settingsenv)）頁，每頁一筆 `pages[]`：
+
+| 欄位 | 內容 |
+| :--- | :--- |
+| `pages` | 要讀哪幾頁，例如 `1-3,5`；不給是全部。回應的 `page` 是原檔頁碼，`source.page_count` 是原檔頁數 |
+| `dpi` | PDF 渲染解析度，72 到 300，預設 200 |
+
+超過頁數回 `413`：用 `pages` 分批，或整份交給[文件 API](documents-api.md)。PDF 與 TIFF 在請求期間有一份暫存檔，結束就刪。
+
+回應本體就是下面的物件，欄位定義另有 [JSON Schema](../document.v1.schema.json)。`/v1/chat/completions` 的回應內容不變。
 
 ## 結構
 
@@ -69,7 +85,7 @@
 | :--- | :--- |
 | `schema` | 固定 `document.v1` |
 | `model` | 讀取的引擎，或 `redact` |
-| `id` | 文件工作的 ID；單張影像是 `null` |
+| `id` | 文件工作的 ID；`/v1/ocr` 與 `/v1/redact` 是 `null` |
 | `status` | `completed` 或 `failed`。任一頁失敗是 `failed`，其他頁照常給 |
 | `source` | 原始檔的格式、SHA-256 與頁數 |
 | `pages` | 逐頁結果 |
@@ -127,14 +143,18 @@
            "retryable": true, "retry_after": 2}}
 ```
 
-`code` 是不變的字串，呼叫端依它分支，不比對 `message`。Chat Completions 經閘道時 `Retry-After` 標頭會改名（[API](api.md#錯誤)），所以間隔也放在內容裡。
+`code` 是不變的字串，呼叫端依它分支，不比對 `message`。兩個服務的所有錯誤都是這個格式，`type` 是 `invalid_request_error`（4xx）或 `server_error`（5xx）。間隔同時放在內容與 `Retry-After` 標頭。經閘道的 Chat Completions 只保留自己的[錯誤格式](api.md#錯誤)，拿不到 `code`。
 
 | `code` | 狀態 | `retryable` |
 | :--- | :--- | :--- |
-| `invalid_request`、`unsupported_media` | 400、415、422 | 否 |
+| `invalid_request` | 400、422 | 否 |
+| `unauthenticated`、`permission_denied`、`not_found`、`conflict` | 401、403、404、409 | 否 |
 | `too_large` | 413 | 否 |
+| `unsupported_media` | 415 | 否 |
 | `queue_full` | 429 | 是 |
+| `internal` | 500 | 否 |
 | `unavailable` | 502、503 | 是 |
+| `page_failed` | 文件結果裡讀不成的頁 | 否 |
 
 ## 相容性
 
@@ -156,14 +176,12 @@
 - **webhook：** 需要對外連線，SSE 已經夠用。
 - **詞層階層：** 中文沒有詞界。
 
-## 分階段
+## 尚未做
 
-| 階段 | 內容 | 前提 |
-| :--- | :--- | :--- |
-| 1 | 文件上傳的 `202` 帶 `Retry-After`；固定的錯誤代碼 | 確認閘道轉得出 `error.code` |
-| 2 | OCR 與文件 API 的 `document.v1` 與 JSON Schema；版面區塊要多回 `line_ids` | 確認閘道原樣傳 `schema` |
-| 3 | 文件 API 的 `pages` 選頁；`redact` 改用同一結構 | 拆頁與冪等指紋一起改 |
-| 4 | `writing` 的值、去識別化的偵測分數 | 模型與評測資料 |
+| 項目 | 前提 |
+| :--- | :--- |
+| 閘道 `:4000` 的 `/v1/ocr`、`/v1/redact` | 決定金鑰的模型限制與速率限制怎麼套；確認閘道轉得出 `error.code` |
+| `writing` 的值、去識別化的偵測分數 | 模型與評測資料 |
 
 ## 待決定
 

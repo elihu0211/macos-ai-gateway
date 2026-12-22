@@ -2,13 +2,13 @@
 
 **English** · [繁體中文](../zh-TW/document-format.md)
 
-For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **What is built:** `POST /v1/ocr` and `POST /v1/redact` of the two services answer with this structure (one image; `redact` also takes a PDF). The gateway does not offer these paths yet, and the rest is still a proposal.
+For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **What is built:** `POST /v1/ocr` and `POST /v1/redact` of the two services, and `format=document.v1` of the Documents API, answer with this structure. The gateway does not offer `/v1/ocr` and `/v1/redact` yet; `writing` and detection scores are still a proposal.
 
 ## Goals
 
 - A caller writes one parser for single images, whole documents and de-identification.
 - Layout, coordinates, disputes and failures are data fields, not something to parse out of a string.
-- No existing caller breaks: without `schema`, answers are as they are today.
+- No existing caller breaks: the structure comes from new paths or a new `format`; the existing endpoints answer as before.
 
 ## How to ask for it
 
@@ -17,7 +17,7 @@ For whoever decides on or builds the response format: one result structure for O
 | `POST /v1/ocr` | OCR, `127.0.0.1:8001` | Built |
 | `POST /v1/redact` | De-identification, `127.0.0.1:8002` | Built |
 | The same paths on the gateway, `:4000` | How a key's model and rate limits apply has to be decided | Proposal |
-| `GET /v1/documents/{id}/result?format=document.v1` | Documents API | Proposal |
+| `GET /v1/documents/{id}/result?format=document.v1` | [Documents API](documents-api.md), through the gateway | Built |
 
 The request is one JSON object with the image in `file` (a base64 data URI); the other fields are those of the [OCR](api.md#request) and [de-identification](redact-api.md#request) requests:
 
@@ -27,7 +27,23 @@ The request is one JSON object with the image in `file` (a base64 data URI); the
 
 A collection to import into Postman is in [`docs/postman/`](../postman/local.postman_collection.json); it uses invented data and needs both services running.
 
-The response body is the object below. `/v1/chat/completions` is unchanged. Errors keep today's format; the fixed codes below are not built.
+Both endpoints also take `multipart/form-data`: pick the file in the `file` field, the other fields as above; `entities` and `visual` of `redact` may be repeated or separated by commas.
+
+```bash
+curl -s http://127.0.0.1:8001/v1/ocr -F file=@scan.pdf -F model=pp-ocr -F pages=1-3
+curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phone -F 'fill=#FFFFFF'
+```
+
+`/v1/ocr` takes images, PDFs and multi-page TIFFs, and reads up to `OCR_SYNC_MAX_PAGES` ([5](configuration.md#settingsenv)) pages at once, one entry in `pages[]` each:
+
+| Field | Content |
+| :--- | :--- |
+| `pages` | Which pages to read, for example `1-3,5`; omitted: all. `page` in the answer is the number in the file, `source.page_count` the pages the file has |
+| `dpi` | Resolution a PDF is rendered at, 72 to 300, 200 by default |
+
+More pages get `413`: ask in parts with `pages`, or hand the whole file to the [Documents API](documents-api.md). A PDF or TIFF has a temporary file while the request runs, deleted when it ends.
+
+The response body is the object below; its fields are also given as a [JSON Schema](../document.v1.schema.json). What `/v1/chat/completions` answers does not change.
 
 ## Structure
 
@@ -69,7 +85,7 @@ The response body is the object below. `/v1/chat/completions` is unchanged. Erro
 | :--- | :--- |
 | `schema` | Always `document.v1` |
 | `model` | The engine that read, or `redact` |
-| `id` | The document job's ID; `null` for a single image |
+| `id` | The document job's ID; `null` from `/v1/ocr` and `/v1/redact` |
 | `status` | `completed` or `failed`. One failed page makes it `failed`; the other pages are still given |
 | `source` | Type, SHA-256 and page count of the original file |
 | `pages` | One result per page |
@@ -127,14 +143,18 @@ The response body is the object below. `/v1/chat/completions` is unchanged. Erro
            "retryable": true, "retry_after": 2}}
 ```
 
-`code` is a string that does not change; callers branch on it, not on `message`. On Chat Completions the gateway renames the `Retry-After` header ([API](api.md#errors)), so the interval is in the body too.
+`code` is a string that does not change; callers branch on it, not on `message`. Every error of the two services has this shape, `type` being `invalid_request_error` (4xx) or `server_error` (5xx). The interval is both in the body and in the `Retry-After` header. Chat Completions through the gateway keeps the gateway's own [error shape](api.md#errors), without `code`.
 
 | `code` | Status | `retryable` |
 | :--- | :--- | :--- |
-| `invalid_request`, `unsupported_media` | 400, 415, 422 | No |
+| `invalid_request` | 400, 422 | No |
+| `unauthenticated`, `permission_denied`, `not_found`, `conflict` | 401, 403, 404, 409 | No |
 | `too_large` | 413 | No |
+| `unsupported_media` | 415 | No |
 | `queue_full` | 429 | Yes |
+| `internal` | 500 | No |
 | `unavailable` | 502, 503 | Yes |
+| `page_failed` | A page of a document result that was not read | No |
 
 ## Compatibility
 
@@ -156,14 +176,12 @@ Not taken:
 - **Webhooks:** they need outbound connections, and SSE is enough.
 - **A word level:** Chinese has no word boundaries.
 
-## Stages
+## Not done yet
 
-| Stage | Content | Needs first |
-| :--- | :--- | :--- |
-| 1 | `Retry-After` on the `202` of a document upload; fixed error codes | Checking that the gateway passes `error.code` on |
-| 2 | `document.v1` and its JSON Schema for OCR and the Documents API; layout blocks also have to return `line_ids` | Checking that the gateway passes `schema` unchanged |
-| 3 | A `pages` selection in the Documents API; `redact` moves to the same structure | Page splitting and the idempotency fingerprint change together |
-| 4 | Values for `writing`, detection scores for de-identification | Models and evaluation data |
+| What | Needs first |
+| :--- | :--- |
+| `/v1/ocr` and `/v1/redact` on the gateway, `:4000` | Deciding how a key's model and rate limits apply; checking that the gateway passes `error.code` on |
+| Values for `writing`, detection scores for de-identification | Models and evaluation data |
 
 ## Open questions
 

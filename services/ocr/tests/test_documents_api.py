@@ -77,7 +77,7 @@ class Reader:
     async def read_page(self, job, number):
         await self.release.wait()
         marked = "重量⟦3|8⟧0公斤"
-        return {"text": marked, "review": 1, "lines": [
+        return {"text": marked, "review": 1, "width": 100, "height": 50, "lines": [
             {"text": "重量30公斤", "marked": marked, "status": "review", "bbox": [1, 2, 3, 4]}]}
 
 
@@ -179,7 +179,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
     async def test_retry_after_only_while_unfinished(self):
         self.reader.release.clear()
         _, headers, job = await self.upload()
-        self.assertIsNone(headers["Retry-After"])  # asked of GET only
+        self.assertEqual(headers["Retry-After"], str(api.POLL_AFTER))
         path = f"/v1/documents/{job['id']}"
         seen = set()
         async with asyncio.timeout(10):
@@ -197,6 +197,22 @@ class Api(unittest.IsolatedAsyncioTestCase):
         await self.finished(job["id"])
         _, headers, state = await self.call("GET", f"/v1/documents/{job['id']}")
         self.assertEqual((state["status"], headers["Retry-After"]), ("failed", None))
+
+    async def test_chosen_pages_and_document_v1(self):
+        self.reader.pages = 4
+        _, _, job = await self.upload(pages="2,4")
+        done = await self.finished(job["id"])
+        self.assertEqual([page["page"] for page in done["page_status"]], [2, 4])
+        self.assertEqual(done["pages"]["total"], 2)
+        _, _, out = await self.call("GET", f"/v1/documents/{job['id']}/result?format=document.v1")
+        self.assertEqual((out["schema"], out["id"], [page["page"] for page in out["pages"]]),
+                         ("document.v1", job["id"], [2, 4]))
+
+    async def test_a_bad_page_selection(self):
+        status, _, body = await self.upload(pages="3-1")
+        self.assertEqual((status, body["error"]["code"]), (400, "invalid_request"))
+        _, _, job = await self.upload(pages="9")  # the file has 2
+        self.assertEqual((await self.finished(job["id"]))["status"], "failed")
 
     async def test_events_replay_and_end(self):
         self.reader.release.clear()

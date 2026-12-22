@@ -11,7 +11,7 @@
 | `POST /v1/documents` | 上傳，回 `202` 與工作 ID |
 | `GET /v1/documents/{id}` | 進度與各頁狀態 |
 | `GET /v1/documents/{id}/events` | 以 SSE 推送進度 |
-| `GET /v1/documents/{id}/result` | 取結果，`format=json`、`text` 或 `markdown` |
+| `GET /v1/documents/{id}/result` | 取結果，`format=json`、`text`、`markdown` 或 `document.v1` |
 | `DELETE /v1/documents/{id}` | 取消並刪除檔案與結果，回傳刪除紀錄 |
 | `GET /v1/documents/{id}/deletion-record` | 不在了的文件的[簽章刪除紀錄](#刪除紀錄) |
 
@@ -47,8 +47,9 @@ curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KE
 | `model` | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision`（[怎麼選](ocr-models.md)） | `hybrid-ocr` |
 | `task` | `text`、`markdown`、`json`、`kv`；`apple-vision` 只有 `text`，`pp-ocr` 不做 `kv`。`markdown`、`json` 在 `pp-ocr` 與 `hybrid-ocr` 是版面與表格模型組合辨識出的行 | `text` |
 | `dpi` | PDF 頁面渲染解析度，72 到 300 | 200 |
+| `pages` | 只讀這些頁，例如 `1-3,5`；頁碼維持原檔的。超出檔案頁數時工作 `failed` | 全部 |
 
-回應是 `202`，`Location` 標頭指向工作，內容是工作狀態：
+回應是 `202`，`Location` 標頭指向工作，`Retry-After` 是多久後再問，內容是工作狀態：
 
 ```json
 {"id": "doc_5785a2f700069d093cfe87c0", "object": "document", "status": "queued", "model": "hybrid-ocr",
@@ -87,6 +88,7 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 | `json`（預設） | `status`、`error`、逐頁結果 `pages[]`、待覆核清單 `review[]` |
 | `text` | 純文字，頁與頁之間是換頁字元 `\f`；失敗的頁留空 |
 | `markdown` | 每頁一節，附待覆核與失敗註記 |
+| `document.v1` | [通用文件格式](document-format.md)，和 `/v1/ocr` 同一結構 |
 
 工作還沒結束回 `409`；整份讀不了（檔案損壞、超過頁數）也回 `409` 並附原因。
 
@@ -210,7 +212,7 @@ OCR_API_KEY=sk-... python3 services/ocr/examples/documents.py scan.pdf --format 
 
 ## 錯誤
 
-格式與 Chat Completions 相同：`{"error": {"message": "...", "type": "..."}}`。
+格式是 `{"error": {"message": "...", "type": "...", "code": "...", "retryable": false, "retry_after": null}}`，依 `code` 分支（[代碼表](document-format.md#錯誤)）。
 
 | 狀態 | 意義 |
 | :--- | :--- |

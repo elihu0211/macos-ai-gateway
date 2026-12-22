@@ -29,7 +29,7 @@
 | `dpi` | 72 到 300，預設 200（`REDACT_PDF_DPI`） | 只用於 PDF：頁面轉圖與辨識的解析度 |
 | `stream` | 不支援 | `true` 回 400 |
 
-影像格式為 PNG、JPEG、TIFF、WebP、BMP。請求上限 32 MB，影像或 PDF 單頁上限 5000 萬像素，PDF 上限 20 頁（[可調](configuration.md#去識別化服務)）。太大的頁面會被拒絕，不會縮小處理。只收內嵌的 data URI，服務不抓網址。
+影像格式為 PNG、JPEG、TIFF、WebP、BMP。請求上限 32 MB，影像或 PDF 單頁上限 5000 萬像素，PDF 上限 20 頁（[可調](configuration.md#去識別化服務)）。太大的頁面會被拒絕，不會縮小處理。只收內嵌的 data URI，服務不抓網址。直接呼叫服務的 `POST /v1/redact` 另收 [multipart 上傳](document-format.md#怎麼要求)。
 
 ### Entities
 

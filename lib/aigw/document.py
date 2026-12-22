@@ -14,13 +14,17 @@ SCHEMA = "document.v1"
 _MARK = re.compile(r"⟦([^⟦⟧|]*)\|([^⟦⟧]*)⟧")
 
 
-def _source(uri: str, pages: int) -> dict[str, Any]:
+def _source(kind: str, data: bytes, pages: int) -> dict[str, Any]:
+    return {"media_type": kind, "sha256": hashlib.sha256(data).hexdigest(), "page_count": pages}
+
+
+def _source_of(uri: str, pages: int) -> dict[str, Any]:
     head, _, payload = uri.partition(",")
     try:
-        digest = hashlib.sha256(base64.b64decode(payload)).hexdigest()
+        data = base64.b64decode(payload)
     except (binascii.Error, ValueError):
-        digest = None
-    return {"media_type": head.removeprefix("data:").removesuffix(";base64"), "sha256": digest, "page_count": pages}
+        data = b""
+    return _source(head.removeprefix("data:").removesuffix(";base64"), data, pages)
 
 
 def _document(model: str, source: dict[str, Any], pages: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
@@ -41,8 +45,9 @@ def _inside(box: Sequence[float], region: Sequence[float]) -> float:
     return across * down / area if across > 0 and down > 0 and area > 0 else 0.0
 
 
-def _blocks(regions: Sequence[Mapping[str, Any]], lines: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    blocks: list[dict[str, Any]] = [{"id": f"p1-b{number}", "type": region["type"], "bbox": region["bbox"],
+def _blocks(at: int, regions: Sequence[Mapping[str, Any]],
+            lines: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = [{"id": f"p{at}-b{number}", "type": region["type"], "bbox": region["bbox"],
                                      "line_ids": [], "html": region.get("html")}
                                     for number, region in enumerate(regions, 1)]
     for line in lines:
@@ -70,19 +75,30 @@ def _fields(text: str, width: int, height: int, turned: bool) -> list[dict[str, 
         return []
 
 
-def ocr(result: Mapping[str, Any], uri: str, task: str) -> dict[str, Any]:
-    """The `json_object` content of an OCR reading of one image -> a document."""
+def ocr(results: Sequence[Mapping[str, Any]], kind: str, data: bytes, task: str,
+        numbers: Sequence[int] | None = None, count: int | None = None) -> dict[str, Any]:
+    """The readings of the pages of one file, each as the `json_object` content of the chat endpoint -> a document.
+    `numbers` and `count`: which pages of the file they are, and how many it has; omitted: all of them."""
+    read = [_read_page(at, result, task) for at, result in zip(numbers or range(1, len(results) + 1), results)]
+    return _document(results[0]["engine"], _source(kind, data, count or len(read)), [page for page, _, _ in read],
+                     review=[entry for _, review, _ in read for entry in review],
+                     warnings=[entry for _, _, warnings in read for entry in warnings])
+
+
+def _read_page(at: int, result: Mapping[str, Any],
+               task: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the page, its review entries, its warnings)"""
     width, height = result["width"], result["height"]
     read: Sequence[Mapping[str, Any]] = result.get("lines", [])
     lines: list[dict[str, Any]] = []
     review: list[dict[str, Any]] = []
     for number, line in enumerate(read, 1):
         disputed = line.get("status") == "review"
-        lines.append({"id": f"p1-l{number}", "text": line["text"], "confidence": line.get("confidence"),
+        lines.append({"id": f"p{at}-l{number}", "text": line["text"], "confidence": line.get("confidence"),
                       "review": disputed, "bbox": line["bbox"], "polygon": line.get("polygon"), "writing": None,
                       **({"chars": line["chars"]} if "chars" in line else {})})
         if disputed:
-            review.append({"page": 1, "line_id": f"p1-l{number}", "reason": "readers_disagree",
+            review.append({"page": at, "line_id": f"p{at}-l{number}", "reason": "readers_disagree",
                            "alternatives": [{"text": reading["text"], "source": source}
                                             for source, reading in line.get("readings", {}).items()]})
     content: str = result["text"]
@@ -90,18 +106,38 @@ def ocr(result: Mapping[str, Any], uri: str, task: str) -> dict[str, Any]:
         text = "\n".join(line["text"] for line in lines)
     else:  # the full model: no lines, and its doubts are marks in the text
         text = _MARK.sub(r"\1", content)
-        review += [{"page": 1, "line_id": None, "reason": "readers_disagree",
+        review += [{"page": at, "line_id": None, "reason": "readers_disagree",
                     "alternatives": [{"text": found[1], "source": None}, {"text": found[2], "source": None}]}
                    for found in _MARK.finditer(content)]
-    warnings = [{"page": 1, "code": "truncated"}] if result.get("stop", "eos") != "eos" else []
+    warnings = [{"page": at, "code": "truncated"}] if result.get("stop", "eos") != "eos" else []
     if result.get("decoder") in ("busy", "failed", "absent"):
-        warnings.append({"page": 1, "code": f"decoder_{result['decoder']}"})
-    page = _page(1, width, height, rotation=result.get("rotation", 0), text=None if task == "kv" else text,
+        warnings.append({"page": at, "code": f"decoder_{result['decoder']}"})
+    page = _page(at, width, height, rotation=result.get("rotation", 0), text=None if task == "kv" else text,
                  markdown=content if task == "markdown" else None, lines=lines,
-                 blocks=_blocks(result.get("regions", []), lines),
+                 blocks=_blocks(at, result.get("regions", []), lines),
                  fields=_fields(content, width, height, bool(result.get("rotation"))) if task == "kv" else [],
                  model_versions=result.get("model_versions", {}))
-    return _document(result["engine"], _source(uri, 1), [page], review=review, warnings=warnings)
+    return page, review, warnings
+
+
+def of_job(job: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """A finished job of the documents API and its stored pages -> a document. A page that failed has no size."""
+    pages: list[dict[str, Any]] = []
+    review: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    for row in rows:
+        if row["status"] == "completed" and row["result"]:
+            page, doubts, noted = _read_page(row["number"], json.loads(row["result"]), job["task"])
+            review += doubts
+            warnings += noted
+        else:
+            error = {"type": "server_error", "code": "page_failed", "message": row["error"] or "not read",
+                     "retryable": False, "retry_after": None}
+            page = {**_page(row["number"], 0, 0), "status": "failed", "width": None, "height": None, "error": error}
+        pages.append(page)
+    source = {"media_type": job["media_type"], "sha256": job["sha256"], "page_count": job["pages"]}
+    return {**_document(job["model"], source, pages, review=review, warnings=warnings),
+            "id": job["id"], "status": job["status"]}
 
 
 def redacted(result: Mapping[str, Any], uri: str) -> dict[str, Any]:
@@ -117,7 +153,7 @@ def redacted(result: Mapping[str, Any], uri: str) -> dict[str, Any]:
     if produced is not None:
         output = {"media_type": "image/png" if result["image"] else "application/pdf", "data": produced}
     return _document(
-        "redact", _source(uri, len(reports)), [_page(r["page"], r["width"], r["height"]) for r in reports],
+        "redact", _source_of(uri, len(reports)), [_page(r["page"], r["width"], r["height"]) for r in reports],
         redactions=[{"page": f.get("page", 1), "type": f["type"], "source": f["source"], "bbox": f["box"]}
                     for f in result["findings"]],
         output=output, warnings=warnings)
