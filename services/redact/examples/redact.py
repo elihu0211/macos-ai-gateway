@@ -7,6 +7,7 @@
     python3 services/redact/examples/redact.py contract.pdf contract.redacted.pdf
     python3 services/redact/examples/redact.py scan.png --dry-run     # only report what would be painted
 
+Over the bundled Caddy, give its root certificate with --ca-file: it is then the only one trusted.
 A PDF comes back as a new PDF of pictures: its text layer and metadata are gone. The page goes to your own
 gateway and nowhere else. The report names the kinds and the number of boxes,
 never the values. Rules cannot find what has no label or format, such as a bare name or a street address, and
@@ -19,6 +20,7 @@ import base64
 import json
 import mimetypes
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -27,18 +29,23 @@ from pathlib import Path
 from typing import Any
 
 
-def ask(url: str, key: str, body: dict[str, Any]) -> dict[str, Any]:
+def ask(url: str, key: str, body: dict[str, Any], ca_file: str | None = None) -> dict[str, Any]:
     """The JSON document of the answer. A full queue (429) is waited out as long as the service asks."""
     request = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
                                      {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    context = ssl.create_default_context(cafile=ca_file) if ca_file else None
     while True:
         try:
-            with urllib.request.urlopen(request, timeout=900) as reply:
+            with urllib.request.urlopen(request, timeout=900, context=context) as reply:
                 return json.loads(json.load(reply)["choices"][0]["message"]["content"])
         except urllib.error.HTTPError as error:
             if error.code != 429:
                 sys.exit(f"not redacted: HTTP {error.code}: {error.read().decode(errors='replace')}")
             time.sleep(int(error.headers.get("Retry-After") or 5))
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, ssl.SSLCertVerificationError):
+                sys.exit(f"not redacted, nothing sent: the certificate did not verify: {error.reason.verify_message}")
+            raise
 
 
 def main() -> int:
@@ -47,6 +54,7 @@ def main() -> int:
     parser.add_argument("output", type=Path, nargs="?",
                         help="where the redacted PNG (or PDF, for a PDF) is written; not with --dry-run")
     parser.add_argument("--url", default=os.environ.get("OCR_URL", "http://127.0.0.1:4000"), help="the gateway")
+    parser.add_argument("--ca-file", help="the only root certificate to trust, such as the one of the bundled Caddy")
     parser.add_argument("--entities", help="kinds of text to find, comma separated (default: all); none: only --visual")
     parser.add_argument("--visual", help="also paint what is not text: seal, image, red_seal, faces, barcodes (comma separated)")
     parser.add_argument("--ocr-model", default="pp-ocr", help="pp-ocr, hybrid-ocr or apple-vision (paints whole lines)")
@@ -58,6 +66,8 @@ def main() -> int:
     args = parser.parse_args()
     if not args.dry_run and not args.output:
         parser.error("give an output file, or --dry-run")
+    if args.ca_file and not args.url.lower().startswith("https://"):
+        parser.error("--ca-file needs an https:// address")
     key = os.environ.get("OCR_API_KEY")
     if not key:
         print("set OCR_API_KEY", file=sys.stderr)
@@ -74,7 +84,7 @@ def main() -> int:
         body["visual"] = args.visual.split(",")
     if args.dpi:
         body["dpi"] = args.dpi
-    result = ask(args.url, key, body)
+    result = ask(args.url, key, body, args.ca_file)
 
     if result["truncated"]:
         print("note: the reading ran too long, so lines may be missing; check the result", file=sys.stderr)
