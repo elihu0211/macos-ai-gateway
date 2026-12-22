@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "clients" /
 
 from aigw_client import (GatewayError, InvalidResponse, OcrClient, RateLimited, Rejected, Unauthorized,  # noqa: E402
                          Unavailable)
+from aigw_client.ocr import parse  # noqa: E402
 
 RESULT = {
     "text": "\u91cd\u91cf230", "width": 900, "height": 240, "engine": "pp-ocr", "seconds": 0.5, "review": 0,
@@ -95,6 +96,26 @@ class Client(unittest.TestCase):
         del plain["lines"][1]["chars"]
         Gateway.script = [(200, completion(plain), {})]
         self.assertIsNone(self.client.read(b"png").lines[1].chars)
+
+    def test_layout_regions_are_typed_and_absent_when_the_task_has_none(self):
+        self.assertEqual(self.parse_regions(None), ())
+        with_regions = {**RESULT, "regions": [
+            {"type": "seal", "bbox": [10, 20, 60, 70], "score": 0.93, "text": ""},
+            {"type": "text", "bbox": [1, 2, 3, 4], "score": 0.9, "text": "\u91cd\u91cf"}]}
+        seal, text = self.parse_regions(with_regions["regions"])
+        self.assertEqual((seal.type, seal.bbox, seal.score, seal.text), ("seal", (10, 20, 60, 70), 0.93, ""))
+        self.assertEqual((text.type, text.text), ("text", "\u91cd\u91cf"))
+
+    def test_a_region_without_a_box_is_a_broken_answer(self):
+        with self.assertRaises(InvalidResponse):
+            self.parse_regions([{"type": "seal", "score": 0.9}])
+
+    @staticmethod
+    def parse_regions(regions):
+        result = dict(RESULT)
+        if regions is not None:
+            result["regions"] = regions
+        return parse(completion(result)).regions
 
     def test_the_request_carries_what_the_api_documents(self):
         Gateway.script = [(200, completion(), {})]
