@@ -198,6 +198,22 @@ class Report(unittest.TestCase):
         self.assertIn("2.0 x2", text)
         self.assertIn("7.0", text)
 
+    def test_the_flash_phase_has_a_section_of_its_own(self):
+        # no Mac of the developers has the Flash weights, so this is the only run its report gets before the host
+        meta = {"written": "now", "host": {"chip": "c", "model": "m", "cores": 1, "performance_cores": 1,
+                                           "ram_gb": 48, "macos": "27"},
+                "main": "a" * 40, "port": "b" * 40, "fast": 4, "fast_halved": 2, "dual": 2, "limit": None,
+                "installed_service": "port 8001: watched", "options": "-"}
+        cells = {"strings": {"pages clean": {"strings": 2, "found": 2, "errors": 0}}, "rows": {}}
+        steps = [{"phase": "flash", "setup": name, "round": 0, "peak": 9_000_000_000, "per_minute": 30.0,
+                  "pages_read": 1, "accuracy": cells, "busy": [], "problems": []} for name in ("cpu", "main-gpu")]
+        readings = {f"hybrid-{name}": {"pages/a_clean.png": {"text": "x", "lines": [line("x")]}}
+                    for name in ("cpu", "main-gpu")}
+        text = report.render(meta, steps, ["cpu", "main-gpu"], readings)
+        self.assertIn("## With SikaDeer-Flash", text)
+        self.assertIn("| main-gpu | 30.0 | yes |", text)
+        self.assertIn("| main-gpu | 1/1 | 1 | 0 | 0 |", text)
+
 
 if __name__ == "__main__":
     unittest.main()
