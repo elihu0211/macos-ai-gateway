@@ -23,7 +23,7 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 ### 1. Does it withstand SSL inspection by a company firewall
 
-**Yes, when the calling program trusts only the root certificate of this server: interception then breaks the connection and no content leaks.** The Python client takes the root as `ca_file`; see [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
+**Yes, when the calling program trusts only the root certificate of this server: interception then breaks the connection and no content leaks.** The Python client takes the root as `ca_file`, the examples as `--ca-file`; see [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
 
 - **TLS 1.3 alone does not stop it.** The inspecting device signs a certificate with the company's own CA. A computer that already trusts that CA accepts it, whatever the TLS version.
 - **Installing our root in the system trust store is not enough.** The company's root stays trusted next to it, and the interception still works.
@@ -44,7 +44,7 @@ Not done: envelope encryption (HPKE) for the documents API, so that only the OCR
 
 ### 3. How do callers know the certificate is the real one
 
-**They compare the SHA-256 fingerprint of the root certificate over a channel other than the one the file came through**: a contract, a handover in person, or a phone number they already knew. The steps are in [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
+**They compare the SHA-256 fingerprint of the root certificate over a channel other than the one the file came through**: a contract, a handover in person, or a phone number they already knew. `scripts/ca-fingerprint.sh` prints it on the server; the steps are in [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
 
 - Compare the **root**. The server certificate gets a new key at every renewal, so checking it proves nothing.
 - A fingerprint in the same e-mail as the file is useless: whoever can swap the file can swap the fingerprint.
@@ -85,7 +85,7 @@ Neither is done. Ask your legal department whether a contract, the Personal Data
 | :--- | :--- | :--- |
 | Failed upload or wrong format | Nothing | At once |
 | A worker process crashes, times out or takes too much memory | The original file | When the job ends, after the page was retried |
-| The main process is killed, or power fails | The original file and the text of finished pages | On the next start: partial files at once, unfinished jobs once they are completed |
+| The main process is killed, or power fails | The original file and the text of finished pages | On the next start: partial files at once, or again every minute while the disk refuses; unfinished jobs once they are completed |
 | The service is stopped or uninstalled | Files and results | **Never by itself**; run `scripts/service.sh uninstall --documents` |
 
 "Gone when the power is off" does not hold, because the documents are on the SSD.
@@ -111,7 +111,7 @@ Gaps that remain:
 
 - **Error messages of the services are stored in the database and logged word for word.** Today they are fixed sentences that quote nothing from the page, and an unexpected error is logged by its type only.
 - **Two environment variables start recording content:** `STORE_PROMPTS_IN_SPEND_LOGS=true` overrides the settings file, and `LITELLM_LOG=DEBUG` logs prompts and results. Set neither in production.
-- **An administrator can still connect an external logging service for a team.** The API accepts it; whether content is then really sent has not been tested. Models cannot be added there: they are loaded from `gateway/config.yaml` only. Keep that role to few people; there is no audit log of what administrators do.
+- **An administrator can still connect an external logging service for a team and turn off the masking of its content.** The API accepts it; whether content is then really sent has not been tested. Models cannot be added there: they are loaded from `gateway/config.yaml` only. Keep that role to few people; there is no audit log of what administrators do.
 
 Masking logs is not a defence: the filter built into LiteLLM knows the pattern of keys, not names or ID numbers. So the rule is not to write content at all, rather than to mask it afterwards.
 
@@ -131,7 +131,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 
 ### 10. Does memory run out when many people upload large files
 
-**Not with ordinary scans.** With every limit reached at once the estimate is about 32 to 36 GB, more than a 24 GB machine has.
+**Not with ordinary scans.** With every limit reached at once, the estimate is still more than a 24 GB machine has.
 
 | Limits | Default | Setting |
 | :--- | :--- | :--- |
