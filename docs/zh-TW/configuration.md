@@ -31,6 +31,7 @@
 | `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
 | `PROXY_PORT` | 443 | Caddy 的埠 |
 | `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
+| `PROXY_CLIENT_CA` | 未設定 | CA 憑證檔；設定後 Caddy 只接受出示它簽發之憑證的呼叫端，見[用戶端憑證](deploy-server.md#用戶端憑證mtls選用) |
 | `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 與 `REDACT_MAX_BODY_MB` 中較大的 | Caddy 接受的最大請求 |
 | `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
@@ -136,6 +137,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
 | `scripts/ca-fingerprint.sh` | 印出 Caddy 根憑證的 SHA-256 指紋，[交付根憑證](deploy-server.md#交付根憑證)時核對用 |
+| `scripts/client-cert.sh sign` | 簽發呼叫端的[用戶端憑證](deploy-server.md#用戶端憑證mtls選用) |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
 | `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6、方向、版面、表格與 SikaDeer-Flash 模型並核對雜湊；`setup.sh` 會呼叫 |

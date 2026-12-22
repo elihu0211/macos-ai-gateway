@@ -30,7 +30,7 @@ For security teams, legal and audit staff, and architects. Each question gets it
 - **Browsers no longer support public key pinning** (Chrome and Firefox removed HPKP), so this works only in programs we control.
 - **The caller's IT has to exclude this host name from decryption**, or the connection keeps failing.
 
-Not done: mutual TLS. It would stop a stolen key from being used on another computer, but does not replace the above: the server turns the inspecting device away, yet by then the file has already been handed to it.
+**Optional: mutual TLS, off by default.** With `PROXY_CLIENT_CA` set, the proxy answers only computers that hold a certificate you signed, so a stolen key is of no use on a computer without one; how, and what it does not cover, is in [client certificates](deploy-server.md#client-certificates-mtls-optional). It does not replace the above: the server refuses the inspecting device, but the file has been handed to it by then.
 
 ### 2. Is the content still protected when HTTPS is broken
 
@@ -198,8 +198,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | :--- | :--- | :--- | :--- |
 | 1 | A dedicated service account, tested | 7 | Medium |
 | 2 | Measure recognition and the order of columns once with real documents | 11 | Medium |
-| 3 | Mutual TLS (optional) | 1 | Medium |
-| 4 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
+| 3 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
 
 ## What to tell customers
 
@@ -209,6 +208,7 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 - Files uploaded through the documents API are deleted when the job ends, and results 24 hours after completion or on request.
 - Images and results are not written to the gateway's database or logs. Usage records are kept for 90 days.
 - After a document is deleted, a deletion record signed by the server can be had.
+- Callers can be required to show a certificate signed by the server (mutual TLS, optional and off by default).
 - Inference runs on this machine, and the inference services accept only local connections.
 
 **Do not say:** zero knowledge, never touches the disk, completely destroyed, gone when the power is off, operators cannot get the keys.

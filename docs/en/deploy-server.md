@@ -234,6 +234,49 @@ The `curl` that ships with macOS accepts certificates the system trusts even wit
 
 The root is valid for 10 years, so it is compared once. The server certificate lasts 12 hours and gets a new key at every renewal: do not compare that one.
 
+#### Client certificates (mTLS, optional)
+
+By default any computer that has a key can call. With this on, the proxy answers only computers that show a certificate you signed; without one, or with somebody else's, no request is read.
+
+1. The caller makes a private key and a request on their own computer and gives you `client.csr` only. The key does not travel:
+
+```bash
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=alice-laptop" -keyout client.key -out client.csr && chmod 600 client.key
+```
+
+Do not leave out `ec_param_enc:named_curve`: what the `openssl` of macOS makes without it, the proxy refuses.
+
+2. Sign it on the server, valid for 365 days unless a second argument says otherwise:
+
+```bash
+cd ~/macos-ai-gateway && scripts/client-cert.sh sign client.csr > client.pem
+```
+
+The first run makes the authority that signs, `client-ca/` next to `settings.env`, and prints the line to add to the settings. Give `client.pem` back to the caller.
+
+3. Turn it on **once every caller has a certificate**: add the printed `PROXY_CLIENT_CA="…"` to `settings.env` and restart. From then on a caller without one cannot connect.
+
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh restart
+```
+
+4. Callers show the certificate: the Python client takes `client_cert="client.pem", client_key="client.key"`, the examples `documents.py` and `redact.py` take `--client-cert client.pem --client-key client.key`, and `curl` takes `--cert client.pem --key client.key`. The OpenAI SDK takes the same through its HTTP client (as in the [README of openai-python](https://github.com/openai/openai-python#mutual-tls), read 2026-12, not tried here):
+
+```python
+context = ssl.create_default_context(cafile="root.crt")
+context.load_cert_chain("client.pem", "client.key")
+client = OpenAI(base_url="https://<name>.local/v1", api_key=key,
+                http_client=DefaultHttpx2Client(verify=context, follow_redirects=False))
+```
+
+Limits:
+
+- **Only what goes through Caddy is protected.** A Cloudflare Tunnel, and this machine itself (an SSH tunnel included), reach the gateway without it.
+- **A certificate is not bound to a key.** Whoever steals a key and has any valid certificate can call.
+- **Caddy checks no revocation list.** When a computer is lost, block that person's virtual key. To make certificates themselves invalid, delete `client-ca/`, make it again and sign everyone anew.
+- `client-ca/ca.key` can sign any certificate; do not copy it anywhere. Sign a new one before a certificate runs out.
+- A browser needs a certificate too for an Admin UI that Caddy opens to `PROXY_ADMIN_RANGES`; or use an SSH tunnel.
+
 #### Limits and open paths
 
 Document uploads have their own size limit (51 MB). A key needs extra access for the [Documents API](documents-api.md).
