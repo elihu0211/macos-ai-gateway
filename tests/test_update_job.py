@@ -128,6 +128,22 @@ class UpdateJob(unittest.TestCase):
         self.service("install", UPDATE_RUNNING="yes")
         self.assertIn("bootstrap update\n", self.calls.read_text())
 
+    def test_the_update_of_the_version_before_can_still_install(self):
+        """It holds the lock and does not set UPDATE_RUNNING. Refused, it goes back and never gets past this version."""
+        self.settings.write_text("AUTO_UPDATE=true\n")
+        self.service("install")
+        self.run_the_job()
+        update = self.root / "scripts/update.sh"
+        self.write(update, '#!/bin/bash\n"$(dirname "$0")/service.sh" install && echo applied\n')
+        for arguments in ([], ["--release"]):
+            with self.subTest(arguments=arguments):
+                self.calls.write_text("")
+                done = subprocess.run(["/bin/bash", str(update), *arguments], env=self.env, capture_output=True,
+                                      text=True, timeout=60)
+                self.assertIn("applied\n", done.stdout, done.stderr)
+                self.assertEqual(self.loaded(), [*OTHERS, "update"])
+                self.assertNotIn("bootout update\n", self.calls.read_text())
+
     def test_nobody_else_installs_or_restarts_while_it_runs(self):
         self.settings.write_text("AUTO_UPDATE=true\n")
         self.service("install")
