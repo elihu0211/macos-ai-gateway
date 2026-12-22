@@ -39,7 +39,7 @@ Settings for this machine, not in version control. It is at `~/Library/Applicati
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
 | `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
-| `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120 | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
+| `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120; twice that with `OCR_COREML` on | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `OCR_FULL_MAX_MEMORY_MB` | 0, no limit | The same for the full model. It peaked at 6.4 GB on the CPU and has not been measured on `mps`, so [measure](operations.md#tune-concurrency) before you set it |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `OCR_COREML` | off | `1` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |

@@ -1,6 +1,7 @@
 """The memory limits of the OCR service: the budget for request bodies over ASGI, and a limit for every pool."""
 import asyncio
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -98,6 +99,14 @@ class Pools(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
         self.assertEqual(limits, [worker.MEMORY[name] * MB for name in ("fast", "dual", "full")])
         self.assertEqual(worker.MEMORY["full"], 0)
+
+    def test_the_default_limits_double_with_coreml_and_a_setting_is_kept(self):
+        kept = {name: value for name, value in os.environ.items() if not name.endswith("_MAX_MEMORY_MB")}
+        with mock.patch.dict(os.environ, kept, clear=True):
+            self.assertEqual(worker.memory_limits(False), {"fast": 4096, "dual": 5120, "full": 0})
+            self.assertEqual(worker.memory_limits(True), {"fast": 8192, "dual": 10240, "full": 0})
+            with mock.patch.dict(os.environ, {"OCR_FAST_MAX_MEMORY_MB": "6000", "OCR_DUAL_MAX_MEMORY_MB": "0"}):
+                self.assertEqual(worker.memory_limits(True), {"fast": 6000, "dual": 0, "full": 0})
 
 
 if __name__ == "__main__":

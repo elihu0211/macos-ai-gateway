@@ -67,11 +67,22 @@ QUEUES = {"fast": setting("OCR_QUEUE_FAST", 64), "dual": setting("OCR_QUEUE_DUAL
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
 BATCH_LINES = setting("OCR_BATCH_LINES", 32)
 JOB_TIMEOUT = setting("OCR_JOB_TIMEOUT", 300)
-# MB one process may take, its models included, before it is replaced; 0 is no limit. At least twice the measured peak
-# (docs/en/architecture.md, "Memory"). None for the full model: on the CPU it peaked at 6.4 GB, on the GPU it has
-# not been measured, and a limit that is too low would kill every page.
-MEMORY = {"fast": setting("OCR_FAST_MAX_MEMORY_MB", 4096), "dual": setting("OCR_DUAL_MAX_MEMORY_MB", 5120),
-          "full": setting("OCR_FULL_MAX_MEMORY_MB", 0)}
+
+
+def memory_limits(coreml):
+    """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
+
+    At least twice the measured peak (docs/en/architecture.md, "Memory"). With CoreML on, a fast process was measured
+    at 3.8 GB, and a dual one, which loads the same reader, has not been measured: both defaults double. None for the
+    full model: on the CPU it peaked at 6.4 GB, on the GPU it has not been measured, and a limit that is too low would
+    kill every page."""
+    times = 2 if coreml else 1
+    return {"fast": setting("OCR_FAST_MAX_MEMORY_MB", 4096 * times),
+            "dual": setting("OCR_DUAL_MAX_MEMORY_MB", 5120 * times),
+            "full": setting("OCR_FULL_MAX_MEMORY_MB", 0)}
+
+
+MEMORY = memory_limits(config.coreml.enabled)
 MAX_BODY = setting("OCR_MAX_BODY_MB", 32) * 1024 * 1024
 MAX_DOCUMENT = setting("DOCUMENTS_MAX_MB", 50) * 1024 * 1024
 DOCUMENTS_DIR = Path(os.environ.get("DOCUMENTS_DIR")
