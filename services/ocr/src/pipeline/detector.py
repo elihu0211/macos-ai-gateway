@@ -68,9 +68,10 @@ class TextDetector:
         # a bucket more than 4 times the page costs the GPU more than the CPU saves
         bucket = self.gpu.fit(tensor.shape, waste=4.0) if self.gpu else None
         if self.gpu and bucket:
-            # the last row and column go on into the padding: the squeeze-and-excitation blocks of the backbone average
-            # over the whole input, and this changes the probability map less than a flat border does (measured)
-            padded = np.pad(tensor, ((0, 0), (0, 0), (0, bucket[2] - height), (0, bucket[3] - width)), mode="edge")
+            # zero, the mean colour, goes into the padding. Repeating the last row and column moved the boxes less on
+            # rendered pages, but a phone photo has a dark edge, and drawn out over the padding it made small text vanish
+            # with no error (measured)
+            padded = np.pad(tensor, ((0, 0), (0, 0), (0, bucket[2] - height), (0, bucket[3] - width)))
             return self.gpu.run(padded)[0, 0, :height, :width]
         return infer(self.session, {self.session.get_inputs()[0].name: tensor})[0][0, 0]
 

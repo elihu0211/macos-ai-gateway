@@ -169,15 +169,15 @@ class Detector_(unittest.TestCase):
                     mock.patch.object(detector, "on_gpu", return_value=gpu):
                 return detector.TextDetector(pathlib.Path(folder), Detector(), 1, Coreml())
 
-    def test_a_page_is_padded_with_its_last_row_and_column_and_the_map_is_cut_to_the_page(self):
+    def test_a_page_is_padded_with_zero_and_the_map_is_cut_to_the_page(self):
         gpu = Gpu([(1, 3, 128, 128)], lambda tensor: np.full((1, 1, 128, 128), 0.5, np.float32))
         page = np.arange(64 * 96 * 3, dtype=np.float32).reshape(64, 96, 3)
         probability = self.detector(gpu).probability_map(page)
         given = gpu.given[0]
         self.assertEqual(given.shape, (1, 3, 128, 128))
         self.assertTrue((given[0, :, :64, :96] == page.transpose(2, 0, 1)).all())  # the page, untouched
-        self.assertTrue((given[0, :, 64:, :96] == given[0, :, 63:64, :96]).all())  # below it, its last row
-        self.assertTrue((given[0, :, :, 96:] == given[0, :, :, 95:96]).all())  # beside it, its last column
+        self.assertFalse(given[0, :, 64:].any())  # nothing of the page is drawn out below it
+        self.assertFalse(given[0, :, :, 96:].any())  # or beside it
         self.assertEqual(probability.shape, (64, 96))
 
     def test_a_page_no_shape_holds_goes_to_the_cpu(self):
