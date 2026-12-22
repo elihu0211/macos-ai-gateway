@@ -3,7 +3,7 @@
 version: 2
 updates:
   - package-ecosystem: uv
-    directories: [/services/ocr, /gateway]
+    directories: [/services/ocr, /services/redact, /gateway]
     schedule:
       interval: weekly
     cooldown:

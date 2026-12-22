@@ -147,7 +147,7 @@ cd ~/macos-ai-gateway && scripts/service.sh status
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 ```
 
-One line from the `full` process, ending in `on cpu` (`on mps` when `full.device` is `mps`).
+One line from the `full` process, ending in `on mps` (`on cpu` when `full.device` is `cpu` or there is no Apple GPU).
 
 ## 8. Issue keys
 

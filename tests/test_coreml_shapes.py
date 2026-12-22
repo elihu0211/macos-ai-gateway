@@ -1,0 +1,210 @@
+"""The GPU sessions of the detector and of reader A: which shape holds an input, how it is padded and cut, and that
+anything that goes wrong ends on the CPU. No model and no CoreML provider is needed: the sessions are fakes."""
+import dataclasses
+import pathlib
+import sys
+import tempfile
+import types
+import unittest
+from typing import Any, cast
+from unittest import mock
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src")]
+
+from config import load_config  # noqa: E402
+from pipeline import detector, fixed_shapes  # noqa: E402
+from recognizers import ppocr_v6_reader  # noqa: E402
+
+SHIPPED = load_config()
+
+
+class Session:
+    """What ONNX Runtime's session gives: an input name and shape, and run()."""
+
+    def __init__(self, shape, output=None, fail=False):
+        self.shape, self.output, self.fail, self.fed = shape, output, fail, []
+
+    def get_inputs(self):
+        return [types.SimpleNamespace(name="x", shape=self.shape)]
+
+    def run(self, _, feed):
+        if self.fail:
+            raise RuntimeError("Core ML says no")
+        self.fed.append(feed["x"])
+        return [self.output(feed["x"]) if self.output else np.zeros(1, np.float32)]
+
+
+FREE = ["batch", 3, 48, "width"]  # reader A's input as the model declares it
+
+
+def shapes(cpu, wanted, build=None):
+    """FixedShapes over fake sessions: `build` makes the GPU session of a shape (default: one that echoes its input)."""
+    with tempfile.TemporaryDirectory() as folder:
+        model = pathlib.Path(folder, "inference.onnx")
+        model.write_bytes(b"model")
+        make = build or (lambda self, model, shape, folder: Session(FREE, lambda x: x))
+        with mock.patch.object(fixed_shapes.FixedShapes, "_build", make):
+            return fixed_shapes.FixedShapes(model, cast("Any", cpu), wanted, pathlib.Path(folder, "cache"))
+
+
+class Fit(unittest.TestCase):
+    def setUp(self):
+        self.gpu = shapes(Session(FREE), [(8, 3, 48, 320), (8, 3, 48, 640), (8, 3, 48, 1280)])
+
+    def test_the_smallest_shape_that_holds_it(self):
+        self.assertEqual(self.gpu.fit((3, 3, 48, 320)), (8, 3, 48, 320))
+        self.assertEqual(self.gpu.fit((8, 3, 48, 321)), (8, 3, 48, 640))
+        self.assertEqual(self.gpu.fit((8, 3, 48, 1280)), (8, 3, 48, 1280))
+
+    def test_nothing_holds_a_larger_one(self):
+        self.assertIsNone(self.gpu.fit((8, 3, 48, 1281)))
+        self.assertIsNone(self.gpu.fit((9, 3, 48, 320)))
+
+    def test_a_fixed_dimension_has_to_be_equal(self):
+        self.assertIsNone(self.gpu.fit((8, 3, 32, 320)))  # padding the height would change what the model sees
+
+    def test_a_shape_that_wastes_too_much_is_left_to_the_cpu(self):
+        self.assertEqual(self.gpu.fit((8, 3, 48, 200), waste=4.0), (8, 3, 48, 320))
+        self.assertIsNone(self.gpu.fit((8, 3, 48, 64), waste=4.0))
+
+    def test_a_shape_of_the_wrong_rank_is_left_out(self):
+        gpu = shapes(Session(FREE), [(8, 3, 48), (8, 3, 48, 320)])
+        self.assertEqual(list(gpu.sessions), [(8, 3, 48, 320)])
+
+
+class Run(unittest.TestCase):
+    def test_a_shape_with_a_session_runs_on_it_and_any_other_on_the_cpu(self):
+        cpu = Session(FREE, lambda x: x + 1)
+        gpu = shapes(cpu, [(8, 3, 48, 320)])
+        on_gpu = np.zeros((8, 3, 48, 320), np.float32)
+        self.assertEqual(float(gpu.run(on_gpu).max()), 0.0)
+        self.assertEqual(float(gpu.run(np.zeros((2, 3, 48, 100), np.float32)).max()), 1.0)
+        self.assertEqual(len(cpu.fed), 1)
+
+    def test_a_session_that_fails_gives_the_shape_to_the_cpu(self):
+        cpu = Session(FREE, lambda x: x + 1)
+        gpu = shapes(cpu, [(8, 3, 48, 320)], lambda self, model, shape, folder: Session(FREE, fail=True))
+        tensor = np.zeros((8, 3, 48, 320), np.float32)
+        self.assertEqual(float(gpu.run(tensor).max()), 1.0)
+        self.assertNotIn((8, 3, 48, 320), gpu.sessions)
+
+    def test_a_build_that_fails_leaves_the_shape_out(self):
+        def broken(self, model, shape, folder):
+            raise RuntimeError("cannot compile")
+
+        gpu = shapes(Session(FREE), [(8, 3, 48, 320)], broken)
+        self.assertEqual(gpu.sessions, {})
+        self.assertIsNone(gpu.fit((8, 3, 48, 320)))
+
+
+class Switch(unittest.TestCase):
+    model = pathlib.Path("inference.onnx")
+
+    def test_off_means_the_cpu(self):
+        off = dataclasses.replace(SHIPPED.coreml, enabled=False)
+        self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], off))
+
+    def test_no_provider_means_the_cpu(self):
+        on = dataclasses.replace(SHIPPED.coreml, enabled=True)
+        with mock.patch.object(fixed_shapes.onnxruntime, "get_available_providers", return_value=["CPUExecutionProvider"]):
+            self.assertIsNone(fixed_shapes.on_gpu(self.model, cast("Any", Session(FREE)), [(8, 3, 48, 320)], on))
+
+    def test_the_defaults_and_the_environment(self):
+        options = load_config().coreml
+        self.assertFalse(options.enabled)  # a process takes about 21 GB with it on
+        self.assertEqual((options.rec_widths, options.rec_batch), ([320, 480, 640, 960, 1280, 1920], 2))
+        self.assertEqual(options.det_shapes, [])  # each shape costs memory in every process
+        for value, enabled in (("", False), ("false", False), ("true", True)):
+            with mock.patch.dict("os.environ", {"OCR_COREML": value}):
+                self.assertEqual(load_config().coreml.enabled, enabled, value)
+
+
+class Gpu:
+    """A FixedShapes that records what it is given and answers with frames for the whole canvas it got."""
+
+    def __init__(self, buckets, output=None):
+        self.buckets, self.output, self.given = buckets, output or (lambda tensor: np.zeros(1, np.float32)), []
+
+    def fit(self, shape, waste=None):
+        return next((b for b in self.buckets if all(x >= y for x, y in zip(b, shape))), None)
+
+    def run(self, tensor):
+        self.given.append(tensor)
+        return self.output(tensor)
+
+
+class ReaderA(unittest.TestCase):
+    def reader(self, gpu):
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
+            with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=Session(FREE)), \
+                    mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=gpu):
+                return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
+
+    def test_the_gpu_reads_two_lines_a_call_at_the_width_those_two_need(self):
+        widest = []
+
+        def answer(tensor):  # the class of every frame is 1, "a", as long as the canvas
+            widest.append(tensor.shape[3])
+            frames = np.zeros((2, tensor.shape[3] // 8, 3), np.float32)
+            frames[:, 0, 1] = 1.0
+            return frames
+
+        gpu = Gpu([(2, 3, 48, 320), (2, 3, 48, 640), (2, 3, 48, 960)], answer)
+        lines = [np.full((48, width, 3), 255, np.uint8) for width in (900, 100, 600, 200, 500)]
+        read = self.reader(gpu).read(lines)
+        self.assertEqual(widest, [320, 640, 960])  # 100 and 200, 500 and 600, 900 alone
+        self.assertEqual([r.text for r in read], ["a"] * 5)
+
+    def test_a_batch_is_padded_to_the_shape_and_the_frames_are_cut(self):
+        gpu = Gpu([(2, 3, 48, 640)], lambda tensor: np.ones((2, tensor.shape[3] // 8, 3), np.float32))  # 8 pixels a frame
+        batch = np.full((2, 3, 48, 400), 0.5, np.float32)
+        frames = self.reader(gpu).probabilities(batch)
+        given = gpu.given[0]
+        self.assertEqual(given.shape, (2, 3, 48, 640))
+        self.assertTrue((given[:2, :, :, :400] == 0.5).all())
+        self.assertEqual(float(given[:, :, :, 400:].max()), 0.0)  # padding is zero
+        self.assertEqual(frames.shape, (2, 50, 3))  # 400 pixels, 8 to a frame
+
+    def test_a_canvas_no_shape_holds_goes_to_the_cpu(self):
+        cpu = Session(FREE, lambda x: np.ones((len(x), 5, 3), np.float32))
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
+            with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=cpu), \
+                    mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=Gpu([(2, 3, 48, 320)])):
+                reader = ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
+        self.assertEqual(reader.probabilities(np.zeros((1, 3, 48, 2000), np.float32)).shape, (1, 5, 3))
+
+
+class Detector_(unittest.TestCase):
+    def detector(self, gpu):
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, "inference.yml").write_text(
+                "PostProcess: {thresh: 0.3, box_thresh: 0.6, unclip_ratio: 1.5}", encoding="utf-8")
+            cpu = Session(["n", 3, "h", "w"], lambda x: np.full((1, 1, x.shape[2], x.shape[3]), 0.25, np.float32))
+            with mock.patch.object(detector, "cpu_session", return_value=cpu), \
+                    mock.patch.object(detector, "on_gpu", return_value=gpu):
+                return detector.TextDetector(pathlib.Path(folder), SHIPPED.detector, 1, SHIPPED.coreml)
+
+    def test_a_page_is_padded_with_zero_and_the_map_is_cut_to_the_page(self):
+        gpu = Gpu([(1, 3, 128, 128)], lambda tensor: np.full((1, 1, 128, 128), 0.5, np.float32))
+        page = np.arange(64 * 96 * 3, dtype=np.float32).reshape(64, 96, 3)
+        probability = self.detector(gpu).probability_map(page)
+        given = gpu.given[0]
+        self.assertEqual(given.shape, (1, 3, 128, 128))
+        self.assertTrue((given[0, :, :64, :96] == page.transpose(2, 0, 1)).all())  # the page, untouched
+        self.assertFalse(given[0, :, 64:].any())  # nothing of the page is drawn out below it
+        self.assertFalse(given[0, :, :, 96:].any())  # or beside it
+        self.assertEqual(probability.shape, (64, 96))
+
+    def test_a_page_no_shape_holds_goes_to_the_cpu(self):
+        probability = self.detector(Gpu([(1, 3, 64, 64)])).probability_map(np.ones((64, 96, 3), np.float32))
+        self.assertEqual(probability.shape, (64, 96))
+        self.assertEqual(float(probability.max()), 0.25)  # the CPU session's answer
+
+
+if __name__ == "__main__":
+    unittest.main()

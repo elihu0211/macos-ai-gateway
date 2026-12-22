@@ -76,6 +76,8 @@ class Pipeline(unittest.TestCase):
                            OCR_FAST_WORKERS="3", PPOCR_MODEL_DIR="/other")
         self.assertEqual((mine.cpu.fast_workers, mine.models.ppocr), (3, pathlib.Path("/other")))
         self.assertFalse(mine.recognizer.a_traditional_only)  # nobody set OCR_LANGUAGES
+        for value, enabled in (("", True), ("false", False)):
+            self.assertEqual(self.config("coreml: {enabled: true}", OCR_COREML=value).coreml.enabled, enabled, value)
 
 
 class Scripts(unittest.TestCase):

@@ -191,6 +191,6 @@ Use `Lane` and `WorkerPool` from `lib/aigw/queueing.py` for admission and worker
 
 ## Ship to the server
 
-Commit and push to `main`, wait for `ci` to pass, then run `scripts/update.sh` on the server. Change documentation in the same commit as the code it describes.
+GitHub rejects a direct push to `main`: open a pull request and merge it once `ci` passes. Wait for `ci` to pass on `main` too, then run `scripts/update.sh` on the server. A `v*` tag cannot be moved or deleted once it is pushed. Change documentation in the same commit as the code it describes.
 
 The index is `README.md` and `README.zh-TW.md`. Documents exist in `docs/en/` and `docs/zh-TW/`; change both. Architecture images are drawn from the `.yml` files in `docs/assets/`; edit the spec and redraw.

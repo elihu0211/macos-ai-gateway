@@ -43,6 +43,25 @@ class Cpu:
 
 
 @dataclass(frozen=True)
+class Coreml:
+    """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
+
+    Off by default. Core ML keeps GPU buffers for every shape, in every process, so the defaults are few: reader A
+    only, two lines a call. With eight lines and twelve detector shapes on top a process took 21 GB.
+
+    One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
+    reads what fits none of them and everything when this is off or the provider is missing."""
+
+    enabled: bool  # OCR_COREML overrides
+    cache_dir: str  # compiled models, from the repository root; deleting it only costs the rebuild
+    # widths of the recognition canvas; the height is recognizer.a_height
+    rec_widths: list[int]
+    rec_batch: int  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
+    # [height, width] of detection inputs for the GPU; one page sized shape alone takes about 2.7 GB a process
+    det_shapes: list[list[int]]  # none: the detector stays on the CPU
+
+
+@dataclass(frozen=True)
 class Preprocess:
     max_side: int
     min_side: int
@@ -96,6 +115,7 @@ class Full:
 class Config:
     models: Models
     cpu: Cpu
+    coreml: Coreml
     preprocess: Preprocess
     detector: Detector
     recognizer: Recognizer
@@ -149,12 +169,15 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     data["models"].update({key: folder for key, folder in folders.items() if folder})
     workers = {"fast_workers": machine.ocr_fast_workers, "dual_workers": machine.ocr_dual_workers}
     data["cpu"].update({key: count for key, count in workers.items() if count is not None})
+    if machine.ocr_coreml is not None:
+        data["coreml"]["enabled"] = machine.ocr_coreml
     if os.environ.get("OCR_LANGUAGES"):  # only when somebody set it: its default does not overrule the file
         data["recognizer"]["a_traditional_only"] = wants_traditional_only(machine.ocr_languages)
     models = _section(Models, {key: ROOT / value for key, value in data["models"].items()}, "models")
     return Config(
         models=models,
         cpu=_section(Cpu, data["cpu"], "cpu"),
+        coreml=_section(Coreml, data["coreml"], "coreml"),
         preprocess=_section(Preprocess, data["preprocess"], "preprocess"),
         detector=_section(Detector, data["detector"], "detector"),
         recognizer=_section(Recognizer, data["recognizer"], "recognizer"),
