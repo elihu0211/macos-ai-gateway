@@ -93,7 +93,11 @@ class Ocr:
     ocr_queue_full: Count
     ocr_batch_lines: Count
     ocr_job_timeout: Positive
+    ocr_fast_max_memory_mb: Count
+    ocr_dual_max_memory_mb: Count
+    ocr_full_max_memory_mb: Count
     ocr_max_body_mb: Positive
+    ocr_body_budget_mb: Count
     ocr_max_megapixels: Positive
     ocr_languages: str
     ocr_config: Path | None
@@ -121,7 +125,9 @@ class Redact:
     redact_job_timeout: Positive
     redact_ocr_url: Url
     redact_ocr_timeout: Positive
+    redact_max_memory_mb: Count
     redact_max_body_mb: Positive
+    redact_body_budget_mb: Count
     redact_max_megapixels: Positive
     redact_max_pages: Positive
     redact_pdf_dpi: Annotated[int, Between(72, 300)]

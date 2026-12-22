@@ -54,6 +54,9 @@
 | `OCR_BATCH_LINES` | 32 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
+| `OCR_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
+| `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
+| `OCR_FULL_MAX_MEMORY_MB` | 0，不限 | 同上，用於完整版。它在 CPU 上峰值 6.4 GB，在 `mps` 上沒量過，設定前先[量測](operations.md#調整併發) |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
@@ -72,6 +75,8 @@
 | `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | 讀頁面的 OCR 服務 |
 | `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
 | `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
+| `REDACT_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。0 為不限 |
+| `REDACT_MAX_MEMORY_MB` | 4096 | 每個程序工作時可用的記憶體；超過就換掉程序，該請求回 503。0 為不限 |
 | `REDACT_MAX_MEGAPIXELS` | 50 | 影像上限，也是 PDF 單頁在所用解析度下的上限 |
 | `REDACT_MAX_PAGES` | 20 | 一份 PDF 的頁數上限 |
 | `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
@@ -138,7 +143,7 @@
 | 名稱 | 誰建立 | 用途 |
 | :--- | :--- | :--- |
 | `LITELLM_MASTER_KEY` | `setup.sh` | 管理 API |
-| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的模型憑證；另外備份 |
+| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的憑證；另外備份 |
 | `LITELLM_UI_PASSWORD` | `setup.sh` | 初始帳號密碼 |
 | `LITELLM_DATABASE_URL` | `setup.sh` | 資料庫連線字串 |
 | `HF_TOKEN` | 你自己 | 只有下載權重時用 |

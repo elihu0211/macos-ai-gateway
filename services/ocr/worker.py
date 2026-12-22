@@ -26,7 +26,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import jobs
-from aigw.queueing import Abandoned, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool
+from aigw.memory import MB
+from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from aigw.settings import Ocr, load, performance_cores
 from documents import api as documents_api
 from documents.identity import Gateway
@@ -53,13 +54,18 @@ QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "ful
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
 BATCH_LINES = settings.ocr_batch_lines
 JOB_TIMEOUT = settings.ocr_job_timeout
-MAX_BODY = settings.ocr_max_body_mb * 1024 * 1024
-MAX_DOCUMENT = settings.documents_max_mb * 1024 * 1024
+# MB one process may take, its models included, before it is replaced; 0 is no limit
+MEMORY = {"fast": settings.ocr_fast_max_memory_mb, "dual": settings.ocr_dual_max_memory_mb,
+          "full": settings.ocr_full_max_memory_mb}
+MAX_BODY = settings.ocr_max_body_mb * MB
+MAX_DOCUMENT = settings.documents_max_mb * MB
 
 # a list of the characters one locale does not write is a few thousand
 MAX_BANNED = 20000
 
 state = {}
+# the queues count requests; this counts their bytes, before they are read
+bodies = Bodies(MAX_BODY, settings.ocr_body_budget_mb * MB)
 
 
 async def submit(pool, function, payload, request, batch=False):
@@ -218,7 +224,7 @@ class ChatRequest(BaseModel):
     char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
-async def read_request(request: Request) -> ChatRequest:
+async def read_request(request: Request, place: Place) -> ChatRequest:
     """Read the body with a size limit, then parse it off the event loop."""
     chunks, size = [], 0
     async for chunk in request.stream():
@@ -230,6 +236,7 @@ async def read_request(request: Request) -> ChatRequest:
             chunks.clear()
     if size > MAX_BODY:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
+    place.size = size
     try:
         return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
     except ValidationError as error:
@@ -244,7 +251,7 @@ async def lifespan(application: FastAPI):
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
     state["pools"] = {
         name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
-                         record=state["lanes"][name].record)
+                         record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB)
         for name in WORKERS
     }
     store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600)
@@ -318,6 +325,7 @@ async def health():
     failed = "failed" in pools.values()
     body = {"status": "failed" if failed else "ok", **pools,
             "lanes": {name: lane.stats() for name, lane in state["lanes"].items()},
+            "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
             "documents": {"unfinished": app.state.documents.store.active()}}
     return JSONResponse(body, status_code=503 if failed else 200)
@@ -330,7 +338,11 @@ def list_models():
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
-    body = await read_request(request)
+    async with bodies.admit(request) as place:
+        return await answer(await read_request(request, place), request)
+
+
+async def answer(body: ChatRequest, request: Request):
     name = body.model.removeprefix("openai/")
     if name not in MODELS:
         raise HTTPException(404, f"unknown model {body.model}; available: {', '.join(MODELS)}")

@@ -42,8 +42,11 @@ general_settings:
   # So the gateway takes this many at a time (gateway/run.sh sets the number); as many more wait for a second, their
   # body unread, and the rest get a 503. An open /v1/documents/.../events stream counts as one.
   max_in_flight_requests_per_worker: os.environ/GATEWAY_MAX_REQUESTS
-  # the Admin UI may add models and credentials; credentials are encrypted with LITELLM_SALT_KEY
-  store_model_in_db: true
+  # Models come from this file only, so that nobody can add one in the Admin UI that sends documents elsewhere.
+  # Both lines are needed. The first refuses new models. The second ignores what the database already holds, which
+  # an old `true` in the database, STORE_MODEL_IN_DB or a settings change through the API would otherwise load.
+  store_model_in_db: false
+  supported_db_objects: []
   # inputs and results are sensitive: keep only usage and status
   store_prompts_in_spend_logs: false
   maximum_spend_logs_retention_period: 90d

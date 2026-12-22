@@ -88,6 +88,8 @@ def page(*lines, width=400, height=100, regions=(), review=0):
 class Asked:
     """Just enough of a Request: a body, and a caller who stays."""
 
+    headers: dict[str, str] = {}
+
     def __init__(self, **fields):
         body = {"model": "redact", "messages": [{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": data_uri()}}]}], **fields}

@@ -89,7 +89,7 @@ cd ~/macos-ai-gateway && scripts/setup.sh
 
 它依 lockfile 安裝、建立四筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.` 可重跑，既有金鑰與資料不會被換掉。
 
-**立刻把 salt key 存進密碼管理器。** 弄丟它，資料庫裡加密的模型憑證就解不開：
+**立刻把 salt key 存進密碼管理器。** 弄丟它，資料庫裡加密的憑證就解不開：
 
 ```bash
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w

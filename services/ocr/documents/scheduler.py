@@ -17,8 +17,8 @@ from documents.store import Store
 
 log = logging.getLogger("uvicorn.error")
 
-# A page that takes its worker process down, by a crash or by the timeout, is tried once more. After this many such
-# pages in a row the rest of the document is given up: each of them holds a process until the timeout.
+# A page that takes its worker process down (a crash, the timeout, too much memory) is tried once more. After this
+# many such pages in a row the rest of the document is given up: each of them may hold a process until the timeout.
 MAX_LOST = 2
 
 
