@@ -143,7 +143,7 @@
 | 等待的工作 | fast 64、dual 32、full 16 | `OCR_QUEUE_FAST` 等 |
 | 未完成的文件 | 每人 10 件、全部 100 件 | `DOCUMENTS_MAX_ACTIVE_JOBS`、`DOCUMENTS_MAX_QUEUED_JOBS` |
 | 單件工作的時間 | OCR 300 秒、去識別化 900 秒 | `OCR_JOB_TIMEOUT`、`REDACT_JOB_TIMEOUT` |
-| 單一工作行程的記憶體 | fast 與去識別化 4 GB、dual 5 GB；開啟 CoreML 時 fast 與 dual 加倍 | `OCR_FAST_MAX_MEMORY_MB` 等 |
+| 單一工作行程的記憶體 | fast 與去識別化 4 GB、dual 5 GB | `OCR_FAST_MAX_MEMORY_MB` 等 |
 | **完整版模型行程的記憶體** | **沒有上限** | `OCR_FULL_MAX_MEMORY_MB`；在 GPU 上還沒量過 |
 
 - 決定記憶體的是像素數、同時件數與 PDF 的內容，不是檔案大小。

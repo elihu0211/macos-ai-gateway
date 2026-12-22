@@ -40,6 +40,7 @@
 | `seconds` | 單一工作的移動平均耗時 |
 | `bodies` | 為請求內文預留的記憶體、占用它的請求數，以及啟動以來退回的數量 |
 | `merged_jobs` | 爭議行併進同一次解碼的請求數 |
+| `inference` | 只有開啟 `OCR_COREML` 時出現：持有 GPU session 的行程是 `running` 或 `down`。它不在時工作行程用自己的 CPU 讀，所以狀態仍是 `ok` |
 
 ## 請求
 

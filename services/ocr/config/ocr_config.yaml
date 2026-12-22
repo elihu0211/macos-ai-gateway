@@ -21,9 +21,10 @@ cpu:
 
 # PP-OCRv6 recognition (reader A) can run on the GPU of Apple silicon, through ONNX Runtime's CoreML provider. Off by
 # default. A session is built for each width below, for rec_batch lines, and a batch is padded up to it; what fits none
-# stays on the CPU. Core ML keeps GPU buffers for every shape in every fast and dual process, so keep the list short and
-# measure with `footprint` after a change (the resident size leaves GPU memory out). The first start with it on compiles
-# the shapes; the result is in cache_dir. OCR_COREML=true turns it on without editing this file.
+# stays on the CPU. One inference process holds the GPU sessions, and every fast and dual process sends it what it has
+# prepared. Core ML keeps GPU buffers for every shape, so keep the list short and measure with `footprint` after a change
+# (the resident size leaves GPU memory out). The first start with it on compiles the shapes; the result is in cache_dir.
+# OCR_COREML=true turns it on without editing this file.
 coreml:
   enabled: false
   cache_dir: var/coreml          # from the repository root; deleting it only costs the rebuild

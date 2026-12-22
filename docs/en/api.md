@@ -40,6 +40,7 @@ Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created 
 | `seconds` | Moving average of one job |
 | `bodies` | Memory set aside for request bodies, how many requests hold it, and how many were turned away since start |
 | `merged_jobs` | Requests whose disputed lines shared a decoder call |
+| `inference` | Only with `OCR_COREML` on: the process that holds the GPU sessions is `running` or `down`. While it is down the workers read on their CPU, so the status stays `ok` |
 
 ## Request
 
