@@ -79,10 +79,16 @@ flowchart TB
   C --> E
   E --> gw
   A --> gw
+  subgraph rd["去識別化服務，8002 埠，只聽本機"]
+    R2["找出個資並塗掉<br/>規則、OpenCV、Apple Vision"]
+  end
   gw --> sv
+  gw --> rd
+  rd -->|"要辨識結果"| sv
   gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style rd fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
 只有閘道面向呼叫端。服務靠只聽本機保護；只有[文件 API](documents-api.md)另外自己向閘道確認金鑰。
@@ -107,6 +113,30 @@ scripts/          建置、常駐服務、更新、備份、TLS 代理
 deploy/           Caddy 與 Cloudflare Tunnel 設定
 ```
 
+## 套件清單
+
+直接相依的套件與系統元件。確切版本在各服務的 `uv.lock`，這裡不抄版本；模型與權重見 [OCR 設計文件](../../services/ocr/docs/ARCHITECTURE.md#3-模型與權重拆解)。
+
+| 套件 | 用在 | 做什麼 | 授權 |
+| :--- | :--- | :--- | :--- |
+| LiteLLM Proxy（`litellm[proxy,extra-proxy]`） | 閘道 | 金鑰、路由、用量、管理介面 | MIT；`enterprise/` 部分另有授權 |
+| Prisma Client Python | 閘道 | LiteLLM 的 PostgreSQL 用戶端 | Apache-2.0 |
+| FastAPI、Uvicorn、Pydantic | OCR、去識別化 | HTTP 介面與參數驗證 | MIT、BSD-3-Clause、MIT |
+| NumPy、OpenCV（`opencv-python-headless`） | OCR、去識別化 | 張量、影像前處理、輪廓、擦除 | BSD-3-Clause 等、Apache-2.0 |
+| Pillow | OCR、去識別化 | 影像解碼與編碼 | MIT-CMU |
+| pypdfium2 | OCR、去識別化 | PDF 轉圖與組回 | BSD-3-Clause、Apache-2.0 |
+| PyObjC（Vision、Quartz） | OCR、去識別化 | 呼叫 Apple Vision | MIT |
+| ONNX Runtime | OCR | 跑 ONNX 模型；CPU 與 Core ML provider | MIT |
+| PyTorch、Transformers、safetensors | OCR | 完整版模型（GPU 或 CPU）與 Flash 的備用路徑 | BSD 類、Apache-2.0、Apache-2.0 |
+| sikadeer-ocr、sikadeer-flash-ocr | OCR | 兩個模型的程式（git 固定 commit） | Apache-2.0 |
+| python-multipart、PyYAML | OCR | 文件上傳、設定檔 | Apache-2.0、MIT |
+| phonenumberslite | 去識別化 | 電話號碼 | Apache-2.0 |
+| python-stdnum | 去識別化 | 卡號的 Luhn 檢查 | LGPL-2.1-or-later |
+| PostgreSQL 18、uv、Node.js | 系統（Homebrew） | 閘道的資料庫、Python 環境、Prisma | PostgreSQL License、MIT 或 Apache-2.0、MIT |
+| Caddy 或 cloudflared | 系統（選用） | TLS 入口 | Apache-2.0 |
+
+`clients/python` 只用標準函式庫。
+
 ## 伺服器上的部署
 
 ```mermaid
@@ -124,7 +154,7 @@ flowchart TB
     subgraph ld["launchd LaunchAgents"]
       P["proxy，選用<br/>Caddy"]
       G["gateway"]
-      S["每個服務一個<br/>ocr"]
+      S["每個服務一個<br/>ocr、redact"]
       B["backup<br/>每天 03:30"]
     end
     DB[("PostgreSQL<br/>brew services")]
@@ -215,13 +245,48 @@ Apple Vision 在一個程序內一次只跑一個辨識，加執行緒沒有用�
 
 把照片編碼成 PNG 再交給 Vision，花的時間比辨識還多。改把解碼後的像素包成 `CGImage`：1200 萬像素照片從 0.89 秒降到 0.33 秒，結果完全相同（查證於 2026-12）。
 
-### 推論在 CPU
+### 推論：完整版用 GPU，其餘用 CPU
 
-偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，完整版用 PyTorch CPU，Apple Vision 也指定 CPU 運算裝置。純 CPU 下解碼器每行約 0.7 秒，只有爭議行需要它。要換速度時把 `full.device` 改成 `mps`，約快 3 倍（查證於 2026-12）。
+```mermaid
+---
+config:
+  look: neo
+---
+flowchart TB
+  subgraph dflt["Apple GPU：預設"]
+    FULL["SikaDeer-OCR 完整版<br/>PyTorch mps<br/>full.device: auto"]
+  end
+  subgraph opt["Apple GPU：選用，預設關閉"]
+    direction LR
+    REC["PP-OCRv6 辨識<br/>Core ML，一次 2 行、6 種寬度<br/>OCR_COREML=1"] ~~~ DET["PP-OCRv6 偵測<br/>Core ML<br/>coreml.det_shapes 有列才用"]
+  end
+  subgraph cpu["CPU"]
+    direction LR
+    ORT["ONNX Runtime<br/>偵測、兩個 CTC 讀取器<br/>版面、表格、轉正"] ~~~ AV["Apple Vision 辨識<br/>指定 CPU"] ~~~ RD["去識別化<br/>規則、OpenCV"]
+  end
+  subgraph sys["由 macOS 決定裝置"]
+    FV["Apple Vision<br/>人臉、條碼"]
+  end
+  dflt ~~~ opt ~~~ cpu ~~~ sys
+  style dflt fill:transparent,stroke:#10b981,stroke-width:1.5px
+  style opt fill:transparent,stroke:#10b981,stroke-width:1.5px,stroke-dasharray: 5 5
+  style cpu fill:transparent,stroke:#64748b,stroke-width:1.5px
+  style sys fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
+```
+
+偵測與兩個 CTC 讀取器用 ONNX Runtime 的 `CPUExecutionProvider`，Apple Vision 指定 CPU 運算裝置（改指定 GPU 或 Neural Engine，在 60 張產生的頁面上速度與文字都沒有變，查證於 2026-12）。完整版用 PyTorch 在 GPU 上執行（`full.device: auto`）：爭議行每行約 0.24 秒，CPU 是 0.7 秒（查證於 2026-12）。它在 GPU 上的記憶體還沒量過；`full.device: cpu` 可以關掉。
+
+PP-OCRv6 辨識（讀取器 A）也可以透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行，**預設關閉**，`OCR_COREML=1` 開啟。一次讀 2 行，補到 6 種寬度中容得下它們的最小一種；`fast` 行程的記憶體從 1.8 GB 變成 3.8 GB（讀完 80 頁後的 `footprint`，2026-12）。**開啟時要把 `OCR_FAST_WORKERS` 減半**：在一台忙碌的 M4 Pro 上，2 個 GPU 行程兩輪分別比 4 個 CPU 行程快 4.9 與 2.6 倍，記憶體峰值相近（9.5 GB 對 9.3 GB）；沒有在空閒的機器上量過。`dual` 行程也會載入讀取器 A，開啟時的用量沒量過。偵測留在 CPU，要在 `coreml.det_shapes` 列出形狀才會上 GPU：整頁大小的一個形狀就要約 2.7 GB。
+
+Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度時，ONNX Runtime 會把 Resize 等節點留在 CPU，而且每個新形狀 Core ML 都要重新最佳化。所以上 GPU 的模型固定在一份短清單的形狀上，每個形狀一個 session（見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml) 的 `coreml`）。Core ML 替每個形狀各留一份 GPU 緩衝區，所以形狀越多、批次越大，記憶體越多：一次 8 行、6 種寬度再加 12 種偵測形狀時，一個行程要 21 GB。整頁或一批文字行補到容得下它的最小形狀，補的部分在輸出時切掉。頁面比所有形狀都大（或超過容得下它的最小形狀的 4 倍）、某個 session 建不起來、執行失敗、`OCR_COREML=0`、ONNX Runtime 沒有這個 provider，都交給 CPU session，偵測器與每個讀取器都留著它。服務因此不依賴 GPU。
+
+在 M4 Pro 上、另有一個壓力測試同時在跑時查證（2026-12）：整頁偵測 24 到 300 毫秒，CPU 是 106 到 1216 毫秒；一次 8 行讀完 64 行 0.55 秒，CPU 是 6.4 秒，一次 2 行時每行的時間相近。GPU 算出的和 CPU 一樣：同一份補過的輸入，兩邊的文字與信心值相同。補邊確實改變模型看到的東西，所以偵測器拿什麼來補很重要：它補 0，也就是平均色。重複頁面最後一列與最後一行，在繪製出來的頁面上框移動得比較少，但手機翻拍的高窄收據會有超過一半的輸入被照片的深色邊緣填滿，兩張這樣的頁面在 54 個框中各少了 2 個與 4 個，而且沒有任何錯誤。補 0、偵測在 GPU、讀取在 CPU 時，80 張產生的頁面（每種品質 13,451 字）在乾淨、掃描、翻拍、影印四種品質上分別錯 6、9、7、1,240 字，全部在 CPU 上則是 8、7、5、1,297 字。只有讀取器 A 在 GPU 時（預設的 `coreml` 設定），同樣的 80 頁錯 16、19、116、1,297 字，CPU 是 20、22、119、1,309 字；4,709 行中有 202 行的信心值差超過 0.05，會影響 `hybrid-ocr` 把哪些行送第三讀。寬度少於 6 種時補邊更多，偏移的行也更多。沒有查過真實的掃描或照片。
+
+沒有用到神經網路引擎（Neural Engine）。ONNX Runtime 保留模型的 FP32，Core ML 不在上面跑 FP32；讀取器 A 的 FP16 版在上面更快也更省記憶體（6 種寬度約 1.6 GB），但轉換要多一個相依套件，而且四次試跑有一次卡住不動，所以沒有採用；偵測沒有變快。版面模型固定形狀時建不起來，表格模型 190 個節點中仍有 90 個在 CPU，ONNX Runtime 1.32 沒有量化運算子的 Core ML 實作，而 Flash 讀取器這類 int8 模型用得到（讀原始碼得知，沒有實際試過），所以這些留在 CPU。
 
 ### 記憶體：按峰值配
 
-併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。`redact` 程序處理 5000 萬像素的頁面時峰值 1.9 GB。[預設上限](configuration.md#ocr-服務)至少是這些峰值的兩倍；`full` 沒有上限，因為在 `mps` 上沒量過。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
+併發負載下 `full` 行程峰值 6.4 GB、`dual` 各約 2.5 GB、`fast` 各約 1 GB（做過 `markdown`、`json` 後約 1.6 GB），合計約 16 到 19 GB；48 GB 的機器還有約 29 GB 給系統、閘道與資料庫（量測於 24 GB 的 M4 Pro，查證於 2026-12）。以上是 `coreml:` 關閉、完整版在 CPU 上的數字。`redact` 程序處理 5000 萬像素的頁面時峰值 1.9 GB。[預設上限](configuration.md#ocr-服務)至少是這些峰值的兩倍；`full` 沒有上限，因為在 `mps` 上沒量過。`coreml:` 開啟時每個 `fast` 行程約多 2 GB，會接近它的預設上限，所以要一併調高 `OCR_FAST_MAX_MEMORY_MB`；`dual` 行程載入同一個辨識模型，開啟時沒量過。要用 `footprint` 量，常駐記憶體看不到 GPU 配置。行程與執行緒數見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)。
 
 ### 原生、不用容器
 

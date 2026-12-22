@@ -42,6 +42,7 @@
 | `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
 | `OCR_FULL_MAX_MEMORY_MB` | 0，不限 | 同上，用於完整版。它在 CPU 上峰值 6.4 GB，在 `mps` 上沒量過，設定前先[量測](operations.md#調整併發) |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
+| `OCR_COREML` | 關 | `1` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以把 `OCR_FAST_WORKERS` 減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器 |
@@ -136,7 +137,7 @@
 | :--- | :--- |
 | `~/macos-ai-gateway/` | 程式與設定（git） |
 | `~/macos-ai-gateway/models/` | 權重，不進版控 |
-| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控 |
+| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控；開啟 GPU 時 `coreml/` 放編譯好的模型（約 2.5 GB，可以刪除） |
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |

@@ -147,7 +147,7 @@ cd ~/macos-ai-gateway && scripts/service.sh status
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 ```
 
-`full` 行程一行，行尾是 `on cpu`（`full.device` 設為 `mps` 時是 `on mps`）。
+`full` 行程一行，行尾是 `on mps`（`full.device` 設為 `cpu` 或沒有 Apple GPU 時是 `on cpu`）。
 
 ## 8. 發金鑰
 

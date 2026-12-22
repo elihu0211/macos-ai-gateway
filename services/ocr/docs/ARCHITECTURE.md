@@ -62,15 +62,15 @@ flowchart TB
     direction LR
     O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> D["detector.py<br/>找行框、透視拉正"]
   end
-  subgraph read["逐行雙讀：CPU、CTC、不生成文字"]
+  subgraph read["逐行雙讀：CTC、不生成文字"]
     direction LR
-    A["Reader A<br/>PP-OCRv6 rec"] --> ARB{{"arbiter.py"}}
-    B["Reader B<br/>SikaDeer-Flash"] --> ARB
+    A["Reader A<br/>PP-OCRv6 rec<br/>CPU，可選 GPU"] --> ARB{{"arbiter.py"}}
+    B["Reader B<br/>SikaDeer-Flash<br/>CPU"] --> ARB
   end
-  T["完整版解碼器<br/>只看這行裁圖"]
+  T["完整版解碼器（GPU）<br/>只看這行裁圖"]
   OUT["文字與覆核標記<br/>每行框、信心度、讀法"]
   ST["structure.py<br/>版面與表格 → markdown、json"]
-  FULL["完整版<br/>轉正後讀整頁"]
+  FULL["完整版（GPU）<br/>轉正後讀整頁"]
   IMG -->|"pp-ocr、hybrid-ocr"| prep
   IMG -->|"kv、sikadeer-ocr"| FULL
   prep --> read
@@ -95,13 +95,13 @@ flowchart LR
     gw["LiteLLM<br/>:4000"] --> api["worker.py :8001<br/>HTTP、排隊<br/>仲裁收尾"]
     subgraph pools["行程池"]
         direction TB
-        f["fast ×4<br/>Apple Vision、PP-OCRv6<br/>版面與表格"] ~~~ d["dual ×2<br/>偵測＋兩個讀取器"] ~~~ u["full ×1<br/>SikaDeer-OCR"]
+        f["fast ×4：CPU<br/>Apple Vision、PP-OCRv6<br/>版面與表格"] ~~~ d["dual ×2：CPU<br/>偵測＋兩個讀取器"] ~~~ u["full ×1：GPU（mps）<br/>SikaDeer-OCR"]
     end
     api --> pools
   style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
-三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
+`OCR_COREML=1` 時，`fast` 與 `dual` 的 Reader A 改在 GPU 上執行（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
 
 ## 3. 模型與權重拆解
 
@@ -130,10 +130,10 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 
 | 模型 | 角色 | 參數 | 檔案 | 執行環境 |
 | --- | --- | ---: | --- | --- |
-| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU |
-| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU |
+| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（在 `coreml.det_shapes` 列出形狀才用 GPU） |
+| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=1` 用 GPU，預設關閉） |
 | SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
-| SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch CPU（可改 `mps`） |
+| SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch GPU（`mps`），沒有時用 CPU |
 | PP-LCNet_x1_0_doc_ori | 整頁方向 | — | ONNX 7 MB | ONNX Runtime CPU |
 | PP-DocLayoutV3 | 版面區塊 | — | ONNX 128 MB | ONNX Runtime CPU |
 | SLANet_plus | 無框線表格的格子 | — | ONNX 8 MB | ONNX Runtime CPU |
@@ -295,8 +295,10 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
 - `enable_cpu_mem_arena = False`：一張大圖用過的記憶體會歸還。
+- Reader A 可另建 GPU 的 session（預設關閉，`OCR_COREML=1` 開啟；偵測要在 `det_shapes` 列出形狀才會建；`pipeline/fixed_shapes.py`，設定在 `coreml:`）：`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，並用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用）。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，每批只補到這幾行需要的寬度），輸出再切回原大小。沒有形狀容得下、session 建不起來、執行失敗、`OCR_COREML=0` 都走原本的 CPU session。多個行程同時啟動時用 `var/coreml/.build.lock` 輪流編譯，建完才寫 `.complete`，被中斷的資料夾下次會被清掉重建。
+- 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
-- 完整版在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍）；改 `device: mps` 時用 BF16，逐行由 0.70 秒降為 0.24 秒、整頁由 5.2 秒降為 1.9 秒。
+- 完整版預設 `device: auto`：有 `mps` 時用 BF16，逐行 0.24 秒、整頁 1.9 秒；在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍），逐行 0.70 秒、整頁 5.2 秒。
 
 ### 記憶體與速度
 
@@ -309,7 +311,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 | fast ×4 | 各約 1 GB；做過 `markdown`、`json` 後各多約 0.6 GB |
 | 合計（含 HTTP 行程） | 約 16 GB；`fast` 全部載入版面模型時約 19 GB |
 
-48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
+開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字。表中的 `full` 是在 CPU 上量的，用 `mps` 時的記憶體還沒量過。48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
 
 | 工作 | 耗時 |
 | --- | --- |

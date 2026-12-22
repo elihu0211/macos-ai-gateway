@@ -39,6 +39,25 @@ class Cpu:
 
 
 @dataclass(frozen=True)
+class Coreml:
+    """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
+
+    Off by default. Core ML keeps GPU buffers for every shape, in every process, so the defaults are few: reader A
+    only, two lines a call. With eight lines and twelve detector shapes on top a process took 21 GB.
+
+    One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
+    reads what fits none of them and everything when this is off or the provider is missing."""
+
+    enabled: bool = False
+    cache_dir: str = "var/coreml"  # compiled models, from the repository root; deleting it only costs the rebuild
+    # widths of the recognition canvas; the height is recognizer.a_height
+    rec_widths: list[int] = field(default_factory=lambda: [320, 480, 640, 960, 1280, 1920])
+    rec_batch: int = 2  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
+    # [height, width] of detection inputs for the GPU; one page sized shape alone takes about 2.7 GB a process
+    det_shapes: list[list[int]] = field(default_factory=list)  # none: the detector stays on the CPU
+
+
+@dataclass(frozen=True)
 class Preprocess:
     max_side: int = 4000
     min_side: int = 64
@@ -84,7 +103,7 @@ class Full:
     """The full SikaDeer-OCR: third reader for disputed lines, and the markdown / json / kv tasks."""
 
     escalate: bool = True  # False: no language model is used for the text task
-    device: str = "cpu"  # cpu | mps | auto
+    device: str = "auto"  # cpu | mps | auto
     threads: int = 8  # CPU threads when device is cpu
 
 
@@ -92,6 +111,7 @@ class Full:
 class Config:
     models: Models
     cpu: Cpu = field(default_factory=Cpu)
+    coreml: Coreml = field(default_factory=Coreml)
     preprocess: Preprocess = field(default_factory=Preprocess)
     detector: Detector = field(default_factory=Detector)
     recognizer: Recognizer = field(default_factory=Recognizer)
@@ -140,6 +160,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     for key, variable in (("fast_workers", "OCR_FAST_WORKERS"), ("dual_workers", "OCR_DUAL_WORKERS")):
         if os.environ.get(variable):
             cpu[key] = int(os.environ[variable])
+    coreml = dict(data.get("coreml") or {})
+    if os.environ.get("OCR_COREML"):
+        coreml["enabled"] = os.environ["OCR_COREML"].strip().lower() not in ("0", "off", "false", "no")
     recognizer = dict(data.get("recognizer") or {})
     if os.environ.get("OCR_LANGUAGES"):
         recognizer["a_traditional_only"] = wants_traditional_only(os.environ["OCR_LANGUAGES"])
@@ -147,6 +170,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     return Config(
         models=resolved,
         cpu=_section(Cpu, cpu, "cpu"),
+        coreml=_section(Coreml, coreml, "coreml"),
         preprocess=_section(Preprocess, data.get("preprocess"), "preprocess"),
         detector=_section(Detector, data.get("detector"), "detector"),
         recognizer=_section(Recognizer, recognizer, "recognizer"),
