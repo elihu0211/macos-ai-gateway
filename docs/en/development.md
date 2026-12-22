@@ -80,7 +80,7 @@ More than 3 simultaneous `sikadeer-ocr` requests should produce 429s. The `full`
 | :--- | :--- |
 | `lint` | Every event: shellcheck, ruff (syntax and pyflakes), actionlint |
 | `test` | Not on a pull request, on macOS: `scripts/test.sh`, the three `unittest` suites: queues, arbiter and the deploy script; the Documents API over HTTP; de-identification |
-| `install` | Not on a pull request, on macOS: the deployment steps on a clean Mac, launchd services, smoke tests, chat and Documents calls with a virtual key, a backup, uninstall |
+| `install` | Not on a pull request, on macOS: the deployment steps on a clean Mac, launchd services, smoke tests, a signed test release deployed by the `update` job, chat and Documents calls with a virtual key, a backup, uninstall |
 | `ci` | Succeeds only when the jobs that should have run did: all three, or `lint` alone on a pull request. This is the one `update.sh` reads, and it reads it on a `main` commit, where all three ran |
 
 ### Test on your own Mac
@@ -191,6 +191,6 @@ Use `Lane` and `WorkerPool` from `lib/aigw/queueing.py` for admission and worker
 
 ## Ship to the server
 
-GitHub rejects a direct push to `main`: open a pull request and merge it once `ci` passes. Wait for `ci` to pass on `main` too, then run `scripts/update.sh` on the server. A `v*` tag cannot be moved or deleted once it is pushed. Change documentation in the same commit as the code it describes.
+GitHub rejects a direct push to `main`: open a pull request and merge it once `ci` passes. Wait for `ci` to pass on `main` too, then run `scripts/update.sh` on the server; one with automatic updates waits for you to [release a version](operations.md#release-a-version). A `v*` tag cannot be moved or deleted once it is pushed. Change documentation in the same commit as the code it describes.
 
 The index is `README.md` and `README.zh-TW.md`. Documents exist in `docs/en/` and `docs/zh-TW/`; change both. Architecture images are drawn from the `.yml` files in `docs/assets/`; edit the spec and redraw.

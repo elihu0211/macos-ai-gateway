@@ -157,13 +157,14 @@ flowchart TB
       G["gateway"]
       S["每個服務一個<br/>ocr、redact"]
       B["backup<br/>每天 03:30"]
+      U["update，選用<br/>每天 04:30"]
     end
     DB[("PostgreSQL<br/>brew services")]
     K["登入 Keychain<br/>四筆密鑰"]
     F["models/、logs/、backups/"]
     H["GPU（Metal）<br/>Neural Engine"]
   end
-  R -->|"update.sh：由你執行時拉取"| srv
+  R -->|"update.sh 拉取：由你執行，或 update 工作"| srv
   C -->|"HTTPS"| P
   P --> G
   A -->|"4000 埠 /ui"| G
@@ -299,13 +300,14 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 
 ### 以 git 為唯一事實來源，不用 GitOps 控制器
 
-程式、設定、lockfile、服務定義都在 git；機器差異只放 `settings.env`。由人在伺服器上執行 `update.sh`。每個服務實際推論一次通過，才算更新成功，否則退回。
+程式、設定、lockfile、服務定義都在 git；機器差異只放 `settings.env`。由人在伺服器上執行 `update.sh`，或開啟選用的[自動更新](operations.md#自動更新)。每個服務實際推論一次通過，才算更新成功，否則退回。
 
 | 做法 | 採用 | 原因 |
 | :--- | :--- | :--- |
-| 由人執行 `update.sh` 拉取 | 是 | 單機上可回滾、可追溯，不多任何常駐元件 |
+| 由人執行 `update.sh` 拉取 | 是，預設 | 單機上可回滾、可追溯，不多任何常駐元件 |
+| 排程拉取簽過章的版本標籤 | 選用，預設關閉 | 能推送還不夠，要有簽署金鑰才能讓程式在伺服器上執行；可信金鑰的清單放在伺服器上，推送改不到 |
 | Argo CD、Flux 等控制器 | 否 | 它們調和的是 Kubernetes 叢集 |
-| 排程自動拉取 | 否 | 推上公開倉庫的內容會直接在伺服器上執行 |
+| 排程拉取分支的最新提交 | 否 | 推上公開倉庫的內容會直接在伺服器上執行 |
 
 ### TLS 是獨立的一塊
 
@@ -332,4 +334,5 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 | 資料庫 | 專用的非超級使用者角色；存進去的憑證以 salt key 加密 |
 | 內容 | 輸入與結果不寫紀錄；用量紀錄留 90 天 |
 | 輸入 | 只收 data URI、不抓網址；請求上限 32 MB、影像上限 5000 萬像素 |
+| 部署 | 只部署 CI 通過的提交；自動更新另外要求版本標籤有可信金鑰的簽章 |
 | 供應鏈 | 版本與雜湊鎖定；權重固定 revision，因為它帶有載入時執行的程式碼 |

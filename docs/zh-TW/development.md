@@ -80,7 +80,7 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 | :--- | :--- |
 | `lint` | 每種觸發都跑：shellcheck、ruff（語法與 pyflakes）、actionlint |
 | `test` | PR 不跑，在 macOS 上：`scripts/test.sh`，三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
-| `install` | PR 不跑，在 macOS 上：在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
+| `install` | PR 不跑，在 macOS 上：在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、讓 `update` 工作部署一個測試用的已簽署版本、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
 | `ci` | 該跑的工作都成功才成功：三項都要，PR 上則是只有 `lint`。`update.sh` 只認這一項，而且是看 `main` 上的提交，那裡三項都跑過 |
 
 ### 在自己的 Mac 上測
@@ -191,6 +191,6 @@ uv lock --project services/ocr
 
 ## 發佈到伺服器
 
-GitHub 不接受直接推送到 `main`：開 PR，`ci` 通過後合併。等 `main` 上的 `ci` 也通過，再到伺服器執行 `scripts/update.sh`。`v*` 標籤推上去後不能改也不能刪。文件和它描述的程式在同一個提交裡改。
+GitHub 不接受直接推送到 `main`：開 PR，`ci` 通過後合併。等 `main` 上的 `ci` 也通過，再到伺服器執行 `scripts/update.sh`；開了自動更新的伺服器則等你[發布版本](operations.md#發布版本)。`v*` 標籤推上去後不能改也不能刪。文件和它描述的程式在同一個提交裡改。
 
 索引是 `README.md` 與 `README.zh-TW.md`。文件有 `docs/en/`、`docs/zh-TW/` 兩份，一起改。架構圖由 `docs/assets/` 的 `.yml` 畫出，改規格再重畫。

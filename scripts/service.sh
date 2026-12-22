@@ -10,6 +10,9 @@ PREFIX=local.macos-ai-gateway
 DOMAIN="gui/$(id -u)"
 
 long_running="$(services) gateway${PROXY_HOSTNAME:+ proxy}"
+# the daily jobs; the update to the newest signed release only when settings.env asks for it
+scheduled=backup
+[ "$AUTO_UPDATE" != true ] || scheduled="backup update"
 
 plist() { echo "$AGENT_DIR/$PREFIX.$1.plist"; }
 installed() {
@@ -20,15 +23,16 @@ installed() {
 }
 
 write_plist() {
-  local name="$1" script extra
+  local name="$1" script extra arguments="" hour=""
   case "$name" in
-  backup) script=scripts/backup.sh ;;
+  backup) script=scripts/backup.sh hour=3 ;;
+  update) script=scripts/update.sh hour=4 arguments="<string>--release</string>" ;;
   gateway) script=gateway/run.sh ;;
   proxy) script=scripts/proxy.sh ;;
   *) script="services/$name/run.sh" ;;
   esac
-  if [ "$name" = backup ]; then
-    extra="<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>"
+  if [ -n "$hour" ]; then
+    extra="<key>StartCalendarInterval</key><dict><key>Hour</key><integer>$hour</integer><key>Minute</key><integer>30</integer></dict>"
   else
     # Interactive: without it launchd throttles the CPU and I/O of a job. The default limit of
     # 256 open files is too low for a server.
@@ -42,7 +46,7 @@ write_plist() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$PREFIX.$name</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/$script</string></array>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/$script</string>$arguments</array>
   <key>EnvironmentVariables</key><dict>
     <key>PGPORT</key><string>$PGPORT</string>
     <key>LOG_DIR</key><string>$LOG_DIR</string>
@@ -65,9 +69,12 @@ unload() {
   while launchctl print "$DOMAIN/$PREFIX.$1" >/dev/null 2>&1; do sleep 1; done
 }
 
-remove_all() {
+running() { [[ "$(launchctl print "$DOMAIN/$PREFIX.$1" 2>/dev/null)" == *$'\n\tpid = '* ]]; }
+
+remove_all() { # [job to leave alone]
   local name
   for name in $(installed); do
+    [ "$name" != "${1:-}" ] || continue
     unload "$name"
     rm -f "$(plist "$name")"
   done
@@ -89,11 +96,15 @@ install)
   [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
   check_settings
   mkdir -p "$AGENT_DIR" "$LOG_DIR"
+  # The update job comes through here itself, and unloading it would kill the update halfway. While it runs
+  # it stays loaded as it is; a changed definition counts from the next install or login.
+  keep=""
+  ! running update || keep=update
   # start from nothing, so that a removed service or a disabled proxy leaves no job behind
-  remove_all
-  for name in $long_running backup; do
+  remove_all "$keep"
+  for name in $long_running $scheduled; do
     write_plist "$name"
-    launchctl bootstrap "$DOMAIN" "$(plist "$name")"
+    [ "$name" = "$keep" ] || launchctl bootstrap "$DOMAIN" "$(plist "$name")"
   done
   echo "Installed. Check with scripts/service.sh status; logs are in $LOG_DIR"
   ;;
@@ -118,7 +129,7 @@ restart)
   for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
   ;;
 status)
-  for name in $long_running backup; do
+  for name in $long_running $scheduled; do
     printf '%-8s ' "$name"
     if ! info="$(launchctl print "$DOMAIN/$PREFIX.$name" 2>/dev/null)"; then
       echo "not installed"
@@ -126,6 +137,10 @@ status)
     fi
     awk -F'= ' '/^\tstate =/{s=$2} /^\tpid =/{p=$2} /^\tlast exit code =/{e=$2} END{print s, (p ? "pid " p : ""), (e ? "last exit " e : "")}' <<<"$info"
   done
+  if [ "$AUTO_UPDATE" = true ]; then
+    printf 'last automatic update: '
+    cat "$ROOT/var/release-result" 2>/dev/null || echo "none yet"
+  fi
   for name in $(services); do
     printf '%s health: ' "$name"
     curl -s -m 5 "http://127.0.0.1:$(port_of "$name")/health" || printf 'no answer'
