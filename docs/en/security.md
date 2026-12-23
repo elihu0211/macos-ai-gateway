@@ -6,15 +6,15 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 | Question | State | In one line |
 | :--- | :--- | :--- |
-| [1. SSL inspection](#1-does-it-withstand-ssl-inspection-by-a-company-firewall) | Partly | Yes when the program trusts only our root certificate, no with the system trust store |
-| [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS is the only layer; the server has to see the image to read it |
-| [3. A false public key](#3-how-do-callers-know-the-certificate-is-the-real-one) | Procedure in place | Compare the SHA-256 fingerprint of the root certificate over a separate channel |
+| [1. SSL inspection](#1-does-it-withstand-ssl-inspection-by-a-company-firewall) | No | The public address has a public certificate, and a computer that trusts the company's CA accepts the interception; ask their IT to exclude this host name |
+| [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS is the only layer; Cloudflare and the server both see the image |
+| [3. A false public key](#3-how-do-callers-know-the-certificate-is-the-real-one) | Ordinary HTTPS checks | The system trust store verifies it; the issuer shows whether a company device inspects the connection |
 | [4. Written to the SSD](#4-are-files-written-to-the-ssd) | Yes | The documents API keeps the upload until the job ends and the result for 24 hours more |
 | [5. Proof of deletion](#5-can-you-prove-a-file-is-destroyed) | Partly | A signed deletion record; it proves neither that no other copy exists nor that the blocks of the SSD are cleared |
 | [6. Left after a crash](#6-does-a-crash-leave-files-behind) | Yes, cleared on restart | Clean-up code does not run when a process is killed; the next start does it |
 | [7. Keys](#7-where-are-the-keys-and-can-operators-export-them) | Partly | In the Keychain, but whoever can log in as the service account can export them |
 | [8. Recorded content](#8-does-litellm-record-files-or-results) | Mostly | Images and results reach neither the database nor the logs; error messages do |
-| [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the proxy has no rate limit |
+| [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the public entry has no rate limit |
 | [10. Memory](#10-does-memory-run-out-when-many-people-upload-large-files) | Partly | Not with ordinary scans; it may when every limit is reached at once |
 | [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
 | [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Yes | Scripts never run; a PDF is parsed in a sandboxed process, and too much time or memory costs one job |
@@ -23,14 +23,11 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 ### 1. Does it withstand SSL inspection by a company firewall
 
-**Yes, when the calling program trusts only the root certificate of this server: interception then breaks the connection and no content leaks.** The Python client takes the root as `ca_file`, the examples as `--ca-file`; see [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
+**No.** Other machines come in through Cloudflare, which presents a public certificate. On a computer that already trusts the company's own CA, the inspecting device can open the connection and see files, keys and results.
 
 - **TLS 1.3 alone does not stop it.** The inspecting device signs a certificate with the company's own CA. A computer that already trusts that CA accepts it, whatever the TLS version.
-- **Installing our root in the system trust store is not enough.** The company's root stays trusted next to it, and the interception still works.
-- **Browsers no longer support public key pinning** (Chrome and Firefox removed HPKP), so this works only in programs we control.
-- **The caller's IT has to exclude this host name from decryption**, or the connection keeps failing.
-
-**Optional: mutual TLS, off by default.** With `PROXY_CLIENT_CA` set, the proxy answers only computers that hold a certificate you signed, so a stolen key is of no use on a computer without one; how, and what it does not cover, is in [client certificates](deploy-server.md#client-certificates-mtls-optional). It does not replace the above: the server refuses the inspecting device, but the file has been handed to it by then.
+- **Pinning the certificate is no way out.** Cloudflare replaces it regularly and [does not support pinning](https://developers.cloudflare.com/ssl/reference/certificate-pinning/).
+- **Ask the caller's IT to exclude this host name from decryption.** Who issued the certificate received tells whether the connection is inspected, see [question 3](#3-how-do-callers-know-the-certificate-is-the-real-one).
 
 ### 2. Is the content still protected when HTTPS is broken
 
@@ -38,16 +35,19 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 - **"Zero knowledge" does not hold.** OCR has to read the image, so the server always sees plain text. Please do not claim otherwise.
 - **Web Crypto in the browser does not stop someone who can change the traffic**, because they can also change the page that does the encrypting. This project has no upload page of its own either.
-- **Send confidential documents over a LAN or VPN to Caddy.** TLS then ends on this Mac. A Cloudflare Tunnel ends it at Cloudflare, which can read the content.
+- **Do not send documents that no third party may see through Cloudflare Tunnel.** TLS ends at Cloudflare, which can read the content. Process them on the server, or call through the [SSH tunnel](deploy-server.md#8-issue-keys): the content is then opened only on this Mac.
 
-Not done: envelope encryption (HPKE) for the documents API, so that only the OCR service can open a file. It is worth doing only when traffic must pass a third party, and the results have to be encrypted too.
+Not done: envelope encryption (HPKE) for the documents API, so that only the OCR service can open a file. It is worth doing only when documents must travel through Cloudflare without it seeing them, and the results have to be encrypted too.
 
 ### 3. How do callers know the certificate is the real one
 
-**They compare the SHA-256 fingerprint of the root certificate over a channel other than the one the file came through**: a contract, a handover in person, or a phone number they already knew. `scripts/ca-fingerprint.sh` prints it on the server; the steps are in [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
+**The system trust store verifies it, as for any HTTPS site. Never turn verification off.** Cloudflare obtains the certificate; [Let's Encrypt, Google Trust Services or SSL.com issues it](https://developers.cloudflare.com/ssl/reference/certificate-authorities/), it is [valid for 90 days](https://developers.cloudflare.com/ssl/reference/certificate-validity-periods/) and replaced automatically, so do not compare fingerprints.
 
-- Compare the **root**. The server certificate gets a new key at every renewal, so checking it proves nothing.
-- A fingerprint in the same e-mail as the file is useless: whoever can swap the file can swap the fingerprint.
+Look at the issuer on the caller's side; if it is the company's own CA, the connection is opened on the way:
+
+```bash
+openssl s_client -connect ai.example.com:443 -servername ai.example.com </dev/null 2>/dev/null | openssl x509 -noout -issuer
+```
 
 ## Retention and deletion
 
@@ -101,7 +101,7 @@ Ask your legal department whether a contract requires it, how long records must 
 
 - **Separate accounts keep operators out:** run the services under a macOS account of their own, whose password operators do not have, and give them no `sudo`. For administration, [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account). The whole set-up with a dedicated account has not been tested.
 - **The Secure Enclave cannot hold the master key.** It only keeps P-256 keys it made itself, and LiteLLM needs the key in plain text to work.
-- **There is no private key for decryption**, because there is no encryption above TLS. The private key to guard is Caddy's root key: whoever has it can pose as any website to programs that trust the root.
+- **There is no private key for decryption**, because there is no encryption above TLS. What to guard for the public entry are the [two credentials](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/) in `~/.cloudflared/`: `cert.pem` manages every tunnel of the account, so delete it after the set-up; `<UUID>.json` runs this tunnel, and whoever has it could start a second connector and receive part of the requests (inferred, not tested).
 - **Make PostgreSQL ask for a password.** Homebrew's default asks for none, so other accounts on the same Mac can read and change the database. `healthcheck.sh` warns when it does; [step 4 of the deployment](deploy-server.md#4-install-the-tools) says how to change it.
 
 ### 8. Does LiteLLM record files or results
@@ -125,11 +125,10 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | :--- | :--- | :--- |
 | OCR and de-identification services | `127.0.0.1` | Fixed, no setting changes it |
 | LiteLLM | `127.0.0.1` by default | `GATEWAY_HOST` can open it, but as plain HTTP, for tests only |
-| Caddy | Every interface | Serves only the calling paths; the admin UI is for this machine by default; request sizes are limited |
+| `cloudflared` | No inbound port; one metrics port on this machine | Connects out to Cloudflare and forwards only the calling paths; the admin UI is not published |
 
-- **The proxy has no rate limit.** The standard build of Caddy does not include one. LiteLLM limits each key instead: a new one gets 16 requests at a time and 600 a minute unless you [give it others](deploy-server.md#8-issue-keys). Keys made before this default have no limit until you set one. Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
+- **The public entry has no rate limit.** Cloudflare Free has [one rate limiting rule, which counts by IP only](https://developers.cloudflare.com/waf/rate-limiting-rules/), and the deployment steps do not set it. LiteLLM limits each key instead: a new one gets 16 requests at a time and 600 a minute unless you [give it others](deploy-server.md#8-issue-keys). Keys made before this default have no limit until you set one. Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
 - **`127.0.0.1` does not tell accounts apart.** Any program on the same Mac can use the inference services without a key, though it cannot see other callers' documents.
-- **Do not point a Cloudflare Tunnel at Caddy.** Requests would seem to come from this machine, and the admin UI could become public (inferred, not tested).
 
 ## Memory, engines and hostile files
 
@@ -204,11 +203,10 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 
 **You can say:**
 
-- Traffic uses TLS. When the client program trusts only the root certificate of this system, interception by a company firewall breaks the connection instead of leaking content.
+- Traffic uses TLS. For calls from other machines TLS ends at Cloudflare, which passes them on through Cloudflare Tunnel; Cloudflare is a third party that can see the content.
 - Files uploaded through the documents API are deleted when the job ends, and results 24 hours after completion or on request.
 - Images and results are not written to the gateway's database or logs. Usage records are kept for 90 days.
 - After a document is deleted, a deletion record signed by the server can be had.
-- Callers can be required to show a certificate signed by the server (mutual TLS, optional and off by default).
 - Inference runs on this machine, and the inference services accept only local connections.
 
-**Do not say:** zero knowledge, never touches the disk, completely destroyed, gone when the power is off, operators cannot get the keys.
+**Do not say:** zero knowledge, end-to-end encrypted, only we can see the content, never touches the disk, completely destroyed, gone when the power is off, operators cannot get the keys.

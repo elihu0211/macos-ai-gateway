@@ -201,115 +201,54 @@ Without the SikaDeer weights, give `client.py` and `curl` the model `pp-ocr` and
 
 ## 10. Let other machines in
 
-The gateway listens on loopback only. Skip this step if every caller runs on the server. Otherwise put TLS in front of it:
+The gateway listens on loopback only. Skip this step if every caller runs on the server. Other machines come in through Cloudflare Tunnel: `cloudflared` connects from the server out to Cloudflare, so no inbound port is opened. You need a [domain whose DNS Cloudflare manages](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/); the examples use `ai.example.com`.
 
-| | Caddy (bundled) | Cloudflare Tunnel |
-| :--- | :--- | :--- |
-| Reach | LAN or VPN | Internet, no open ports |
-| Certificate | Caddy's own authority; the calling program is given its root | Public, nothing to install |
-| Path of the data | Stays on your network | Passes through Cloudflare and is decrypted there |
-| Limits | Your own (32 MB) | 100 MB upload on Free and Pro, 125 s to answer ([Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), checked 2026-12) |
+| | Cloudflare Tunnel (checked 2026-12) |
+| :--- | :--- |
+| Certificate | Public, nothing to install for callers. It [covers the domain and one level below it](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/) only, so do not use a name such as `api.ai.example.com` |
+| Path of the data | Passes through Cloudflare and is decrypted there |
+| Limits | [100 MB upload](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/) on Free and Pro; [125 seconds to answer](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), then 524 |
+| Firewall | Only [outbound port 7844](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/): UDP for QUIC, TCP when that is blocked |
 
-One of the two is enough: with Cloudflare Tunnel you do not need Caddy.
+**Documents that no third party may see do not belong here.** Process them on the server, or call `http://127.0.0.1:4000` through the SSH tunnel of step 8: the content is then opened only on this Mac.
 
-### Caddy, for a LAN
+### Create the tunnel
 
-```bash
-brew install caddy
-```
+Run these on the server. `login` prints a URL: open it in the browser of your own computer, pick the domain and authorize:
 
 ```bash
-mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOSTNAME=$(scutil --get LocalHostName).local" >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+brew install cloudflared
 ```
 
 ```bash
-cd ~/macos-ai-gateway && scripts/service.sh install
+cloudflared tunnel login
 ```
-
-Check from the server:
 
 ```bash
-curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
+cloudflared tunnel create macos-ai-gateway
 ```
-
-#### Hand out the root certificate
-
-Callers use `https://<name>.local/v1` and recognise this server by Caddy's root certificate. The root is no secret, but nobody may swap it on the way, so the file and its fingerprint travel by **different channels**:
-
-1. Read the fingerprint on the server:
 
 ```bash
-cd ~/macos-ai-gateway && scripts/ca-fingerprint.sh
+cloudflared tunnel route dns macos-ai-gateway ai.example.com
 ```
 
-2. Give `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` to the caller in any way you like. `root.key` in the same folder is the private key: never hand it out.
-3. Give the fingerprint separately: in the contract or handover document, in person, or read out over a phone number you already knew. In the same e-mail as the file it proves nothing, because whoever can swap the file can swap the fingerprint.
-4. The caller computes it from the file received, and uses the file only if everything after the equals sign is identical:
+### Publish only the calling paths
 
 ```bash
-openssl x509 -in root.crt -noout -fingerprint -sha256
+cp ~/macos-ai-gateway/deploy/cloudflared.example.yml ~/.cloudflared/config.yml && chmod 600 ~/.cloudflared/config.yml
 ```
 
-5. Give the file to the **program**, not to the system's trust store: `ca_file="root.crt"` in the [Python client](../../clients/python/README.md), `--ca-file root.crt` with the examples `documents.py` and `redact.py`, `SSL_CERT_FILE=root.crt` for the OpenAI SDK.
-
-A program that trusts only this root cannot be fooled by a corporate firewall that inspects TLS: the connection fails and nothing leaks. Ask their IT to exclude this host from decryption. In the system's trust store that protection is gone, because the company's own root is there too; and whoever obtains `root.key` could pose as any website to that computer.
-
-The `curl` that ships with macOS accepts certificates the system trusts even with `--cacert` (checked 2026-12), so the `curl` above shows that the server answers, not that nobody inspects the connection.
-
-The root is valid for 10 years, so it is compared once. The server certificate lasts 12 hours and gets a new key at every renewal: do not compare that one.
-
-#### Client certificates (mTLS, optional)
-
-By default any computer that has a key can call. With this on, the proxy answers only computers that show a certificate you signed; without one, or with somebody else's, no request is read.
-
-1. The caller makes a private key and a request on their own computer and gives you `client.csr` only. The key does not travel:
+In `~/.cloudflared/config.yml` fill in the UUID that `create` printed (twice), your user name and the hostname. Then check that the rules are valid and that the Admin UI maps to `http_status:404`:
 
 ```bash
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=alice-laptop" -keyout client.key -out client.csr && chmod 600 client.key
+cloudflared tunnel ingress validate
 ```
-
-Do not leave out `ec_param_enc:named_curve`: what the `openssl` of macOS makes without it, the proxy refuses.
-
-2. Sign it on the server, valid for 365 days unless a second argument says otherwise:
 
 ```bash
-cd ~/macos-ai-gateway && scripts/client-cert.sh sign client.csr > client.pem
+cloudflared tunnel ingress rule https://ai.example.com/ui
 ```
 
-The first run makes the authority that signs, `client-ca/` next to `settings.env`, and prints the line to add to the settings. Give `client.pem` back to the caller.
-
-3. Turn it on **once every caller has a certificate**: add the printed `PROXY_CLIENT_CA="…"` to `settings.env` and restart. From then on a caller without one cannot connect.
-
-```bash
-cd ~/macos-ai-gateway && scripts/service.sh restart
-```
-
-4. Callers show the certificate: the Python client takes `client_cert="client.pem", client_key="client.key"`, the examples `documents.py` and `redact.py` take `--client-cert client.pem --client-key client.key`, and `curl` takes `--cert client.pem --key client.key`. The OpenAI SDK takes the same through its HTTP client (as in the [README of openai-python](https://github.com/openai/openai-python#mutual-tls), read 2026-12, not tried here):
-
-```python
-context = ssl.create_default_context(cafile="root.crt")
-context.load_cert_chain("client.pem", "client.key")
-client = OpenAI(base_url="https://<name>.local/v1", api_key=key,
-                http_client=DefaultHttpx2Client(verify=context, follow_redirects=False))
-```
-
-Limits:
-
-- **Only what goes through Caddy is protected.** A Cloudflare Tunnel, and this machine itself (an SSH tunnel included), reach the gateway without it.
-- **A certificate is not bound to a key.** Whoever steals a key and has any valid certificate can call.
-- **Caddy checks no revocation list.** When a computer is lost, block that person's virtual key. To make certificates themselves invalid, delete `client-ca/`, make it again and sign everyone anew.
-- `client-ca/ca.key` can sign any certificate; do not copy it anywhere. Sign a new one before a certificate runs out.
-- A browser needs a certificate too for an Admin UI that Caddy opens to `PROXY_ADMIN_RANGES`; or use an SSH tunnel.
-
-#### Limits and open paths
-
-Document uploads have their own size limit (51 MB). A key needs extra access for the [Documents API](documents-api.md).
-
-Only the calling and health paths are open to everyone. The Admin UI and management routes answer 403 unless the source is in `PROXY_ADMIN_RANGES`; keep using the SSH tunnel, or add your computer's address.
-
-### Cloudflare Tunnel, for the internet
-
-Create the tunnel and its DNS name as in [Cloudflare's guide](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/), then copy `deploy/cloudflared.example.yml`, set your hostname, and run `cloudflared` with it. The example publishes only the calling paths, so the Admin UI stays off the internet. Tell the gateway there is a proxy on this machine:
+Tell the gateway there is a proxy on this machine, so that it takes the caller's address from it:
 
 ```bash
 mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOCAL_PROXY=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
@@ -321,9 +260,57 @@ cd ~/macos-ai-gateway && scripts/service.sh restart
 
 Do not set LiteLLM's `PROXY_BASE_URL` in `settings.env`: with it, signing in to the Admin UI over an SSH tunnel sends you to the public address.
 
-Callers use `https://your-hostname/v1`. Give every caller its own key with a rate limit: the endpoint is now reachable by anyone.
+### Run it as a service
 
-Cloudflare opens the TLS connection and can see files, keys and results. Documents that no third party may see go over a VPN to Caddy instead, where TLS ends on this Mac.
+```bash
+cloudflared service install
+```
+
+Leave out `sudo`: with it, `cloudflared` reads `/etc/cloudflared` instead. Without it the service starts at login, like the gateway.
+
+`cloudflared` 2026.12.2 does not write `tunnel run` into the service definition; the service then restarts for ever and logs ``use `cloudflared tunnel run` to start tunnel`` (checked 2026-12). Add the two arguments, once, and load it again:
+
+```bash
+plist=~/Library/LaunchAgents/com.cloudflare.cloudflared.plist; plutil -insert ProgramArguments -string tunnel -append "$plist" && plutil -insert ProgramArguments -string run -append "$plist"
+```
+
+```bash
+launchctl bootout gui/$(id -u)/com.cloudflare.cloudflared; sleep 2; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+```
+
+The log is `~/Library/Logs/com.cloudflare.cloudflared.err.log`; four lines with `Registered tunnel connection` mean it is connected. After a change to `config.yml`, restart it with `launchctl kickstart -k gui/$(id -u)/com.cloudflare.cloudflared`.
+
+`~/.cloudflared/` holds two credentials ([what each permits](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/)):
+
+| File | What it can do | What to do with it |
+| :--- | :--- | :--- |
+| `cert.pem` | Manage **every** tunnel of the account, for at least 10 years | Not needed to run the tunnel: delete it when you are done, and `login` again to manage tunnels. If it leaks, delete the Cloudflare Tunnel API Token under **My Profile → API Tokens** at Cloudflare |
+| `<UUID>.json` | Run this one tunnel, nothing else | Keep it on the server; do not hand it out |
+
+### Settings at Cloudflare
+
+Set these on the domain. The first two affect this hostname only:
+
+| Setting | How | Why |
+| :--- | :--- | :--- |
+| HTTP to HTTPS | **Rules → Create rule → Redirect Rule**, wildcard pattern `http://ai.example.com/*` → `https://ai.example.com/${1}`, 301, preserve the query string ([Cloudflare's example](https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-admin-https/)) | `http://` works too by default. A redirect does not protect the first request: its key has already travelled in plain text and has to be replaced |
+| Browser Integrity Check off | **Rules → Create rule → Configuration Rule**, condition `http.host eq "ai.example.com"`, turn **Browser Integrity Check** off ([documentation](https://developers.cloudflare.com/waf/tools/browser-integrity-check/)) | It is on by default and refuses the default User-Agent of Python's `urllib` with 403 `error code: 1010` |
+| No Bot Fight Mode | Leave it off | It may stop API calls, and [no rule can exempt them](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) |
+| Minimum TLS version | **SSL/TLS → Edge Certificates → Minimum TLS Version**, 1.2 | The default is 1.0; Cloudflare [recommends 1.2](https://developers.cloudflare.com/ssl/reference/protocols/) for internal business applications. **This changes the whole domain**; a single hostname needs the paid Advanced Certificate Manager |
+
+### Check
+
+From another computer. The answers have to be 401 and 404:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/v1/models
+```
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/ui
+```
+
+Callers use `https://ai.example.com/v1`. Anyone can reach this address, so give every caller its own key with a rate limit. To admit only certain machines, Cloudflare can ask for an [Access service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) or a [client certificate](https://developers.cloudflare.com/ssl/client-certificates/) (not tried with this project).
 
 ## 11. Acceptance
 

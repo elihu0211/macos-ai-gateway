@@ -136,7 +136,7 @@ The automated tests cover queueing, arbitration, the Documents API, de-identific
 | `documents/` | Both `unittest` sets above, then `services/ocr/examples/documents.py` through the gateway |
 | `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
 | Detection, cropping, arbitration thresholds, preprocessing | Run `src/evaluate.py` on images with known text and re-measure the [OCR evaluation](ocr-evaluation.md) |
-| `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through the proxy works |
+| `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through Cloudflare Tunnel works |
 | `scripts/` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh`, the `tests/` suite for `update.sh`, then run the script |
 
 ## Upgrade LiteLLM
@@ -194,7 +194,7 @@ Use `Lane` and `WorkerPool` from `lib/aigw/queueing.py` for admission and worker
 1. Add its settings to `config/defaults.env` (`NAME_PORT=8003`, a free loopback port), their types to a group in `lib/aigw/settings.py`, and both to the [configuration](configuration.md) page. The service reads them with `load()`.
 2. Add its models to `gateway/config.yaml`, with an `api_base` that `gateway/run.sh` exports.
 3. Run `scripts/setup.sh` and `scripts/service.sh install`.
-4. If it serves a path other than chat completions (such as `/v1/embeddings`), add the path to `deploy/Caddyfile` and the tunnel configuration.
+4. If it serves a path other than chat completions (such as `/v1/embeddings`), add the path to `path` in `deploy/cloudflared.example.yml`, and to `~/.cloudflared/config.yml` on the server.
 
 ## Ship to the server
 

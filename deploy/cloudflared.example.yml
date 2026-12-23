@@ -1,12 +1,16 @@
-# Publishing the API through Cloudflare Tunnel instead of Caddy (no extra software but cloudflared).
-# Copy, set the hostname, and pass it to cloudflared. Also set in settings.env:
+# Publishing the API through Cloudflare Tunnel (docs/en/deploy-server.md, step 10).
+# Copy to ~/.cloudflared/config.yml and fill in the tunnel's UUID, your user name and the hostname. Also set in
+# settings.env:
 #   TRUST_LOCAL_PROXY=true
 # `service` below is the gateway at its default address: change it with GATEWAY_PORT.
 #
 # Only the calling paths are published. The Admin UI and management routes stay off the internet:
-# reach them over an SSH tunnel.
+# reach them over an SSH tunnel. The document paths are spelled out because `/v1/documents/.*` would also let
+# `/v1/documents/../anything` through to the gateway.
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: /Users/you/.cloudflared/00000000-0000-0000-0000-000000000000.json
 ingress:
   - hostname: ai.example.com
-    path: ^/(v1/chat/completions|v1/ocr|v1/models|v1/documents(/.*)?|health/liveliness)$
+    path: ^/(v1/chat/completions|v1/ocr|v1/models|v1/documents(/doc_[0-9a-f]+(/(events|result|deletion-record))?)?|health/liveliness)$
     service: http://127.0.0.1:4000
   - service: http_status:404

@@ -13,7 +13,6 @@
 | `service.sh install` 出現 `Bootstrap failed` | 該帳號沒有登入圖形介面 | 用螢幕共享登入後再執行 |
 | `User interaction is not allowed` | SSH 裡 Keychain 鎖著 | `security unlock-keychain` |
 | `error: database litellm exists but the Keychain has no LITELLM_SALT_KEY` | 換了帳號或刪過項目 | 照[換一台機器](operations.md#換一台機器)放回原值 |
-| `error: PROXY_HOSTNAME is set but caddy is missing` | 沒裝 Caddy | `brew install caddy` |
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
 | 下載權重回 401 或 403，或出現 `SikaDeer-Flash-OCR was not downloaded` | 模型頁還沒同意條款，或 token 不能讀 gated repo | 照[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)同意條款、重建 token，再下載一次 |
@@ -29,9 +28,11 @@
 
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
-| 憑證錯誤，或 Python 客戶端的 `Untrusted` | 程式沒有拿到 Caddy 的根憑證、伺服器換了 CA，或途中有防火牆在做 SSL 檢查 | [把根憑證交給程式](deploy-server.md#交付根憑證)；已經給了就在呼叫端看收到的憑證是誰簽的（`openssl s_client -connect <名稱>.local:443 -servername <名稱>.local </dev/null 2>/dev/null \| openssl x509 -noout -issuer`），是企業的 CA 就請 IT 把這台主機排除在解密之外。不要關掉憑證驗證 |
-| 經 Caddy 開 `/ui` 得到 403 `Forbidden` | 你的位址不在 `PROXY_ADMIN_RANGES` | 用 SSH tunnel 連 4000 埠，或把位址加進去 |
-| 經 Cloudflare 得到 524 | 125 秒內沒有回應 | 送小一點的頁面、降併發，或改走區網 |
+| 憑證錯誤，或 Python 客戶端的 `Untrusted` | 途中有防火牆在做 SSL 檢查，或主機名超過一層子網域、憑證沒有涵蓋 | 在呼叫端[看憑證是誰簽的](security.md#3-怎麼確認拿到的是真的憑證)，是企業的 CA 就請 IT 把這台主機排除在解密之外；主機名改成 `ai.example.com` 這種一層的。不要關掉憑證驗證 |
+| 403，內容是 `error code: 1010` | Cloudflare 的 Browser Integrity Check 擋下呼叫端的 User-Agent，例如 Python `urllib` 的預設值 | [對這個主機名關閉它](deploy-server.md#cloudflare-的設定)，或讓程式送自己的 `User-Agent` |
+| `cloudflared` 一直重啟，紀錄是 ``use `cloudflared tunnel run` to start tunnel`` | `cloudflared service install` 產生的服務定義少了 `tunnel run` | [補上兩個參數](deploy-server.md#設成常駐服務) |
+| 從對外位址開 `/ui` 得到 404 | Tunnel 只公開呼叫路徑 | 用 [SSH tunnel](deploy-server.md#8-發金鑰) 連 4000 埠 |
+| 經 Cloudflare 得到 524 | 125 秒內沒有回應 | 改用[文件 API](documents-api.md)、送小一點的頁面，或降併發 |
 
 ## 呼叫時的狀態碼
 

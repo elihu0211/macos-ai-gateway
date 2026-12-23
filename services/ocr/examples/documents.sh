@@ -3,7 +3,7 @@
 #
 #   export OCR_API_KEY=sk-...    a key that may use documents: scripts/documents-key.sh
 #   services/ocr/examples/documents.sh scan.pdf [text|markdown|json]
-# OCR_MODEL picks the engine (hybrid-ocr by default), OCR_BASE_URL the gateway. Over the bundled Caddy use
+# OCR_MODEL picks the engine (hybrid-ocr by default), OCR_BASE_URL the gateway. To trust one root only, use
 # documents.py --ca-file: the curl of macOS also accepts what the system trusts, whatever --cacert says.
 set -euo pipefail
 

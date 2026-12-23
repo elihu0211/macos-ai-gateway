@@ -6,7 +6,7 @@
 
 ## settings.env
 
-本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 或 `LOG_DIR`、或改 `AUTO_UPDATE` 則執行 `install`。
+本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `LOG_DIR` 或改 `AUTO_UPDATE` 則執行 `install`。
 
 所有設定與預設值都在 [`config/defaults.env`](../../config/defaults.env)，它也是範例檔，要改哪一行就複製哪一行。腳本與 Python 服務讀的是同一份，預設值不寫在別處。每個設定依序取第一個有值的來源：
 
@@ -28,15 +28,9 @@
 | `GATEWAY_MAX_REQUESTS` | 64 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
 | `KEY_MAX_PARALLEL_REQUESTS` | 16 | 新金鑰沒有自訂上限時，同時能有幾件請求，超過回 429。0 為不限。既有金鑰不變 |
 | `KEY_RPM_LIMIT` | 600 | 同上，每分鐘的請求數 |
-| `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
-| `PROXY_PORT` | 443 | Caddy 的埠 |
-| `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
-| `PROXY_CLIENT_CA` | 未設定 | CA 憑證檔；設定後 Caddy 只接受出示它簽發之憑證的呼叫端，見[用戶端憑證](deploy-server.md#用戶端憑證mtls選用) |
-| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 與 `REDACT_MAX_BODY_MB` 中較大的 | Caddy 接受的最大請求 |
-| `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
 | `AUTO_UPDATE` | 未設 | `true` 時每天 04:30 部署最新的已簽署版本標籤，見[自動更新](operations.md#自動更新) |
-| `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
+| `TRUST_LOCAL_PROXY` | 未設 | 用 Cloudflare Tunnel（`cloudflared`）轉進閘道時設 `true`，閘道才採用轉送來的來源位址 |
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
 | `UI_USERNAME` | `admin` | 初始帳號名稱 |
@@ -119,7 +113,6 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `config/defaults.env` | `settings.env` 的所有設定與預設值 |
 | `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、錯誤文字不入庫、用量留 90 天 |
 | `services/<name>/service.env` | 服務的本機埠取自哪個設定 |
-| `deploy/Caddyfile` | TLS、大小上限、哪些路徑公開 |
 | `deploy/cloudflared.example.yml` | Cloudflare Tunnel 的 ingress 規則範本 |
 
 ## 腳本
@@ -136,9 +129,6 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
-| `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
-| `scripts/ca-fingerprint.sh` | 印出 Caddy 根憑證的 SHA-256 指紋，[交付根憑證](deploy-server.md#交付根憑證)時核對用 |
-| `scripts/client-cert.sh sign` | 簽發呼叫端的[用戶端憑證](deploy-server.md#用戶端憑證mtls選用) |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
 | `services/redact/evaluate.py` | 量去識別化的[召回率](redact-spec.md#召回率)：`generate` 產生虛構個資的頁面，`score` 逐類計分 |
@@ -152,7 +142,6 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 
 | 預設埠 | 服務 | 監聽 |
 | :--- | :--- | :--- |
-| 443 | Caddy（啟用時） | 所有介面 |
 | 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
@@ -179,4 +168,4 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | 誰能簽[自動更新](operations.md#自動更新)的版本；你自己建立 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
-| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，[交給呼叫端程式](deploy-server.md#交付根憑證)的根憑證 |
+| `~/.cloudflared/` | Tunnel 的 `config.yml` 與執行憑證 `<UUID>.json`；服務定義是 `~/Library/LaunchAgents/com.cloudflare.cloudflared.plist` |

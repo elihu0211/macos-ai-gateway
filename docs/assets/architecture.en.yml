@@ -13,7 +13,7 @@ bands:
     name: Entry
     note: optional
     rows:
-      - - {id: entry, at: [7, 15], text: [Caddy or Cloudflare Tunnel, TLS for other machines]}
+      - - {id: entry, at: [7, 15], text: [Cloudflare Tunnel, TLS for other machines]}
   - color: purple
     name: Gateway
     note: port 4000

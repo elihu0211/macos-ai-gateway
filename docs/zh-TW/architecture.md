@@ -63,7 +63,7 @@ config:
 flowchart TB
   C["呼叫端<br/>OpenAI SDK、上傳程式"]
   A["管理者瀏覽器"]
-  E["Caddy 或 Cloudflare Tunnel<br/>選用，TLS"]
+  E["Cloudflare Tunnel<br/>選用，TLS"]
   subgraph gw["閘道：LiteLLM Proxy，4000 埠"]
     direction LR
     L["驗金鑰與模型權限<br/>記用量"] ~~~ U["管理介面"]
@@ -110,8 +110,8 @@ gateway/          LiteLLM 設定與啟動腳本
 services/<name>/  一個模型服務一個資料夾：程式、相依、埠號、冒煙測試
 lib/aigw/         各服務共用的排隊元件
 clients/python/   給應用程式的 OCR 介面客戶端：型別化結果、重試（只用標準函式庫）
-scripts/          建置、常駐服務、更新、備份、TLS 代理
-deploy/           Caddy 與 Cloudflare Tunnel 設定
+scripts/          建置、常駐服務、更新、備份
+deploy/           對外入口的設定範本
 ```
 
 ## 套件清單
@@ -134,7 +134,7 @@ deploy/           Caddy 與 Cloudflare Tunnel 設定
 | phonenumberslite | 去識別化 | 電話號碼 | Apache-2.0 |
 | python-stdnum | 去識別化 | 卡號的 Luhn 檢查 | LGPL-2.1-or-later |
 | PostgreSQL 18、uv、Node.js | 系統（Homebrew） | 閘道的資料庫、Python 環境、Prisma | PostgreSQL License、MIT 或 Apache-2.0、MIT |
-| Caddy 或 cloudflared | 系統（選用） | TLS 入口 | Apache-2.0 |
+| cloudflared | 系統（選用） | 其他機器連入的入口（Cloudflare Tunnel） | Apache-2.0 |
 
 `clients/python` 只用標準函式庫。
 
@@ -153,7 +153,7 @@ flowchart TB
   end
   subgraph srv["Mac 伺服器，使用者已登入"]
     subgraph ld["launchd LaunchAgents"]
-      P["proxy，選用<br/>Caddy"]
+      P["cloudflared，選用<br/>Cloudflare Tunnel"]
       G["gateway"]
       S["每個服務一個<br/>ocr、redact"]
       B["backup<br/>每天 03:30"]
@@ -165,7 +165,7 @@ flowchart TB
     H["GPU（Metal）<br/>Neural Engine"]
   end
   R -->|"update.sh 拉取：由你執行，或 update 工作"| srv
-  C -->|"HTTPS"| P
+  C -->|"HTTPS，經 Cloudflare"| P
   P --> G
   A -->|"4000 埠 /ui"| G
   G --> S
@@ -323,7 +323,9 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 
 ### TLS 是獨立的一塊
 
-閘道只聽本機。面向其他機器的東西放在它前面：區網用內附的 Caddy，網際網路用 Cloudflare Tunnel。見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。
+閘道只聽本機，其他機器經前面的 Cloudflare Tunnel 連入，見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。不裝它，閘道照常服務本機。
+
+Cloudflare [對多數情境建議在 Dashboard 管理 Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/)，好處是任何機器都能改設定。這裡用伺服器上的設定檔，因為「哪些路徑公開」是安全邊界：範本在版控裡，測試會檢查它放行與拒絕哪些路徑。
 
 ### 已處理掉的相依問題
 
@@ -337,9 +339,9 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 
 | 邊界 | 措施 |
 | :--- | :--- |
-| 網路 | 閘道與服務只聽 `127.0.0.1`；TLS 由 Caddy 或 Cloudflare Tunnel 提供 |
-| 誰看得到明文 | 經 Caddy 只有這台 Mac；經 Cloudflare Tunnel 還有 Cloudflare。TLS 以外沒有另一層內容加密，OCR 必須讀到影像 |
-| 管理面 | Caddy 只讓 `PROXY_ADMIN_RANGES`（預設本機）開管理介面與管理路由；範例 tunnel 設定只公開呼叫路徑；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
+| 網路 | 閘道與服務只聽 `127.0.0.1`；對外的 TLS 由 Cloudflare 提供，`cloudflared` 只往外連 |
+| 誰看得到明文 | 在伺服器上或經 SSH tunnel 呼叫時只有這台 Mac；經 Cloudflare Tunnel 時還有 Cloudflare。TLS 以外沒有另一層內容加密，OCR 必須讀到影像 |
+| 管理面 | Tunnel 設定只公開呼叫路徑，管理介面與管理路由走 SSH tunnel；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
 | 身分 | 呼叫端用虛擬金鑰；主金鑰只做管理 |
 | 文件 API | 閘道轉送到服務；閘道只免驗 `POST /v1/documents`，服務對每個請求向閘道確認金鑰、授權與模型，工作依使用者隔離；這條轉送路由到不了服務的其他端點 |
 | 密鑰 | 存 Keychain，不寫進檔案或行程參數 |

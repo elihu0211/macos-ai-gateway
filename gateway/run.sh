@@ -1,5 +1,5 @@
 #!/bin/bash
-# LiteLLM Proxy and Admin UI. Listens on loopback; publish it with Caddy or Cloudflare Tunnel.
+# LiteLLM Proxy and Admin UI. Listens on loopback; publish it with Cloudflare Tunnel.
 source "$(dirname "$0")/../scripts/env.sh"
 cd "$ROOT"
 [ -x gateway/.venv/bin/litellm ] || die "not installed, run scripts/setup.sh first"
@@ -39,9 +39,8 @@ export LITELLM_TELEMETRY_DISABLED=true
 # the API reference and OpenAPI schema need no login, so they stay off unless asked for
 [ "${API_DOCS:-}" = true ] || export NO_DOCS=True NO_OPENAPI=True
 
-# A proxy on this machine (the bundled Caddy, or cloudflared) may forward to the gateway: it is then the
-# peer, so trust the client address and protocol it forwards. PROXY_HOSTNAME implies it.
-[ -z "${PROXY_HOSTNAME:-}" ] || TRUST_LOCAL_PROXY=true
+# With TRUST_LOCAL_PROXY, cloudflared on this machine forwards to the gateway: it is then the peer, so the
+# client address and protocol it forwards are trusted.
 # PROXY_BASE_URL is deliberately not set: it would send a login made over an SSH tunnel to the public
 # address. The forwarded protocol alone already marks cookies Secure behind TLS.
 

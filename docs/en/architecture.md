@@ -63,7 +63,7 @@ config:
 flowchart TB
   C["Caller<br/>OpenAI SDK, uploader"]
   A["Admin browser"]
-  E["Caddy or Cloudflare Tunnel<br/>optional, TLS"]
+  E["Cloudflare Tunnel<br/>optional, TLS"]
   subgraph gw["Gateway: LiteLLM Proxy, port 4000"]
     direction LR
     L["Check key and model access<br/>record usage"] ~~~ U["Admin UI"]
@@ -110,8 +110,8 @@ gateway/          LiteLLM configuration and launcher
 services/<name>/  one model service each: code, dependencies, port, smoke test
 lib/aigw/         queueing shared by services
 clients/python/   client of the OCR interface for applications: typed results, retries (standard library only)
-scripts/          setup, services, update, backup, TLS proxy
-deploy/           Caddy and Cloudflare Tunnel configuration
+scripts/          setup, services, update, backup
+deploy/           configuration templates of the public entry
 ```
 
 ## Packages
@@ -134,7 +134,7 @@ Direct dependencies and system components. Exact versions are in each service's 
 | phonenumberslite | de-identification | phone numbers | Apache-2.0 |
 | python-stdnum | de-identification | Luhn check of card numbers | LGPL-2.1-or-later |
 | PostgreSQL 18, uv, Node.js | system (Homebrew) | the gateway's database, Python environments, Prisma | PostgreSQL License, MIT or Apache-2.0, MIT |
-| Caddy or cloudflared | system (optional) | TLS entry | Apache-2.0 |
+| cloudflared | system (optional) | entry for other machines (Cloudflare Tunnel) | Apache-2.0 |
 
 `clients/python` uses the standard library only.
 
@@ -153,7 +153,7 @@ flowchart TB
   end
   subgraph srv["Mac server, user logged in"]
     subgraph ld["launchd LaunchAgents"]
-      P["proxy, optional<br/>Caddy"]
+      P["cloudflared, optional<br/>Cloudflare Tunnel"]
       G["gateway"]
       S["one per service<br/>ocr, redact"]
       B["backup<br/>daily 03:30"]
@@ -165,7 +165,7 @@ flowchart TB
     H["GPU (Metal)<br/>Neural Engine"]
   end
   R -->|"update.sh pulls: run by you or the update job"| srv
-  C -->|"HTTPS"| P
+  C -->|"HTTPS, through Cloudflare"| P
   P --> G
   A -->|"port 4000 /ui"| G
   G --> S
@@ -322,7 +322,9 @@ Code, configuration, lockfiles and service definitions are in git; machine diffe
 
 ### TLS is a separate piece
 
-The gateway listens on loopback. Whatever faces other machines sits in front of it: the bundled Caddy for a LAN, or Cloudflare Tunnel for the internet. See [Let other machines in](deploy-server.md#10-let-other-machines-in).
+The gateway listens on loopback, and other machines come in through the Cloudflare Tunnel in front of it, see [Let other machines in](deploy-server.md#10-let-other-machines-in). Without it the gateway still serves this machine.
+
+Cloudflare [recommends managing a tunnel in its dashboard for most uses](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/), because the configuration can then be changed from any machine. This project uses a file on the server, because which paths are public is a security boundary: the template is in version control, and a test checks which paths it lets through and refuses.
 
 ### Dependency problems already handled
 
@@ -336,9 +338,9 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 
 | Boundary | Measure |
 | :--- | :--- |
-| Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
-| Who sees plain text | Through Caddy only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
-| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
+| Network | Gateway and services listen on `127.0.0.1`; Cloudflare provides the TLS for other machines, and `cloudflared` only connects outwards |
+| Who sees plain text | Called on the server or over an SSH tunnel, only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
+| Admin surface | The tunnel publishes only the calling paths; the UI and management routes are reached over an SSH tunnel; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |

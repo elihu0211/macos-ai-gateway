@@ -6,7 +6,6 @@ cd "$ROOT"
 for tool in uv psql pg_isready node security openssl; do
   command -v "$tool" >/dev/null || die "$tool not found (brew install uv postgresql@18 node)"
 done
-[ -z "${PROXY_HOSTNAME:-}" ] || command -v caddy >/dev/null || die "PROXY_HOSTNAME is set but caddy is missing (brew install caddy)"
 pg_isready -q || die "PostgreSQL does not answer on port $PGPORT (brew services start postgresql@18)"
 
 echo "== installing dependencies from the lockfiles"

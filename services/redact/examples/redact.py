@@ -7,7 +7,8 @@
     python3 services/redact/examples/redact.py contract.pdf contract.redacted.pdf
     python3 services/redact/examples/redact.py scan.png --dry-run     # only report what would be painted
 
-Over the bundled Caddy, give its root certificate with --ca-file: it is then the only one trusted.
+For a gateway whose certificate comes from an authority of your own, give the root with --ca-file: it is then the
+only one trusted.
 A PDF comes back as a new PDF of pictures: its text layer and metadata are gone. The page goes to your own
 gateway and nowhere else. The report names the kinds and the number of boxes,
 never the values. Rules cannot find what has no label or format, such as a bare name or a street address, and
@@ -66,7 +67,7 @@ def main() -> int:
     parser.add_argument("output", type=Path, nargs="?",
                         help="where the redacted PNG (or PDF, for a PDF) is written; not with --dry-run")
     parser.add_argument("--url", default=os.environ.get("OCR_URL", "http://127.0.0.1:4000"), help="the gateway")
-    parser.add_argument("--ca-file", help="the only root certificate to trust, such as the one of the bundled Caddy")
+    parser.add_argument("--ca-file", help="the only root certificate to trust, for a gateway with an authority of your own")
     parser.add_argument("--client-cert", help="your certificate (PEM), for a gateway that asks for one")
     parser.add_argument("--client-key", help="its key, unless the same file holds both")
     parser.add_argument("--entities", help="kinds of text to find, comma separated (default: all); none: only --visual")

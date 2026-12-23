@@ -63,7 +63,7 @@ Url = Annotated[str, Address()]
 
 @dataclass(frozen=True)
 class Gateway:
-    """The gateway, the TLS proxy, the updates and the backup job. Only the scripts use them, so Python only checks them."""
+    """The gateway, the updates and the backup job. Only the scripts use them, so Python only checks them."""
 
     gateway_host: str
     gateway_port: Port
@@ -80,12 +80,6 @@ class Gateway:
     trust_local_proxy: bool
     require_ci: bool
     auto_update: bool
-    proxy_hostname: str | None
-    proxy_port: Port
-    proxy_admin_ranges: str
-    proxy_client_ca: Path | None  # None: the proxy asks callers for no certificate
-    proxy_max_body_mb: Positive | None
-    proxy_max_document_mb: Positive | None
     log_dir: Path
     backup_dir: Path
     backup_keep: Positive

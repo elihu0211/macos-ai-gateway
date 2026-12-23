@@ -26,7 +26,7 @@ For new programs use `/v1/ocr`: you do not split pages or encode base64 yourself
 | Models you may use | `GET /v1/models`. The list is empty for a key that belongs to a user not yet created in the Admin UI; the models still work |
 | Timeout | A request can take minutes with its time in the queue: set the client's timeout to 600 seconds |
 
-With the bundled Caddy, [check the fingerprint of the root certificate](deploy-server.md#hand-out-the-root-certificate) first, then give it to your program: `SSL_CERT_FILE=root.crt python your_app.py`.
+The public address has a public certificate; programs need no extra setting. A request through Cloudflare Tunnel has to be answered within 125 seconds: use the [Documents API](documents-api.md) for longer work.
 
 ### Try it in Postman
 
