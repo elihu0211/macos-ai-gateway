@@ -19,17 +19,20 @@ cpu:
   reader_a_threads: 4    # the two readers run at the same time, each with its own threads
   reader_b_threads: 4
 
-# PP-OCRv6 recognition (reader A) can run on the GPU of Apple silicon, through ONNX Runtime's CoreML provider. Off by
-# default. A session is built for each width below, for rec_batch lines, and a batch is padded up to it; what fits none
-# stays on the CPU. Core ML keeps GPU buffers for every shape in every fast and dual process, so keep the list short and
-# measure with `footprint` after a change (the resident size leaves GPU memory out). The first start with it on compiles
-# the shapes; the result is in cache_dir. OCR_COREML=true turns it on without editing this file.
+# PP-OCRv6 (the detector and reader A) can run on the GPU of Apple silicon, through ONNX Runtime's CoreML provider. Off
+# by default. A session is built for each width below, for rec_batch lines, and for each page size; lines and pages are
+# padded up to one of them, and what fits none stays on the CPU. One inference process holds the GPU sessions, and every
+# fast and dual process sends it what it has prepared. Core ML keeps GPU buffers for every shape, so keep the lists short
+# and measure with `footprint` after a change (the resident size leaves GPU memory out). The first start with it on
+# compiles the shapes; the result is in cache_dir. OCR_COREML=true turns it on without editing this file.
 coreml:
   enabled: false
   cache_dir: var/coreml          # from the repository root; deleting it only costs the rebuild
   rec_widths: [320, 480, 640, 960, 1280, 1920]   # canvas widths; height = recognizer.a_height. Fewer pad more
   rec_batch: 2                   # lines in one GPU call; 8 took about 3 times the memory of 2 and hardly read faster
-  det_shapes: []                 # [height, width] to run the detector there too; a page sized one takes about 2.7 GB
+  # [height, width] of pages for the detector; the two large ones take about 2.7 GB each. []: it stays on the CPU, which
+  # reads less than half as many pages a minute and saves memory only with few fast processes
+  det_shapes: [[1024, 1024], [2048, 1536], [1536, 2048]]
 
 preprocess:
   max_side: 4000         # larger images are scaled down first

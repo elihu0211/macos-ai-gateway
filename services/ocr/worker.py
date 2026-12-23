@@ -47,6 +47,7 @@ from documents.scheduler import Scheduler
 from documents.store import Store
 from pipeline.arbiter import apply_third_readings, finalise
 from pipeline.chars import attach
+from pipeline.inference import InferenceProcess
 from recognizers.base import ReadOptions
 
 
@@ -60,8 +61,9 @@ COST = {"fast": 2, "dual": 4}
 
 def processes(pool, cores, memory, coreml):
     """As many processes as it takes to fill the cores, or fewer: 8 GB of memory are for the full model and the other
-    programs, and a page may take 3 GB, or 6 GB with CoreML on (docs/en/architecture.md, "Memory")."""
-    return max(1, min(cores // COST[pool], (memory - 8) // (6 if coreml else 3)))
+    programs, 9 GB for the inference process with CoreML on, and a page may take 3 GB (docs/en/architecture.md,
+    "Memory")."""
+    return max(1, min(cores // COST[pool], (memory - 8 - (9 if coreml else 0)) // 3))
 
 
 def cost(pool, workers, cores):
@@ -86,19 +88,18 @@ JOB_TIMEOUT = settings.ocr_job_timeout
 os.environ.setdefault("MallocLargeCache", "0")
 
 
-def memory_limits(chosen, coreml):
+def memory_limits(chosen):
     """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
 
     Above what the largest page allowed takes, 2.7 GB for fast and 2.9 GB for dual, and at least twice the peak of
-    full (docs/en/architecture.md, "Memory"). With CoreML on, a fast process was measured at 3.8 GB, and a dual one,
-    which loads the same reader, has not been measured: what nobody has chosen doubles."""
-    times = 2 if coreml else 1
+    full (docs/en/architecture.md, "Memory"). CoreML does not change it: the GPU sessions are in the inference process,
+    which builds fixed shapes only and has no limit."""
     fast, dual = chosen.ocr_fast_max_memory_mb, chosen.ocr_dual_max_memory_mb
-    return {"fast": 4096 * times if fast is None else fast, "dual": 5120 * times if dual is None else dual,
+    return {"fast": 4096 if fast is None else fast, "dual": 5120 if dual is None else dual,
             "full": chosen.ocr_full_max_memory_mb}
 
 
-MEMORY = memory_limits(settings, config.coreml.enabled)
+MEMORY = memory_limits(settings)
 MAX_BODY = settings.ocr_max_body_mb * MB
 MAX_DOCUMENT = settings.documents_max_mb * MB
 
@@ -384,6 +385,9 @@ async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     state["lanes"] = {name: Lane(WORKERS[name], QUEUES[name]) for name in WORKERS}
+    # one process holds the GPU sessions, so that they are built once and not in every worker; the workers started
+    # below find it through their environment
+    state["inference"] = InferenceProcess(config) if config.coreml.enabled and jobs.present("ppocr") else None
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
     cores = state["cores"] = Cores(CORES)
     state["pools"] = {
@@ -409,6 +413,8 @@ async def lifespan(application: FastAPI):
     await scheduler.stop()
     for pool in state["pools"].values():
         await pool.close()
+    if state["inference"]:
+        state["inference"].close()
     store.close()
 
 
@@ -470,6 +476,8 @@ async def health():
             "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
             "documents": {"unfinished": app.state.documents.store.active()}}
+    if state["inference"]:  # while it is down the workers read on their CPU, so the service stays up
+        body["inference"] = "running" if state["inference"].alive() else "down"
     return JSONResponse(body, status_code=503 if failed else 200)
 
 

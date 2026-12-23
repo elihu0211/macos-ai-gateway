@@ -2,7 +2,7 @@
 only the disputed lines to a third reader.
 
 One engine lives in each worker process. The two CTC readers run on the CPU. With `coreml` enabled (off by default)
-detection and reader A run on the GPU for its shapes.
+detection and reader A run on the GPU for its shapes, in the service's inference process.
 """
 from __future__ import annotations
 

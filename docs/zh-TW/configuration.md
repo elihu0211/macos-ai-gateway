@@ -55,10 +55,10 @@
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_SYNC_MAX_PAGES` | 5 | `POST /v1/ocr` 當場讀的 PDF 或 TIFF 頁數上限；更長的用文件 API |
 | `OCR_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
-| `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120；開啟 `OCR_COREML` 時加倍 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
+| `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | 同上，用於完整版，在 CPU 或 GPU 上執行都適用 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
-| `OCR_COREML` | `coreml.enabled`，關 | `true` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以預設的程序數改以每個 6 GB 計算，不是 3 GB；自己設了 `OCR_FAST_WORKERS` 就減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
+| `OCR_COREML` | `coreml.enabled`，關 | `true` 讓 PP-OCRv6 的偵測與讀取器 A 在 GPU 上執行，由[一個推論行程](architecture.md#推論完整版用-gpu其餘用-cpu)提供給所有工作行程。它約占 9 GB，預設的程序數已經留了這份記憶體；自己設了 `OCR_FAST_WORKERS` 與 `OCR_DUAL_WORKERS` 而記憶體不夠時就調低。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，`pp-ocr` 與 `hybrid-ocr`（`text`、`markdown`、`json`）不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器。自備的檔案只需寫不同的鍵 |
@@ -169,7 +169,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | :--- | :--- |
 | `~/macos-ai-gateway/` | 程式與設定（git） |
 | `~/macos-ai-gateway/models/` | 權重，不進版控 |
-| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控；開啟 GPU 時 `coreml/` 放編譯好的模型（約 2.5 GB，可以刪除） |
+| `~/macos-ai-gateway/var/` | 執行時產生的檔案，不進版控；開啟 GPU 時 `coreml/` 放編譯好的模型（約 1.5 GB，可以刪除） |
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | 誰能簽[自動更新](operations.md#自動更新)的版本；你自己建立 |

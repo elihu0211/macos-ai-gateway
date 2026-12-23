@@ -20,8 +20,8 @@
 | 在管理介面加模型出現 `Set 'STORE_MODEL_IN_DB='True'`，或以前加的模型不見了 | 模型只從 `gateway/config.yaml` 載入 | 不要照訊息設環境變數；[在開發端改這個檔案](operations.md#改設定)，再更新伺服器 |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
 | `/health` 回 503、有一組是 `failed`，日誌有 `worker failed to start: …` | 工作程序啟動時載入模型失敗 | 服務會自己換新程序再試兩次（隔 5 秒、30 秒），日誌是 `starting the worker process again`。一直停在 `failed` 就依 `worker failed to start:` 後面的原因處理，再執行 `scripts/service.sh restart` |
-| 設了 `OCR_COREML=true` 時，第一次啟動要一兩分鐘，這段時間送出的請求可能逾時 | Core ML 要把讀取器 A 的 6 個形狀編譯一次，macOS 快取是冷的時每個 6 到 12 秒；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試。一個請求最多等 300 秒，冒煙測試的也一樣，`HEALTH_TRIES` 改變不了：行程池還在載入時 `/health` 就已經回應。編譯好的形狀留在 `var/coreml`，再試一次會比較快，之後的啟動直接讀它 |
-| 設了 `OCR_COREML=true` 後機器大量 swap，或工作行程被終止 | 每個 `fast` 行程約多 2 GB，在 `coreml:` 多列形狀或加大批次會更多（用 `footprint` 看；常駐記憶體看不到 GPU 記憶體） | 在 `settings.env` 把 `OCR_FAST_WORKERS` 減半，仍不夠就移除 `OCR_COREML`，再執行 `scripts/service.sh restart` |
+| 設了 `OCR_COREML=true` 時，第一次啟動比較久，較舊的 Mac 可能要一兩分鐘，這段時間送出的請求可能逾時 | Core ML 要把偵測的 3 種頁面大小與讀取器 A 的 6 種寬度各編譯一次；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: det on the GPU for 3 of 3 shapes` 與 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試。一個請求最多等 300 秒，冒煙測試的也一樣，`HEALTH_TRIES` 改變不了：行程池還在載入時 `/health` 就已經回應。編譯好的形狀留在 `var/coreml`，再試一次會比較快，之後的啟動直接讀它 |
+| 設了 `OCR_COREML=true` 後機器大量 swap，或工作行程被終止 | 推論行程約占 9 GB，在 `coreml:` 多列形狀或加大批次會更多（用 `footprint` 看；常駐記憶體看不到 GPU 記憶體） | 在 `settings.env` 調低 `OCR_FAST_WORKERS` 與 `OCR_DUAL_WORKERS`（3 個 `fast` 行程每分鐘讀的頁數和 9 個相差不多），或移除 `OCR_COREML`，再執行 `scripts/service.sh restart` |
 | `ocr.log` 出現 `CoreML: … stays on the CPU` 或 `no CoreML provider` | 某個形狀編譯失敗，或這版 ONNX Runtime 沒有 Core ML provider | 那部分改由 CPU 做，結果有效只是慢；刪掉 `var/coreml` 重啟可重建，設 `OCR_COREML=false` 則不再嘗試 |
 
 ## 從其他機器呼叫

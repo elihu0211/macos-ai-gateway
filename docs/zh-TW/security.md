@@ -151,7 +151,7 @@ LiteLLM 有兩個環境變數會讓內容開始被記錄，所以 `settings.env`
 | 等待的工作 | fast 64、dual 32、full 16 | `OCR_QUEUE_FAST` 等 |
 | 未完成的文件 | 每人 10 件、全部 100 件 | `DOCUMENTS_MAX_ACTIVE_JOBS`、`DOCUMENTS_MAX_QUEUED_JOBS` |
 | 單件工作的時間 | OCR 300 秒、去識別化 900 秒 | `OCR_JOB_TIMEOUT`、`REDACT_JOB_TIMEOUT` |
-| 單一工作行程的記憶體 | fast 與去識別化 4 GB、dual 5 GB、完整版模型 14 GB；開啟 CoreML 時 fast 與 dual 加倍 | `OCR_FAST_MAX_MEMORY_MB` 等 |
+| 單一工作行程的記憶體 | fast 與去識別化 4 GB、dual 5 GB、完整版模型 14 GB | `OCR_FAST_MAX_MEMORY_MB` 等 |
 | PDF 解析行程的記憶體 | 1.5 GB，另計於工作行程之外；正在處理 PDF 的每個工作行程各一個 | `PDF_MAX_MEMORY_MB` |
 
 - 決定記憶體的是像素數、同時件數與 PDF 的內容，不是檔案大小。
