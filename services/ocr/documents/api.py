@@ -23,7 +23,7 @@ from aigw.images import media_type
 from aigw.queueing import Rejected
 from documents.identity import Caller, Gateway
 from documents.records import Signer, SigningError
-from documents.render import parse_pages
+from documents.render import MAX_SELECTION, parse_pages
 from documents.results import as_json, as_markdown, as_text, document
 from documents.scheduler import Scheduler
 from documents.store import COMPLETED, FAILED, IdempotencyConflict, NotDeleted, Store
@@ -204,7 +204,8 @@ async def create_document(
     model: Model = Form("hybrid-ocr"),
     task: Task = Form("text", description="apple-vision reads text only; kv needs hybrid-ocr or sikadeer-ocr"),
     dpi: int = Form(200, ge=72, le=300, description="Resolution PDF pages are rendered at"),
-    pages: str | None = Form(None, max_length=1000, description='Pages to read, such as "1-3,5"; omitted: all'),
+    pages: str | None = Form(None, max_length=MAX_SELECTION,
+                             description='Pages to read, such as "1-3,5"; omitted: all'),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key", min_length=1, max_length=255),
     caller: Caller = Depends(current_caller),
     documents: Documents = Depends(service),

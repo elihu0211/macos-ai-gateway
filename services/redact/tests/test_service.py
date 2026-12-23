@@ -329,7 +329,8 @@ class TheJob(unittest.TestCase):
         self.assertEqual(self.ocr.asked, [])
 
     def test_pages_that_are_not_inline_images_are_refused_before_anything_is_read(self):
-        for url in ("https://example.invalid/page.png", "data:image/png;base64,@@@", "data:image/png;base64,AAAA"):
+        for url in ("https://example.invalid/page.png", "data:image/png;base64,@@@", "data:image/png;base64,AAAA",
+                    "data:image/png;base64,\u00e9"):
             with self.assertRaises(Rejected) as caught:
                 jobs.run(self.job(url=url))
             self.assertEqual(caught.exception.status, 400, url)

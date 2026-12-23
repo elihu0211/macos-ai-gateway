@@ -5,7 +5,6 @@ Takes headers and the ASGI scope, not a Request: lib/ is type-checked against an
 from __future__ import annotations
 
 import base64
-import binascii
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any
 
@@ -46,5 +45,5 @@ def decode_uri(uri: str) -> bytes:
         raise HTTPException(400, "file must be an inline data:...;base64, URI, or a multipart upload")
     try:
         return base64.b64decode(payload, validate=True)
-    except binascii.Error as error:
+    except ValueError as error:  # binascii.Error is one; text that is not ASCII raises another
         raise HTTPException(400, f"cannot decode file: {error}") from error
