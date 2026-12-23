@@ -102,7 +102,7 @@ flowchart LR
   style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
-`OCR_COREML=true` 時，`fast` 與 `dual` 的 Reader A 改在 GPU 上執行（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
+`OCR_COREML=true` 時，`fast` 與 `dual` 把偵測與 Reader A 交給持有 GPU session 的推論行程（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
 
 ## 3. 模型與權重拆解
 
@@ -131,7 +131,7 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 
 | 模型 | 角色 | 參數 | 檔案 | 執行環境 |
 | --- | --- | ---: | --- | --- |
-| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（在 `coreml.det_shapes` 列出形狀才用 GPU） |
+| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
 | PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
 | SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
 | SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch GPU（`mps`），沒有時用 CPU |
@@ -305,8 +305,8 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
 - `enable_cpu_mem_arena = False`：ONNX Runtime 不留用過的記憶體。macOS 的 malloc 自己也會留，而且算在程序的用量裡，所以 `worker.py` 替工作程序設 `MallocLargeCache=0`。
-- Reader A 可另建 GPU 的 session（預設關閉，`OCR_COREML=true` 開啟；偵測要在 `det_shapes` 列出形狀才會建；`pipeline/fixed_shapes.py`，設定在 `coreml:`）：`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，並用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用）。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，只有落在同一個形狀的行才同批），輸出再切回原大小。沒有形狀容得下、session 建不起來、執行失敗、`OCR_COREML=false` 都走原本的 CPU session。多個行程同時啟動時用 `var/coreml/.build.lock` 輪流編譯，建完才寫 `.complete`，被中斷的資料夾下次會被清掉重建。
-- 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
+- 偵測與 Reader A 可改在 GPU 上跑（預設關閉，`OCR_COREML=true` 開啟；`det_shapes: []` 讓偵測留在 CPU）：**一個推論行程**（`pipeline/inference.py`）持有全部 CoreML session，每個 session 一個執行緒，工作行程只做前後處理。偵測輸入與文字行經共享記憶體送過去，控制訊息走 Unix socket（金鑰是行程家族的 `authkey`）。文字行在推論端取每格的最大類別與機率才送回（原始機率太大）。已經在等同一寬度的辨識請求併進同幾次推論，不為了湊批而等待（上限 32 行）。`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用），建完才寫 `.complete`，被中斷的資料夾下次清掉重建。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，只有落在同一個形狀的行才同批），輸出再切回原大小。推論行程死掉由服務重啟（退避到 60 秒），單次推論超過 120 秒自行退出。沒有形狀容得下、session 建不起來、執行失敗、推論行程不在、`OCR_COREML=false` 都走工作行程自己的 CPU session。工作行程的共享記憶體由推論端讀它的那個執行緒在請求處理完後才關閉：numpy 陣列擋不住關閉，提早關會讓推論行程 segfault。
+- 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快；Core AI 也試過，快不到 5 %）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
 - 完整版預設 `device: auto`：有 `mps` 時用 BF16，逐行 0.24 秒、整頁 1.9 秒；在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍），逐行 0.70 秒、整頁 5.2 秒。
 
@@ -320,7 +320,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 | dual | 各 2.4 GB；允許的最大頁面 2.9 GB |
 | fast（含 `markdown`） | 各 2.1 GB；允許的最大頁面 2.7 GB |
 
-開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字：`dual` 與 `fast` 量測於 48 GB 的 M5 Max，讀 152 張手機翻拍與掃描；`full` 與本段其餘數字量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心）。記憶體花在哪裡、全部加起來多少，見[架構](../../../docs/zh-TW/architecture.md#記憶體按峰值配)。
+開啟 Core ML（預設關閉）時，推論行程峰值 8.9 GB，每個 `fast` 行程 1.5 GB（關閉時 1.9 GB）；用 `footprint` 量，RSS 看不到 GPU 記憶體。速度與四種設定的比較見[架構](../../../docs/zh-TW/architecture.md#推論完整版用-gpu其餘用-cpu)。表中是關閉時的數字：`dual` 與 `fast` 量測於 48 GB 的 M5 Max，讀 152 張手機翻拍與掃描；`full` 與本段其餘數字量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心）。記憶體花在哪裡、全部加起來多少，見[架構](../../../docs/zh-TW/architecture.md#記憶體按峰值配)。
 
 | 工作 | 耗時 |
 | --- | --- |

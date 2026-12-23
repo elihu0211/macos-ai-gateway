@@ -15,7 +15,7 @@ import onnxruntime
 import yaml
 
 from config import Coreml, Detector as DetectorOptions
-from pipeline.fixed_shapes import on_gpu
+from pipeline.inference import on_gpu
 from pipeline.versions import version_of
 
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)

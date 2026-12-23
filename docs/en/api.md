@@ -397,5 +397,6 @@ Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
 | `cores` | Cores the `fast` and `dual` pools share, and how many their jobs count for now; `used` can exceed `total`, because each pool may always run one job |
 | `bodies` | Memory set aside for request bodies, how many requests hold it, and how many were turned away since start |
 | `merged_jobs` | Requests whose disputed lines shared a decoder call |
+| `inference` | Only with `OCR_COREML` on: the process that holds the GPU sessions is `running` or `down`. While it is down the workers read on their CPU, so the status stays `ok` |
 
 A worker process that cannot load its models when it starts is replaced 5 seconds later, and if that one fails too, once more after another 30 seconds; a pool replaces one process at a time. A pool is `failed`, and `/health` answers 503, only while none of its processes is `ready` or `loading`: before the next try, or after the last one. A process waiting for its next try takes no job while another of its pool is `ready` or `loading`; when the whole pool has failed, requests still go to it, and one that succeeds makes it `ready`. After the last try it takes jobs as usual. The `workers` field of the redact service behaves the same way.

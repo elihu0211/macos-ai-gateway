@@ -120,17 +120,17 @@ class Pools(unittest.IsolatedAsyncioTestCase):
             await pool.close()
         self.assertLess(kept, 32)
 
-    def test_the_default_limits_double_with_coreml_and_a_setting_is_kept(self):
-        self.assertEqual(worker.memory_limits(load(Ocr, {}), False), {"fast": 4096, "dual": 5120, "full": 14336})
-        self.assertEqual(worker.memory_limits(load(Ocr, {}), True), {"fast": 8192, "dual": 10240, "full": 14336})
+    def test_every_limit_has_a_default_and_a_setting_is_kept(self):
+        self.assertEqual(worker.memory_limits(load(Ocr, {})), {"fast": 4096, "dual": 5120, "full": 14336})
         chosen = load(Ocr, {"OCR_FAST_MAX_MEMORY_MB": "6000", "OCR_DUAL_MAX_MEMORY_MB": "0", "OCR_FULL_MAX_MEMORY_MB": "0"})
-        self.assertEqual(worker.memory_limits(chosen, True), {"fast": 6000, "dual": 0, "full": 0})
+        self.assertEqual(worker.memory_limits(chosen), {"fast": 6000, "dual": 0, "full": 0})
 
 
 class Processes(unittest.TestCase):
     def test_a_pool_fills_the_cores_and_stays_within_the_memory(self):
         for cores, memory, coreml, fast, dual in (
-                (18, 48, False, 9, 4), (18, 36, False, 9, 4), (18, 48, True, 6, 4), (8, 24, False, 4, 2),
+                (18, 48, False, 9, 4), (18, 36, False, 9, 4), (18, 48, True, 9, 4), (8, 24, False, 4, 2),
+                (8, 24, True, 2, 2),
                 (4, 16, False, 2, 1), (8, 8, False, 1, 1)):
             with self.subTest(cores=cores, memory=memory, coreml=coreml):
                 self.assertEqual([worker.processes(pool, cores, memory, coreml) for pool in ("fast", "dual")],

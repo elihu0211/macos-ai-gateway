@@ -151,7 +151,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | Waiting jobs | fast 64, dual 32, full 16 | `OCR_QUEUE_FAST` and so on |
 | Unfinished documents | 10 per caller, 100 in total | `DOCUMENTS_MAX_ACTIVE_JOBS`, `DOCUMENTS_MAX_QUEUED_JOBS` |
 | Time of one job | OCR 300 s, de-identification 900 s | `OCR_JOB_TIMEOUT`, `REDACT_JOB_TIMEOUT` |
-| Memory of one worker process | fast and de-identification 4 GB, dual 5 GB, the full model 14 GB; fast and dual double with CoreML on | `OCR_FAST_MAX_MEMORY_MB` and so on |
+| Memory of one worker process | fast and de-identification 4 GB, dual 5 GB, the full model 14 GB | `OCR_FAST_MAX_MEMORY_MB` and so on |
 | Memory of the PDF parser | 1.5 GB, on top of the worker's; one beside each worker that has a PDF | `PDF_MAX_MEMORY_MB` |
 
 - Pixels, requests at a time and the content of a PDF decide how much memory is needed, not the size of the file.

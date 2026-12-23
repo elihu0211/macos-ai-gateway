@@ -57,6 +57,7 @@
       "extraPaths": [
         "services/ocr/src",
         "services/ocr",
+        "services/ocr/comparison",
         "lib",
         "clients/python/src",
         "services/ocr/.venv/lib/python3.13/site-packages"

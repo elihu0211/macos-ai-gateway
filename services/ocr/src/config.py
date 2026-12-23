@@ -46,8 +46,9 @@ class Cpu:
 class Coreml:
     """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
 
-    Off by default. Core ML keeps GPU buffers for every shape, in every process, so the defaults are few: reader A
-    only, two lines a call. With eight lines and twelve detector shapes on top a process took 21 GB.
+    Off by default. Core ML keeps GPU buffers for every shape, so the defaults are few: six widths with two lines a call
+    and three page sizes. With eight lines and twelve page sizes a process took 21 GB. A service builds them in one
+    inference process (pipeline/inference.py); a script that has none builds its own.
 
     One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
     reads what fits none of them and everything when this is off or the provider is missing."""
@@ -57,7 +58,7 @@ class Coreml:
     # widths of the recognition canvas; the height is recognizer.a_height
     rec_widths: list[int]
     rec_batch: int  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
-    # [height, width] of detection inputs for the GPU; one page sized shape alone takes about 2.7 GB a process
+    # [height, width] of detection inputs; one page sized shape alone takes about 2.7 GB
     det_shapes: list[list[int]]  # none: the detector stays on the CPU
 
 
