@@ -79,12 +79,36 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class Elsewhere(http.server.BaseHTTPRequestHandler):
+    """Where a redirect points: not the gateway, though it answers like one. `seen` is every call that got here."""
+
+    seen: list = []
+
+    def answer(self):
+        Elsewhere.seen.append((self.command, {k.lower(): v for k, v in self.headers.items()}))
+        raw = json.dumps(completion()).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_POST = answer
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
 class Client(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+        elsewhere = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere)
+        threading.Thread(target=elsewhere.serve_forever, daemon=True).start()
+        cls.addClassCleanup(elsewhere.server_close)
+        cls.addClassCleanup(elsewhere.shutdown)
+        cls.elsewhere = f"http://127.0.0.1:{elsewhere.server_port}"
 
     @classmethod
     def tearDownClass(cls):
@@ -92,7 +116,7 @@ class Client(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        Gateway.script, Gateway.seen = [], []
+        Gateway.script, Gateway.seen, Elsewhere.seen = [], [], []
         self.slept = []
         self.client = OcrClient(self.url, "key", model="pp-ocr", timeout=5, max_retries=2, backoff=1.0,
                                 headers={"CF-Access-Client-Id": "id"}, sleep=self.slept.append, jitter=lambda: 0.5)
@@ -177,6 +201,46 @@ class Client(unittest.TestCase):
         Gateway.script = [self.error(503), self.error(503), (200, completion(), {})]
         self.client.read(b"png")
         self.assertEqual(self.slept, [1.0, 2.0])  # backoff * 2 ** attempt * (0.5 + 0.5)
+
+    def test_no_wait_is_longer_than_max_wait(self):
+        for asked in ("86400", "inf"):  # a day; and what time.sleep() refuses outright
+            Gateway.script = [self.error(429, headers={"Retry-After": asked}), (200, completion(), {})]
+            self.slept.clear()
+            self.client.read(b"png")
+            self.assertEqual(self.slept, [60.0], asked)
+        hasty = OcrClient(self.url, "key", max_retries=2, backoff=100.0, max_wait=5.0, sleep=self.slept.append,
+                          jitter=lambda: 0.5)
+        Gateway.script = [self.error(429, headers={"Retry-After": "7"}), self.error(503), (200, completion(), {})]
+        self.slept.clear()
+        hasty.read(b"png")
+        self.assertEqual(self.slept, [5.0, 5.0])  # the gateway's 7, and the client's own 100
+
+    def test_a_redirect_is_refused_and_nothing_goes_where_it_points(self):
+        to = {"Location": self.elsewhere + "/v1/chat/completions"}
+        calls = [lambda: self.client.read(b"png")] * 5 + [lambda: self.client.read_file(b"%PDF-")]
+        for status, call in zip((301, 302, 303, 307, 308, 302), calls):
+            with self.subTest(status=status):
+                Gateway.script, Gateway.seen = [(status, b"<html>", to)], []
+                with self.assertRaises(Rejected) as caught:
+                    call()
+                self.assertEqual((caught.exception.status, len(Gateway.seen)), (status, 1))
+        # neither the key nor the header of the service token, and no reading from an address nobody configured
+        self.assertEqual((Elsewhere.seen, self.slept), ([], []))
+
+    def test_a_refused_redirect_names_the_host_and_nothing_else_of_the_address(self):
+        token = "a-token-of-the-proxy"
+        for status, address, said in (
+                (307, f"https://someone:{token}@sign-in.test/login?meta={token}", "redirect (307 to sign-in.test)"),
+                # urllib follows http, https and ftp only, and its own error quotes any other address in full
+                (302, f"app://sign-in.test/login?meta={token}", "redirect (302 to sign-in.test)"),
+                (302, f"http://[sign-in.test/login?meta={token}", "redirect (302)")):  # no address at all
+            with self.subTest(address=address):
+                Gateway.script = [(status, b"<html>", {"Location": address})]
+                with self.assertRaises(Rejected) as caught:
+                    self.client.read(b"png")
+                self.assertIn(said, str(caught.exception))
+                self.assertNotIn("login", str(caught.exception))
+                self.assertNotIn(token, "".join(traceback.format_exception(caught.exception)))
 
     def test_the_last_error_is_raised_when_the_retries_run_out(self):
         Gateway.script = [self.error(429)] * 3
@@ -411,8 +475,8 @@ class Tls(unittest.TestCase):
         self.slept = []
 
     def read(self, url, trusted, **options):
-        # urllib keeps the certificates it loaded for its first call: start each test without them
-        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(trusted)}), mock.patch("urllib.request._opener", None):
+        # a client loads the certificates the computer trusts when it is made, so it is made in here
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(trusted)}):
             return OcrClient(url, "key", timeout=5, max_retries=2, sleep=self.slept.append, **options).read(b"png")
 
     def test_the_root_given_is_enough(self):

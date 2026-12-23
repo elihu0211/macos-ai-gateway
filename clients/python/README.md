@@ -64,6 +64,10 @@ Its certificate is public and checked against the system's trust store; a certif
 `Untrusted` before the key or the page is sent. For a gateway behind a proxy of your own, `ca_file` names the only root
 to trust, and `client_cert` and `client_key` are the certificate to show.
 
+The key and the `headers` go to that address and nowhere else. A redirect is never followed: when a rule sends
+`http://` to `https://`, or a proxy in front wants a sign-in first, the call raises `Rejected` with the status of the
+redirect, and nothing is sent to where it points.
+
 Over [WireGuard](../../docs/en/deploy-server.md#use-wireguard-instead) use the VPN address of the server, such as
 `http://192.0.2.1:4000`: the VPN encrypts the call, so there is no certificate.
 
@@ -71,11 +75,13 @@ Over [WireGuard](../../docs/en/deploy-server.md#use-wireguard-instead) use the V
 
 | Class | Status | Retried |
 | :--- | :--- | :--- |
-| `RateLimited` | 429 | yes, honouring `Retry-After` |
+| `RateLimited` | 429 | yes, after the `Retry-After` it gives |
 | `Unavailable` | 502, 503, 504, 524, no connection, timeout | yes |
 | `Untrusted` | the certificate did not verify; nothing was sent | no |
 | `Unauthorized` | 401, 403; or the client certificate was not accepted | no |
-| `Rejected` | other 4xx | no |
+| `Rejected` | other 4xx; a redirect (3xx) | no |
 | `InvalidResponse` | 200 with a body that is not the documented result | no |
 
 All derive from `GatewayError`, which carries `status` (`None` without an HTTP answer).
+
+No wait before a retry is longer than `max_wait`, 60 seconds unless you set it, whatever `Retry-After` asks for.
