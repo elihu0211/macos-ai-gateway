@@ -19,7 +19,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Only the newest commit of a branch matters, also on main: a release is made from it (scripts/release.sh), and an
+  # older run that waits for a macOS runner would hold up its run
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   lint:
