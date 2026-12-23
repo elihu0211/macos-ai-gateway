@@ -21,6 +21,35 @@ Install it pinned to a tag: `macos-ai-gateway-client @ git+https://github.com/<o
 What stays with the application, because it depends on the application's data and policy: the cache by image
 hash, the budget per case, the circuit breaker, what an unreadable page means, and the audit record.
 
+## A whole PDF
+
+`read_file` sends the file as it is to [`POST /v1/ocr`](../../docs/en/api.md#the-ocr-endpoint). The gateway renders the
+pages and reads them; every engine but `apple-vision` also turns them upright first:
+
+```python
+document = client.read_file(pdf_bytes)  # an image: client.read_file(png_bytes, "image/png")
+for page in document.pages:
+    if page.review:
+        print(page.page, "check the whole page")
+    for line in page.lines:
+        if line.review:
+            print(page.page, line.bbox, line.text, line.alternatives)
+```
+
+| Type | Fields |
+| :--- | :--- |
+| `Document` | `model`, the engine that read it; `pages` |
+| `Page` | `page`, its number in the file from 1; `width`, `height`, `rotation`; `text`; `lines`; `review`, true when a doubt has no line to point at or the reading was cut off |
+| `DocumentLine` | `text`; `confidence`, `None` when the engine gives none; `bbox` in pixels of the page as sent, before it was turned; `review`; `alternatives`, what each reader read when they disagree |
+
+- `task` is `text` unless you say otherwise, and `dpi` (72 to 300, 200 by default) is what a PDF is rendered at.
+- A file with more pages than the gateway reads in one call (`OCR_SYNC_MAX_PAGES`, 5 by default) is `Rejected` with
+  status 413. The client does not split it: send it in parts, or use the [Documents API](../../docs/en/documents-api.md).
+- One page that cannot be read fails the whole call.
+- `lines` is empty with `sikadeer-ocr`, which has no lines. `text` is empty with the task `kv`, whose fields
+  this client does not return.
+- `page.text` is not confirmed while the page or one of its lines has `review`.
+
 ## From another machine
 
 Use the address published through [Cloudflare Tunnel](../../docs/en/deploy-server.md#10-let-other-machines-in):
