@@ -36,7 +36,7 @@ https://{$PROXY_HOSTNAME}:{$PROXY_PORT} {
 	}
 
 	# what callers with a virtual key need
-	@api path /v1/chat/completions /v1/models /v1/documents /v1/documents/* /health/liveliness /health/readiness
+	@api path /v1/chat/completions /v1/ocr /v1/models /v1/documents /v1/documents/* /health/liveliness /health/readiness
 	handle @api {
 		reverse_proxy {$GATEWAY_LOCAL_HOST}:{$GATEWAY_PORT}
 	}

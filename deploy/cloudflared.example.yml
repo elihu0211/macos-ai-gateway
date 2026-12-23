@@ -7,6 +7,6 @@
 # reach them over an SSH tunnel.
 ingress:
   - hostname: ai.example.com
-    path: ^/(v1/chat/completions|v1/models|v1/documents(/.*)?|health/liveliness)$
+    path: ^/(v1/chat/completions|v1/ocr|v1/models|v1/documents(/.*)?|health/liveliness)$
     service: http://127.0.0.1:4000
   - service: http_status:404

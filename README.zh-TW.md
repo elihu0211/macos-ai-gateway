@@ -33,7 +33,7 @@
 <table>
   <tr>
     <td width="33%" valign="top"><b>🔒 跑在自己的 Mac</b><br>模型在本機執行，輸入與結果不寫進紀錄。</td>
-    <td width="33%" valign="top"><b>🔌 OpenAI 相容</b><br>標準 Chat Completions，整份 PDF 另有非同步的<a href="docs/zh-TW/documents-api.md">文件 API</a>。</td>
+    <td width="33%" valign="top"><b>🔌 OpenAI 相容</b><br>標準 Chat Completions，另有直接收檔案的 <a href="docs/zh-TW/api.md#ocr-端點"><code>/v1/ocr</code></a> 與給整份 PDF 的非同步<a href="docs/zh-TW/documents-api.md">文件 API</a>。</td>
     <td width="33%" valign="top"><b>🚦 會排隊</b><br>有界佇列，滿了回 429；當掉或卡住的程序自動換掉。</td>
   </tr>
   <tr>
@@ -117,13 +117,13 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | [維運](docs/zh-TW/operations.md) | 操作指南 | 更新、調校、備份、還原、管帳號 |
 | [故障排除](docs/zh-TW/troubleshooting.md) | 操作指南 | 依看到的現象排除問題 |
 | [開發](docs/zh-TW/development.md) | 操作指南 | 修改、測試、新增服務、升級與發佈 |
-| [API](docs/zh-TW/api.md) | 參考 | 端點、欄位、錯誤與範例 |
+| [API](docs/zh-TW/api.md) | 參考 | 選端點、欄位、錯誤與範例；[OpenAPI](docs/openapi/ocr.yaml)、[Postman](docs/postman/) |
 | [文件 API](docs/zh-TW/documents-api.md) | 操作指南 | 送整份 PDF，追進度、取結果；[OpenAPI](docs/openapi/documents.yaml) |
 | [設定](docs/zh-TW/configuration.md) | 參考 | 設定值、腳本、密鑰與檔案位置 |
 | [去識別化 API](docs/zh-TW/redact-api.md) | 參考 | 把影像與 PDF 上的個資擦掉：欄位、種類、結果與限制 |
 | [去識別化規格書](docs/zh-TW/redact-spec.md) | 說明 | `redact` 的範圍、需求、威脅模型、設計取捨與驗證 |
 | [OCR 規格書](docs/zh-TW/ocr-spec.md) | 說明 | OCR 必須做到什麼、API 照什麼設計、和主流服務比取捨了什麼、還缺什麼 |
-| [通用文件格式](docs/zh-TW/document-format.md) | 說明 | OCR 與去識別化的結構化回應（部分實作） |
+| [通用文件格式](docs/zh-TW/document-format.md) | 說明 | OCR、整份文件與去識別化的結構化回應 `document.v1` |
 | [OCR 模型怎麼選](docs/zh-TW/ocr-models.md) | 說明 | 決定用哪個 OCR 引擎與它的限制 |
 | [OCR 實測](docs/zh-TW/ocr-evaluation.md) | 參考 | 各版面的錯誤率 |
 

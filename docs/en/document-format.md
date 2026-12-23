@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/document-format.md)
 
-For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **What is built:** `POST /v1/ocr` and `POST /v1/redact` of the two services, and `format=document.v1` of the Documents API, answer with this structure. The gateway does not offer `/v1/ocr` and `/v1/redact` yet; `writing` and detection scores are still a proposal.
+For whoever decides on or builds the response format: one result structure for OCR, whole documents and de-identification. **What is built:** `POST /v1/ocr` of the gateway, `format=document.v1` of the Documents API, and `POST /v1/redact` when you call the redact service directly, all answer with this structure. `writing` and detection scores are still a proposal.
 
 ## Goals
 
@@ -14,18 +14,18 @@ For whoever decides on or builds the response format: one result structure for O
 
 | Endpoint | Service | State |
 | :--- | :--- | :--- |
-| `POST /v1/ocr` | OCR, `127.0.0.1:8001` | Built |
-| `POST /v1/redact` | De-identification, `127.0.0.1:8002` | Built |
-| The same paths on the gateway, `:4000` | How a key's model and rate limits apply has to be decided | Proposal |
+| `POST /v1/ocr` | The gateway, `:4000`, with a key; see the [API](api.md#the-ocr-endpoint) | Built |
+| `POST /v1/ocr` | The OCR service directly, `127.0.0.1:8001` | Built |
+| `POST /v1/redact` | The redact service directly, `127.0.0.1:8002` | Built; through the gateway use the [`redact` model](redact-api.md) |
 | `GET /v1/documents/{id}/result?format=document.v1` | [Documents API](documents-api.md), through the gateway | Built |
 
-The request is one JSON object with the image in `file` (a base64 data URI); the other fields are those of the [OCR](api.md#request) and [de-identification](redact-api.md#request) requests:
+`/v1/ocr` through the gateway takes a request written another way (`document`, `extra_body`, pages counted from 0) and adds fields in Mistral's format to the answer: see the [API](api.md#the-ocr-endpoint).
+
+**Calling a service directly**, the request is one JSON object with the file in `file` (a base64 data URI). The other fields are those of the [OCR](api.md#request) and [de-identification](redact-api.md#request) requests, all at the top level; `task` is `text` by default. An unknown model gets a 404 and a malformed body a 422.
 
 ```json
 {"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
 ```
-
-A collection to import into Postman is in [`docs/postman/`](../postman/local.postman_collection.json); it uses invented data and needs both services running; its [Documents API](documents-api.md) requests also need the gateway and a key.
 
 Both endpoints also take `multipart/form-data`: pick the file in the `file` field, the other fields as above; `entities` and `visual` of `redact` may be repeated or separated by commas.
 
@@ -41,7 +41,9 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `pages` | Which pages to read, for example `1-3,5`; omitted: all. `page` in the answer is the number in the file, `source.page_count` the pages the file has |
 | `dpi` | Resolution a PDF is rendered at, 72 to 300, 200 by default |
 
-More pages get `413`: ask in parts with `pages`, or hand the whole file to the [Documents API](documents-api.md). A PDF or TIFF has a temporary file while the request runs, deleted when it ends.
+More pages get `413`: ask in parts with `pages`, or hand the whole file to the [Documents API](documents-api.md). A PDF or TIFF has a temporary file while the request runs, deleted when it ends. If any page cannot be read, the whole request gets an error.
+
+The [Postman collection](../postman/) has an example of every call.
 
 The response body is the object below; its fields are also given as a [JSON Schema](../document.v1.schema.json). What `/v1/chat/completions` answers does not change.
 
@@ -86,13 +88,13 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `schema` | Always `document.v1` |
 | `model` | The engine that read, or `redact` |
 | `id` | The document job's ID; `null` from `/v1/ocr` and `/v1/redact` |
-| `status` | `completed` or `failed`. One failed page makes it `failed`; the other pages are still given |
+| `status` | `completed` or `failed`. A document job with a failed page is `failed` and still gives the other pages; `/v1/ocr` and `/v1/redact` answer with an error instead |
 | `source` | Type, SHA-256 and page count of the original file |
 | `pages` | One result per page |
 | `review` | Places a person should look at |
 | `redactions` | What was painted out, see [de-identification](#de-identification) |
 | `output` | A produced file: `{media_type, data}`, `data` being a data URI; de-identification only |
-| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy` |
+| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy`, or `ignored_<option>` for an option that had no effect |
 
 ### Page
 
@@ -101,7 +103,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `page`, `status`, `error` | Page number from 1, `ok` or `failed`, and the [error object](#errors) of a failed page |
 | `width`, `height`, `rotation` | Size in pixels of the original image; degrees counterclockwise the page was turned upright |
 | `text` | Plain text in [reading order](api.md#reading-order), without `⟦…⟧` marks |
-| `markdown` | Only with `task` `markdown` or `json`, otherwise `null` |
+| `markdown` | Only with `task=markdown`, otherwise `null`; `/v1/ocr` through the gateway always has a value, plain text for the other tasks |
 | `lines` | Per line `id`, `text`, `confidence`, `review`, `bbox`, `polygon`, `writing`; also `chars` when `char_boxes` is asked for |
 | `blocks` | Layout regions: `id`, `type`, `bbox`, `line_ids`, and `html` for a table. Only with `task` `markdown` or `json` |
 | `fields` | The fields of `task=kv`: `key`, `value`, `bbox`, `review` |
@@ -143,7 +145,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
            "retryable": true, "retry_after": 2}}
 ```
 
-`code` is a string that does not change; callers branch on it, not on `message`. Every error of the two services has this shape, `type` being `invalid_request_error` (4xx) or `server_error` (5xx). The interval is both in the body and in the `Retry-After` header. Chat Completions through the gateway keeps the gateway's own [error shape](api.md#errors), without `code`.
+`code` is a string that does not change; callers branch on it, not on `message`. Every error of the two services has this shape, `type` being `invalid_request_error` (4xx) or `server_error` (5xx). The interval is both in the body and in the `Retry-After` header. `/v1/ocr` and Chat Completions through the gateway use the gateway's own [error shape](api.md#errors), where this `code` appears only inside the text of `message`; the Documents API passes it on unchanged.
 
 | `code` | Status | `retryable` |
 | :--- | :--- | :--- |
@@ -167,7 +169,7 @@ Within `document.v1` fields are only added and never change meaning; a change of
 | Flat arrays and references | Azure Document Intelligence, Amazon Textract |
 | Fixed error codes | `reason` of Google's [AIP-193](https://google.aip.dev/193), Azure's `code` |
 | A handwriting flag | Azure `isHandwritten`, Textract `TextType` |
-| Structure and Markdown together | Mistral OCR |
+| Structure and Markdown together; the request format through the gateway | Mistral OCR |
 | Status per page, a second reading, weight hashes, no personal data in answers | This project today |
 
 Not taken:
@@ -180,7 +182,7 @@ Not taken:
 
 | What | Needs first |
 | :--- | :--- |
-| `/v1/ocr` and `/v1/redact` on the gateway, `:4000` | Deciding how a key's model and rate limits apply; checking that the gateway passes `error.code` on |
+| `/v1/redact` on the gateway, `:4000` | LiteLLM has no such route. A pass-through would have to check keys by itself and escape the rate limits and usage of the model; the `redact` model already works through the gateway, so this waits |
 | Values for `writing`, detection scores for de-identification | Models and evaluation data |
 
 ## Open questions

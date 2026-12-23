@@ -1,5 +1,6 @@
-"""POST /v1/ocr: a file uploaded as multipart or inline, an image or a short PDF. The reading is a stand-in; the
-pages are really counted and rendered.
+"""POST /v1/ocr: a file uploaded as multipart or inline, an image or a short PDF, and the `document` of Mistral's
+OCR API, which is how the gateway passes a file on. The reading is a stand-in; the pages are really counted and
+rendered.
 
     uv run --project services/ocr python -m unittest discover -s services/ocr/tests
 """
@@ -19,7 +20,10 @@ from fastapi import HTTPException, Request  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import jobs  # noqa: E402
+import mistral  # noqa: E402
 import worker  # noqa: E402
+from aigw import document  # noqa: E402
+from aigw.queueing import Rejected  # noqa: E402
 from documents.render import PageRef  # noqa: E402
 
 rendered: list[str] = []  # the temporary files the pages were rendered from
@@ -56,7 +60,7 @@ async def post(body: bytes, content_type: str) -> dict:
     return await worker.ocr_document(Request({"type": "http", "method": "POST", "headers": headers}, receive))
 
 
-class Upload(unittest.IsolatedAsyncioTestCase):
+class Served(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         async def run_fast(function, payload, request):
             return function(payload)
@@ -68,6 +72,8 @@ class Upload(unittest.IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+
+class Upload(Served):
     async def test_an_uploaded_image(self):
         data = file_of("PNG")
         out = await post(*multipart(data, model="pp-ocr"))
@@ -104,6 +110,78 @@ class Upload(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await post(*body)
             self.assertEqual(raised.exception.status_code, status)
+
+
+class MistralFormat(Served):
+    """What the gateway's /v1/ocr sends and needs back."""
+
+    async def ask(self, data: bytes, kind: str = "application/pdf", **options: Any) -> dict:
+        field = "document_url" if kind == "application/pdf" else "image_url"
+        uri = f"data:{kind};base64," + base64.b64encode(data).decode()
+        body = {"model": "pp-ocr", "document": {"type": field, field: uri}, **options}
+        return await post(json.dumps(body).encode(), "application/json")
+
+    async def test_the_answer_is_a_document_with_the_fields_of_that_api(self):
+        data = file_of("PNG")
+        out = await self.ask(data, "image/png", task="text")
+        self.assertEqual((out["schema"], out["pages"][0]["lines"][0]["text"]), ("document.v1", "144x72"))
+        self.assertEqual(out["usage_info"], {"pages_processed": 1, "doc_size_bytes": len(data)})
+        page = out["pages"][0]
+        self.assertEqual((page["index"], page["page"], page["markdown"], page["images"]), (0, 1, "144x72", []))
+        self.assertEqual(page["dimensions"], {"dpi": 200, "width": 144, "height": 72})
+
+    async def test_pages_are_counted_from_0(self):
+        for asked in ([0, 2], "0,2", [2, 0]):
+            out = await self.ask(file_of("PDF", 4), task="text", pages=asked)
+            self.assertEqual([(page["index"], page["page"]) for page in out["pages"]], [(0, 1), (2, 3)], asked)
+        out = await self.ask(file_of("PDF", 4), task="text", pages=3)  # the gateway sends a single one as a number
+        self.assertEqual([page["index"] for page in out["pages"]], [3])
+        out = await self.ask(file_of("PDF", 4), task="text", pages="1-2, 3")
+        self.assertEqual([page["index"] for page in out["pages"]], [1, 2, 3])
+        for wrong in ([-1], "a", "", [], "1-", "9" * 5000):
+            with self.assertRaises((HTTPException, Rejected), msg=wrong) as raised:
+                await self.ask(file_of("PDF", 4), task="text", pages=wrong)
+            error = raised.exception
+            self.assertEqual(error.status_code if isinstance(error, HTTPException) else error.status, 400)
+
+    async def test_markdown_unless_another_task_or_an_engine_without_it_is_asked_for(self):
+        cases: list[tuple[str, Any, str]] = [("pp-ocr", None, "markdown"), ("hybrid-ocr", None, "markdown"),
+                                             ("apple-vision", None, "text"), ("pp-ocr", "json", "json")]
+        for model, task, expected in cases:
+            source = mistral.Source(type="image_url", image_url="data:,")
+            self.assertEqual(worker.OcrRequest(model=model, task=task, document=source).chat().task, expected)
+            self.assertEqual(worker.OcrRequest(model=model, task=task, file="data:,").chat().task, task or "text")
+
+    async def test_an_option_without_effect_is_named(self):
+        out = await self.ask(file_of("PNG"), "image/png", task="text", include_image_base64=True, table_format="html",
+                             extract_header=False, include_blocks=True, bbox_annotation_format={"type": "text"})
+        self.assertEqual(out["warnings"], [{"page": 1, "code": "ignored_include_image_base64"},
+                                           {"page": 1, "code": "ignored_table_format"}])
+
+    async def test_what_a_language_model_would_write_is_refused(self):
+        with self.assertRaises(HTTPException) as raised:
+            await self.ask(file_of("PNG"), "image/png", document_annotation_format={"type": "json_object"})
+        self.assertEqual(raised.exception.status_code, 400)
+
+    async def test_an_address_and_two_files_are_refused(self):
+        address = {"type": "document_url", "document_url": "https://example.com/a.pdf"}
+        for body, status in (({"document": address}, 400), ({"document": {"type": "image_url"}}, 422),
+                             ({"document": address, "file": "data:image/png;base64,AA=="}, 422)):
+            with self.assertRaises(HTTPException) as raised:
+                await post(json.dumps(body).encode(), "application/json")
+            self.assertEqual(raised.exception.status_code, status, body)
+
+    def test_a_block_has_its_corners_and_its_content(self):
+        read = {"width": 100, "height": 50, "text": "甲", "engine": "pp-ocr",
+                "regions": [{"type": "text", "bbox": [0, 0.4, 100, 50]},
+                            {"type": "table", "bbox": [0, 60, 9, 90], "html": "<table></table>"},
+                            {"type": "image", "bbox": [20, 60, 29, 90]}],
+                "lines": [{"text": "甲", "bbox": [0, 0, 10, 10]}]}
+        out = mistral.answer(document.ocr([read], "image/png", b"x", "markdown"), 200, 1, [])
+        text, table, picture = out["pages"][0]["blocks"]
+        self.assertEqual([text[name] for name in ("top_left_x", "top_left_y", "bottom_right_x", "bottom_right_y")],
+                         [0, 0, 100, 50])
+        self.assertEqual((text["content"], table["content"], picture["image_id"]), ("甲", "<table></table>", "p1-b3"))
 
 
 if __name__ == "__main__":

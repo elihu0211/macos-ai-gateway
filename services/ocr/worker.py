@@ -25,9 +25,10 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import jobs
+import mistral
 from aigw import document, errors, upload
 from aigw.images import media_type
 from aigw.memory import MB
@@ -244,17 +245,42 @@ class ChatRequest(BaseModel):
 
 
 class OcrRequest(BaseModel):
-    """POST /v1/ocr: the fields of a chat request, with the image, PDF or TIFF as `file`."""
+    """POST /v1/ocr: the fields of a chat request, with the image, PDF or TIFF as `file`, or as `document` the way
+    Mistral's OCR API and the gateway's /v1/ocr send it (mistral.py)."""
+    model_config = ConfigDict(extra="allow")  # the other options of that API, so that the answer can name them
+
     file: str = ""  # an inline data URI; empty in a multipart upload, which carries the file itself
-    dpi: int = Field(200, ge=72, le=300)  # PDF only: the resolution its pages are rendered at
-    pages: str | None = None  # which pages, such as "1-3,5"; omitted: all of them
+    document: mistral.Source | None = None
+    dpi: int = Field(default=200, ge=72, le=300, description="Resolution PDF pages are rendered at")
+    # with `file` these are numbers from 1 instead, such as "1-3,5"
+    pages: str | int | list[int] | None = Field(default=None, description=(
+        'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`. Omitted: all'))
     model: str = "pp-ocr"
-    task: Literal["text", "markdown", "json", "kv"] = "text"
-    banned_chars: str = Field("", max_length=MAX_BANNED)
-    char_boxes: bool = False
+    # omitted: text, and with `document` the Markdown its callers expect, from the models that write it
+    task: Literal["text", "markdown", "json", "kv"] | None = Field(default=None, description=(
+        "Omitted: markdown, and text for apple-vision, which has no other. kv needs hybrid-ocr or sikadeer-ocr"))
+    banned_chars: str = Field(default="", max_length=MAX_BANNED,
+                              description="Characters no reader may write; pp-ocr and hybrid-ocr only")
+    char_boxes: bool = Field(default=False, description=(
+        "Add lines[].chars, a polygon a character; pp-ocr and hybrid-ocr only"))
+
+    def uri(self) -> str:
+        if self.document and self.file:
+            raise HTTPException(422, "give file or document, not both")
+        return self.document.uri() if self.document else self.file
+
+    def page_numbers(self) -> str | None:
+        if self.document:
+            return mistral.one_based(self.pages)
+        if self.pages is not None and not isinstance(self.pages, str):
+            raise HTTPException(422, 'pages: page numbers from 1 as a string, such as "1-3,5"')
+        return self.pages
 
     def chat(self) -> ChatRequest:
-        return ChatRequest.model_validate({**self.model_dump(exclude={"file", "dpi", "pages"}), "messages": []})
+        reads_text_only = self.model.removeprefix("openai/") == "apple-vision"
+        usual = "markdown" if self.document and not reads_text_only else "text"
+        return ChatRequest(model=self.model, task=self.task or usual, banned_chars=self.banned_chars,
+                           char_boxes=self.char_boxes, messages=[])
 
 
 async def read_body(request: Request, place: Place) -> bytes:
@@ -287,13 +313,13 @@ async def read_request[Body: BaseModel](request: Request, place: Place, kind: ty
         raise invalid_fields(error) from error
 
 
-async def ocr_pages(body: OcrRequest, data: bytes, kind: str,
+async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
                     request: Request) -> tuple[list[dict], list[int], int]:
     """The pages asked for, read as the chat endpoint reads an image -> (results, their numbers, pages in the file)"""
-    chat = body.chat()
+    wanted = body.page_numbers()
     if kind not in ("application/pdf", "image/tiff"):
         # not written to disk, like an image of the chat endpoint
-        numbers = select_pages(body.pages, 1)
+        numbers = select_pages(wanted, 1)
         source = f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
         return [await read_one(chat, source, request)], numbers, 1
     # pages are rendered by the workers, from a file only this user can read, gone when the request ends
@@ -301,7 +327,7 @@ async def ocr_pages(body: OcrRequest, data: bytes, kind: str,
         await asyncio.to_thread(file.write, data)
         file.flush()
         count = await run_fast(jobs.count_pages, (file.name, kind), request)
-        numbers = select_pages(body.pages, count)
+        numbers = select_pages(wanted, count)
         if len(numbers) > settings.ocr_sync_max_pages:
             raise HTTPException(413, f"{len(numbers)} pages; this endpoint reads up to {settings.ocr_sync_max_pages}, "
                                      "choose some with `pages` or send the file to /v1/documents")
@@ -411,7 +437,8 @@ async def chat_completions(request: Request):
 
 @app.post("/v1/ocr")
 async def ocr_document(request: Request):
-    """The same reading as the chat endpoint, answered as a document.v1 object instead of a string inside a message."""
+    """The same reading as the chat endpoint, answered as a document.v1 object instead of a string inside a message.
+    A request with `document` also gets the fields of Mistral's OCR API."""
     async with bodies.admit(request) as place:
         if upload.is_multipart(request.headers):
             fields, data = await upload.read_form(request.scope, await read_body(request, place))
@@ -421,12 +448,15 @@ async def ocr_document(request: Request):
                 raise invalid_fields(error) from error
         else:
             body = await read_request(request, place, OcrRequest)
-            data = await asyncio.to_thread(upload.decode_uri, body.file)
+            data = await asyncio.to_thread(upload.decode_uri, body.uri())
         kind = media_type(data[:16])  # by content, not by what the caller claims
         if kind is None:
             raise HTTPException(415, "not a PDF, PNG, JPEG, TIFF, WebP or BMP file")
-        results, numbers, count = await ocr_pages(body, data, kind, request)
-        return await asyncio.to_thread(document.ocr, results, kind, data, body.task, numbers, count)
+        chat = body.chat()
+        ignored = mistral.without_effect(body.model_extra or {}) if body.document else []
+        results, numbers, count = await ocr_pages(body, chat, data, kind, request)
+        out = await asyncio.to_thread(document.ocr, results, kind, data, chat.task, numbers, count)
+        return mistral.answer(out, body.dpi, len(data), ignored) if body.document else out
 
 
 def model_of(body: ChatRequest) -> str:

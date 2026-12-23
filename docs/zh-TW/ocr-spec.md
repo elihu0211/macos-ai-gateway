@@ -33,15 +33,15 @@
 
 ## API 設計
 
-### 兩種呼叫
+### 三種呼叫
 
-| | 單張影像 | 整份文件 |
-| :--- | :--- | :--- |
-| 端點 | `POST /v1/chat/completions` | `POST /v1/documents` |
-| 輸入 | base64 data URI，一次一張 | multipart 上傳一個檔案 |
-| 結果 | 當下回傳 | 回 `202` 與工作 ID，再輪詢或收 SSE |
-| 適合 | 一頁、要立刻拿到 | 多頁 PDF 與 TIFF，或不想掛著連線 |
-| 留存 | 不寫入磁碟 | 原始檔到工作結束，結果到期刪除（[資料留存](security.md)） |
+| | 影像或短文件 | 單張影像，OpenAI 格式 | 整份文件 |
+| :--- | :--- | :--- | :--- |
+| 端點 | `POST /v1/ocr` | `POST /v1/chat/completions` | `POST /v1/documents` |
+| 輸入 | multipart 上傳，或 base64 的 `document` | base64 data URI，一次一張 | multipart 上傳一個檔案 |
+| 結果 | 當下回 `document.v1` | 當下回傳文字或 JSON 字串 | 回 `202` 與工作 ID，再輪詢或收 SSE |
+| 適合 | 新的呼叫端；預設 5 頁內 | 已經用 OpenAI SDK 的程式 | 多頁 PDF 與 TIFF，或不想掛著連線 |
+| 留存 | PDF 與 TIFF 有暫存檔，請求結束就刪 | 不寫入磁碟 | 原始檔到工作結束，結果到期刪除（[資料留存](security.md)） |
 
 文件工作的狀態：
 
@@ -67,6 +67,7 @@ stateDiagram-v2
 | 項目 | 做法 | 為什麼 |
 | :--- | :--- | :--- |
 | 推論格式 | OpenAI Chat Completions | 任何 OpenAI SDK 都能用，閘道原生支援 |
+| `/v1/ocr` 的格式 | 請求用 Mistral OCR API 的，回應是 `document.v1` 加上該 API 的欄位 | 它是閘道內建的 OCR 路由，金鑰、模型限制、速率與用量都照常套用；現成的 SDK 也能用。Google、Azure、AWS 的格式閘道都不收 |
 | 選引擎與輸出 | `model` 選引擎，`task` 選 `text`、`markdown`、`json`、`kv` | 引擎的取捨不同，交給呼叫端決定 |
 | 錯誤 | OpenAI 的 `{"error": {…}}`，呼叫端依狀態碼判斷 | 閘道只轉得出這個格式，SDK 也只認這個；沒有採用 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details |
 | 座標 | 像素 `[x0, y0, x1, y1]`，左上原點，附頁面寬高；`kv` 的欄位框是 0 到 999 的相對座標 | 直接能在影像上畫框 |
@@ -78,7 +79,7 @@ stateDiagram-v2
 | 項目 | 標準或主流 | 本專案 |
 | :--- | :--- | :--- |
 | 長工作 | 回 `202` 加狀態網址，或回一個 operation 資源（[AIP-151](https://google.aip.dev/151)） | `202` 加 `Location`，資源本身帶 `status`，另有 SSE |
-| 輪詢間隔 | 服務給建議值（Azure 建議至少 1 秒） | 工作還沒結束的 `GET` 回 `Retry-After: 2` |
+| 輪詢間隔 | 服務給建議值（Azure 建議至少 2 秒，並逐次拉長） | 工作還沒結束的 `GET` 回 `Retry-After: 2` |
 | 冪等鍵 | [IETF 草案](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)的 `Idempotency-Key` | 同名標頭 |
 | 同鍵、同內容 | 回原本的結果 | 回原工作，加 `Idempotent-Replayed: true` |
 | 同鍵、不同內容 | `422` | `422` |
@@ -89,17 +90,30 @@ stateDiagram-v2
 
 ## 和主流服務的取捨
 
+各家對一次請求與一個檔案的上限：
+
+| 服務 | 當下回 | 非同步 | 頁碼 | 繁體中文 |
+| :--- | :--- | :--- | :--- | :--- |
+| 本專案（預設，可調） | 32 MB、5 頁 | 50 MB、200 頁 | `/v1/ocr` 從 0，文件 API 從 1 | 印刷與手寫 |
+| [Google Document AI](https://docs.cloud.google.com/document-ai/docs/limits) | 40 MB、15 頁 | 1 GB、500 頁 | 從 1 | 文件沒寫手寫 |
+| [Google Vision](https://docs.cloud.google.com/vision/quotas) | 影像 20 MB；PDF 5 頁 | 2,000 頁 | 從 1 | 文件沒寫手寫 |
+| [Azure Document Intelligence](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/service-limits) | 沒有，一律非同步 | 500 MB、2,000 頁（S0） | 從 1 | 印刷；手寫只列簡體 |
+| [AWS Textract](https://docs.aws.amazon.com/textract/latest/dg/limits-document.html) | 10 MB、1 頁 | 500 MB、3,000 頁，來源限 S3 | 不能選頁 | 印刷；手寫限英文 |
+| [Mistral OCR](https://docs.mistral.ai/resources/known-limitations) | 50 MB、1,000 頁 | Batch API | 從 0 | 文件沒寫 |
+
 | 主流做法 | 本專案 | 取捨 |
 | :--- | :--- | :--- |
 | 長文件走非同步工作（Google、Azure、AWS） | 文件 API | 採用，另外能用 SSE 收進度 |
 | 結果寫到呼叫端的雲端儲存（Google、Textract 的 `OutputConfig`） | 結果留在伺服器，到期刪除 | 不採用：資料不離開本機 |
 | 用網址指定輸入（Vision 的 `imageUri`、Azure 的 `urlSource`） | 只收請求裡的內容 | 不採用：會讓伺服器被指使去連外 |
 | 區塊、段落、詞、字的階層（Vision、Document AI、Textract） | 以行為單位，逐字框可選 | 不做詞層：中文沒有詞界，兩讀仲裁以行為單位 |
-| 輸出 Markdown（Mistral OCR） | `task=markdown` | 採用；版面與表格由模型組合辨識出的行，不由語言模型改寫 |
+| 輸出 Markdown（Mistral OCR） | `task=markdown`，`/v1/ocr` 的預設 | 採用；版面與表格由模型組合辨識出的行，不由語言模型改寫 |
 | 信心值（各家） | 每行信心值 | 採用，`hybrid-ocr` 另附第二讀法 |
 | 完成通知（Textract 的 SNS） | SSE | 不做 webhook：伺服器要能對外連線 |
 | 手寫旗標（Azure 的 `isHandwritten`、Textract 的 `TextType`、Document AI 的 `styleInfo`） | 沒有 | 缺口 |
-| 選頁（Vision、Document AI、Azure、Mistral 的 `pages` 類參數） | 沒有 | 缺口 |
+| 選頁（Vision、Document AI、Azure、Mistral 的 `pages` 類參數） | `/v1/ocr` 與文件 API 的 `pages` | 採用 |
+| 影像品質分數（Document AI） | 沒有 | 缺口；目前靠每行信心值與待覆核 |
+| 用說明文字或 schema 抽欄位（Mistral 的 `document_annotation`） | `task=kv`，不收自訂 schema | 不採用：那是語言模型寫的內容，指不回頁面上的位置 |
 | 指定版本（Azure 的 `api-version`、Document AI 的 processor version、Vision 的 `model`） | 路徑 `/v1`，模型版本由部署固定 | 不能指定；結果帶 `model_versions`，查得出是哪一版讀的 |
 
 ## 上限與失敗
@@ -149,18 +163,18 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 | 決定 | 建議 | 需要什麼 |
 | :--- | :--- | :--- |
 | 版本與淘汰政策 | `/v1` 內只加欄位、不改意義；淘汰時送 `Deprecation`（[RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)）與 `Sunset`（[RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)） | 先決定舊版支援多久 |
-| 文件 API 選頁 | 加 `pages` | 拆頁與冪等指紋要一起改 |
-| 固定的錯誤代碼 | `error.code` 給不變的字串 | 先確認閘道轉不轉得出來 |
+| 固定的錯誤代碼經閘道送達 | 服務與文件 API 已有固定的 `error.code`；`/v1/ocr` 與 Chat Completions 經閘道後只剩狀態碼 | LiteLLM 支援，或在閘道加一段轉換 |
 | 手寫旗標 | 每行標手寫或印刷 | 分類器與評測資料 |
 | 真實單據評測集 | 上線門檻用自己的文件量 | 虛構個資的樣本與標準答案 |
 | 完成通知 | 暫不做；要做就照 [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) 簽章 | 對外連線，以及 SSRF 防護 |
-| 共用的結果結構 | OCR、文件與去識別化回同一種 JSON | 服務端點已做，閘道與文件 API 還沒：[格式](document-format.md) |
+| 去識別化經閘道回 `document.v1` | 先不做；經閘道用 `redact` 模型 | LiteLLM 沒有對應的路由：[格式](document-format.md#尚未做) |
 
 ## 出處
 
-主流服務的做法查證於 2026-12-22，用之前請再看一次原文。
+主流服務的做法與上限查證於 2026-12-23，用之前請再看一次原文。
 
-- Google：[Cloud Vision OCR](https://docs.cloud.google.com/vision/docs/ocr)、[Document AI process](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/projects.locations.processors/process)、[ProcessOptions](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/ProcessOptions)
-- Azure：[Document Intelligence 回應格式](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/concept/analyze-document-response)、[版本遷移](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/versioning/migration-guide-overview)
+- Google：[Cloud Vision OCR](https://docs.cloud.google.com/vision/docs/ocr)、[Document AI process](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/projects.locations.processors/process)、[ProcessOptions](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/ProcessOptions)、[Enterprise Document OCR](https://docs.cloud.google.com/document-ai/docs/enterprise-document-ocr)
+- Azure：[Document Intelligence 回應格式](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/concept/analyze-document-response)、[版本遷移](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/versioning/migration-guide-overview)、[Read 模型](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/prebuilt/read)、[支援的語言](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/language-support/ocr)
 - AWS：[StartDocumentTextDetection](https://docs.aws.amazon.com/textract/latest/dg/API_StartDocumentTextDetection.html)、[Block](https://docs.aws.amazon.com/textract/latest/dg/API_Block.html)
-- Mistral：[OCR API](https://docs.mistral.ai/api/endpoint/ocr)
+- Mistral：[OCR API](https://docs.mistral.ai/api/endpoint/ocr)、[Document processing](https://docs.mistral.ai/studio/document-processing)
+- LiteLLM：[`/ocr`](https://docs.litellm.ai/docs/ocr)

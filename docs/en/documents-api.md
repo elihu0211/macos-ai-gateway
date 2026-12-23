@@ -2,9 +2,9 @@
 
 **English** · [繁體中文](../zh-TW/documents-api.md)
 
-For callers that send whole PDFs or multi-page images. An upload returns a job ID at once; the server splits the file into pages, reads several at a time, and you follow the progress, fetch the result and delete it. For a single image, [Chat Completions](api.md) is enough. You need a server installed as in [Deploy a server](deploy-server.md), with the OCR weights. Every field is defined in the [OpenAPI description](../openapi/documents.yaml).
+For callers that send whole PDFs or multi-page images. An upload returns a job ID at once; the server splits the file into pages, reads several at a time, and you follow the progress, fetch the result and delete it. For a single image or a document of up to 5 pages, [`/v1/ocr`](api.md#the-ocr-endpoint) is enough; pages count from 0 there and from 1 here. You need a server installed as in [Deploy a server](deploy-server.md), with the OCR weights. Every field is defined in the [OpenAPI description](../openapi/documents.yaml).
 
-The address is the one of Chat Completions: `http://127.0.0.1:4000` on the server, the public `https://` address from [other machines](deploy-server.md#10-let-other-machines-in).
+The address is the one of the other endpoints: `http://127.0.0.1:4000` on the server, the public `https://` address from [other machines](deploy-server.md#10-let-other-machines-in).
 
 | Method and path | What it does |
 | :--- | :--- |

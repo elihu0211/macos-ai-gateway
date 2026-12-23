@@ -232,6 +232,18 @@ Why the OCR pipeline is split this way is in the [dual-read architecture](../../
 - **Merging.** Disputed lines that are waiting together go to the decoder in one call, up to `OCR_BATCH_LINES`; crops of the same size share a batch.
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
 
+### One OCR model, two entries
+
+LiteLLM's own `/v1/ocr` works only with providers such as Mistral, while Chat Completions uses the OpenAI format. Each OCR model therefore has two entries of the same name in `gateway/config.yaml`, both pointing at the same service.
+
+| Approach | Used | Why |
+| :--- | :--- | :--- |
+| Two entries of one name, told apart by `weight` and `supported_endpoints` | Yes | Both endpoints share one set of keys, model limits, rates and usage |
+| Telling them apart by `order` | No | A failed call is sent a second time |
+| Forwarding `/v1/ocr` straight to the service (pass-through) | No | The service would have to check keys itself, and the rate limits and usage of the model would not apply |
+
+Tested with LiteLLM 1.113.7 (2026-12); the install job of CI checks it again on an upgrade.
+
 ### Processes, not threads
 
 Apple Vision runs one recognition at a time inside a process, so more threads add nothing. Separate processes do (M4 Pro, 8 performance cores, synthetic page, Vision alone, checked 2026-12):
@@ -332,7 +344,7 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 | Secrets | Kept in the Keychain, never written to files or process arguments |
 | Database | A dedicated non-superuser role; credentials stored in it are encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
-| Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
+| Input | Uploaded files and data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Outbound | The gateway fetches no price lists, announcements or templates and sends no telemetry (`gateway/run.sh`) |
 | Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

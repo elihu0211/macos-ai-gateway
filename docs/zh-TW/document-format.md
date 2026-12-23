@@ -2,7 +2,7 @@
 
 [English](../en/document-format.md) · **繁體中文**
 
-給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**目前實作到哪裡：** 兩個服務的 `POST /v1/ocr` 與 `POST /v1/redact`，以及文件 API 的 `format=document.v1`，都回這個結構。閘道還沒開 `/v1/ocr` 與 `/v1/redact`，`writing` 與偵測分數仍是提案。
+給要決定或實作回應格式的人：OCR、整份文件與去識別化共用一個結果結構。**目前實作到哪裡：** 閘道的 `POST /v1/ocr`、文件 API 的 `format=document.v1`，以及直連去識別化服務的 `POST /v1/redact`，都回這個結構。`writing` 與偵測分數仍是提案。
 
 ## 目標
 
@@ -14,18 +14,18 @@
 
 | 端點 | 服務 | 狀態 |
 | :--- | :--- | :--- |
-| `POST /v1/ocr` | OCR，`127.0.0.1:8001` | 已實作 |
-| `POST /v1/redact` | 去識別化，`127.0.0.1:8002` | 已實作 |
-| 閘道 `:4000` 的同名路徑 | 要決定金鑰的模型限制與速率限制怎麼套 | 提案 |
+| `POST /v1/ocr` | 閘道 `:4000`，要金鑰；用法見 [API](api.md#ocr-端點) | 已實作 |
+| `POST /v1/ocr` | 直連 OCR 服務 `127.0.0.1:8001` | 已實作 |
+| `POST /v1/redact` | 直連去識別化服務 `127.0.0.1:8002` | 已實作；經閘道用 [`redact` 模型](redact-api.md) |
 | `GET /v1/documents/{id}/result?format=document.v1` | [文件 API](documents-api.md)，經閘道 | 已實作 |
 
-請求是一個 JSON 物件，影像放 `file`（base64 data URI），其餘欄位和 [OCR](api.md#請求) 與[去識別化](redact-api.md#請求)的請求相同：
+經閘道的 `/v1/ocr` 收的是另一種寫法（`document`、`extra_body`、頁碼從 0 起算），回應多出 Mistral 格式的欄位，見 [API](api.md#ocr-端點)。
+
+**直連服務**時，請求是一個 JSON 物件，檔案放 `file`（base64 data URI），其餘欄位和 [OCR](api.md#請求) 與[去識別化](redact-api.md#請求)的請求相同，都放在最外層；`task` 預設 `text`。未知模型回 404，格式錯誤回 422。
 
 ```json
 {"file": "data:image/png;base64,…", "model": "pp-ocr", "task": "markdown"}
 ```
-
-可以匯入 Postman 的範例在 [`docs/postman/`](../postman/local.postman_collection.json)，用虛構資料，需要兩個服務在跑；其中的[文件 API](documents-api.md) 請求另外需要閘道與金鑰。
 
 兩個端點也收 `multipart/form-data`：`file` 欄位直接選檔，其他欄位同上；`redact` 的 `entities` 與 `visual` 可以重複給，或用逗號分隔。
 
@@ -41,7 +41,9 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `pages` | 要讀哪幾頁，例如 `1-3,5`；不給是全部。回應的 `page` 是原檔頁碼，`source.page_count` 是原檔頁數 |
 | `dpi` | PDF 渲染解析度，72 到 300，預設 200 |
 
-超過頁數回 `413`：用 `pages` 分批，或整份交給[文件 API](documents-api.md)。PDF 與 TIFF 在請求期間有一份暫存檔，結束就刪。
+超過頁數回 `413`：用 `pages` 分批，或整份交給[文件 API](documents-api.md)。PDF 與 TIFF 在請求期間有一份暫存檔，結束就刪。任何一頁讀不成，整個請求就回錯誤。
+
+每種呼叫的範例都在 [Postman 集合](../postman/)。
 
 回應本體就是下面的物件，欄位定義另有 [JSON Schema](../document.v1.schema.json)。`/v1/chat/completions` 的回應內容不變。
 
@@ -86,13 +88,13 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `schema` | 固定 `document.v1` |
 | `model` | 讀取的引擎，或 `redact` |
 | `id` | 文件工作的 ID；`/v1/ocr` 與 `/v1/redact` 是 `null` |
-| `status` | `completed` 或 `failed`。任一頁失敗是 `failed`，其他頁照常給 |
+| `status` | `completed` 或 `failed`。文件工作任一頁失敗是 `failed`，其他頁照常給；`/v1/ocr` 與 `/v1/redact` 直接回錯誤 |
 | `source` | 原始檔的格式、SHA-256 與頁數 |
 | `pages` | 逐頁結果 |
 | `review` | 要人看的地方 |
 | `redactions` | 塗掉的地方，見[去識別化](#去識別化) |
 | `output` | 產生的檔案：`{media_type, data}`，`data` 是 data URI；只有去識別化有 |
-| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy` |
+| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy`，或沒有作用的選項 `ignored_<選項>` |
 
 ### 頁
 
@@ -101,7 +103,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `page`、`status`、`error` | 頁碼（從 1 起算）、`ok` 或 `failed`、失敗時的[錯誤物件](#錯誤) |
 | `width`、`height`、`rotation` | 原圖像素大小；整頁轉正時逆時針轉的度數 |
 | `text` | 依[閱讀順序](api.md#閱讀順序)的純文字，不含 `⟦…⟧` 標記 |
-| `markdown` | `task` 是 `markdown` 或 `json` 時才有，否則 `null` |
+| `markdown` | `task=markdown` 時才有，否則 `null`；經閘道的 `/v1/ocr` 一定有值，其他 `task` 是純文字 |
 | `lines` | 每行的 `id`、`text`、`confidence`、`review`、`bbox`、`polygon`、`writing`；要求 `char_boxes` 時另有 `chars` |
 | `blocks` | 版面區塊：`id`、`type`、`bbox`、`line_ids`，表格另有 `html`。`task` 是 `markdown` 或 `json` 時才有 |
 | `fields` | `task=kv` 的欄位：`key`、`value`、`bbox`、`review` |
@@ -143,7 +145,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
            "retryable": true, "retry_after": 2}}
 ```
 
-`code` 是不變的字串，呼叫端依它分支，不比對 `message`。兩個服務的所有錯誤都是這個格式，`type` 是 `invalid_request_error`（4xx）或 `server_error`（5xx）。間隔同時放在內容與 `Retry-After` 標頭。經閘道的 Chat Completions 只保留自己的[錯誤格式](api.md#錯誤)，拿不到 `code`。
+`code` 是不變的字串，呼叫端依它分支，不比對 `message`。兩個服務的所有錯誤都是這個格式，`type` 是 `invalid_request_error`（4xx）或 `server_error`（5xx）。間隔同時放在內容與 `Retry-After` 標頭。經閘道的 `/v1/ocr` 與 Chat Completions 用閘道自己的[錯誤格式](api.md#錯誤)，這個 `code` 只出現在 `message` 的文字裡；文件 API 原樣到達。
 
 | `code` | 狀態 | `retryable` |
 | :--- | :--- | :--- |
@@ -167,7 +169,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | 平放的陣列與參照 | Azure Document Intelligence、Amazon Textract |
 | 固定的錯誤代碼 | Google [AIP-193](https://google.aip.dev/193) 的 `reason`、Azure 的 `code` |
 | 手寫旗標 | Azure 的 `isHandwritten`、Textract 的 `TextType` |
-| 結構和 Markdown 並給 | Mistral OCR |
+| 結構和 Markdown 並給；經閘道時的請求格式 | Mistral OCR |
 | 逐頁狀態、第二讀法、權重雜湊、不回個資 | 本專案現有設計 |
 
 不採用：
@@ -180,7 +182,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 
 | 項目 | 前提 |
 | :--- | :--- |
-| 閘道 `:4000` 的 `/v1/ocr`、`/v1/redact` | 決定金鑰的模型限制與速率限制怎麼套；確認閘道轉得出 `error.code` |
+| 閘道 `:4000` 的 `/v1/redact` | LiteLLM 沒有對應的路由。用轉送路由就要自己驗金鑰，也套不到模型的速率限制與用量；`redact` 模型已經能經閘道使用，所以先不做 |
 | `writing` 的值、去識別化的偵測分數 | 模型與評測資料 |
 
 ## 待決定

@@ -2,9 +2,9 @@
 
 [English](../en/documents-api.md) · **繁體中文**
 
-給要送整份 PDF 或多張影像的呼叫端。上傳後立刻拿到工作 ID，伺服器在背景拆頁併發辨識，你查進度、取結果、刪除。單張影像用 [Chat Completions](api.md) 即可。前提：服務已依[伺服器部署](deploy-server.md)裝好，OCR 權重已下載。欄位級的完整定義見 [OpenAPI 規格](../openapi/documents.yaml)。
+給要送整份 PDF 或多張影像的呼叫端。上傳後立刻拿到工作 ID，伺服器在背景拆頁併發辨識，你查進度、取結果、刪除。單張影像或 5 頁內的文件用 [`/v1/ocr`](api.md#ocr-端點) 即可，那裡的頁碼從 0 起算，這裡從 1。前提：服務已依[伺服器部署](deploy-server.md)裝好，OCR 權重已下載。欄位級的完整定義見 [OpenAPI 規格](../openapi/documents.yaml)。
 
-位址與 Chat Completions 相同：本機是 `http://127.0.0.1:4000`，其他機器用[對外公開](deploy-server.md#10-讓其他機器連入)的 `https://` 位址。
+位址與其他端點相同：本機是 `http://127.0.0.1:4000`，其他機器用[對外公開](deploy-server.md#10-讓其他機器連入)的 `https://` 位址。
 
 | 方法與路徑 | 作用 |
 | :--- | :--- |
