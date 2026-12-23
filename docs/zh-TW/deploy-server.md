@@ -165,7 +165,7 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。沒填上限的金鑰套用[預設值](configuration.md#閘道與存取)：同時 16 件、每分鐘 600 件。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
 
-## 9. 試打三種呼叫
+## 9. 試打四種呼叫
 
 另發一把測試用的金鑰，它能用所有模型與[文件 API](documents-api.md)。別名不能重複，重跑前先在管理介面刪掉舊的：
 
@@ -177,6 +177,12 @@ cd ~/macos-ai-gateway && OCR_API_KEY="$(scripts/documents-key.sh new acceptance)
 
 ```bash
 cd ~/macos-ai-gateway && uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
+```
+
+同一張影像直接上傳到 `/v1/ocr`，印出 JSON，文字在 `pages[0].text`：
+
+```bash
+cd ~/macos-ai-gateway && curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=hybrid-ocr -F file=@samples/hello.png
 ```
 
 同一張影像改走文件 API（上傳、等結果、刪除），印出辨識結果：
@@ -191,7 +197,7 @@ cd ~/macos-ai-gateway && python3 services/ocr/examples/documents.py samples/hell
 cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
 ```
 
-沒下載 SikaDeer 權重時，`client.py` 的模型改 `pp-ocr`，`documents.py` 加 `--model pp-ocr`。驗完在管理介面的 **Virtual Keys** 刪掉 `acceptance`。
+沒下載 SikaDeer 權重時，`client.py` 與 `curl` 的模型改 `pp-ocr`，`documents.py` 加 `--model pp-ocr`。驗完在管理介面的 **Virtual Keys** 刪掉 `acceptance`。
 
 ## 10. 讓其他機器連入
 
@@ -324,7 +330,7 @@ Cloudflare 會解開 TLS，看得到檔案、金鑰與結果。不能讓第三�
 | 檢查 | 通過條件 |
 | :--- | :--- |
 | 重開機後依步驟 2 的方案恢復 | `scripts/service.sh status` 每個服務都是 `running` |
-| 步驟 9 的三種呼叫 | 兩種辨識都印出文字，去識別化寫出影像 |
+| 步驟 9 的四種呼叫 | 三種辨識都印出文字，去識別化寫出影像 |
 | `scripts/backup.sh` | 印出備份檔路徑 |
 | 用自己的實際文件跑各模型 | 錯誤率可接受（[實測](ocr-evaluation.md)數字不代表你的文件） |
 | 有做步驟 10 時，從另一台機器呼叫 | `https://` 成功，`/ui` 被拒 |

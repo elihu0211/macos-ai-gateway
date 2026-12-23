@@ -460,9 +460,10 @@ class Rendering(unittest.TestCase):
 
 
 class Description(unittest.TestCase):
-    def test_openapi_file_matches_the_code(self):
-        self.assertEqual(export_openapi.TARGET.read_text(), export_openapi.dump(worker.app),
-                         "run services/ocr/export_openapi.py")
+    def test_openapi_files_match_the_code(self):
+        for target, text in ((export_openapi.TARGET, export_openapi.dump(worker.app)),
+                             (export_openapi.OCR_TARGET, export_openapi.as_yaml(export_openapi.ocr_spec(worker)))):
+            self.assertEqual(target.read_text(), text, "run services/ocr/export_openapi.py")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,11 @@
-# One entry per model. `api_base` and `timeout` come from the settings of the service that serves it
-# (config/defaults.env, through gateway/run.sh); `api_key` is a placeholder, because services listen on loopback and
-# have no authentication.
+# `api_base` and `timeout` come from the settings of the service that serves a model (config/defaults.env, through
+# gateway/run.sh); `api_key` is a placeholder, because services listen on loopback and have no authentication.
+#
+# An OCR model has two entries under one name, so that a key, its limits and its usage cover both ways to call it:
+#   openai/   POST /v1/chat/completions
+#   mistral/  POST /v1/ocr, LiteLLM's own route: a file upload or Mistral's OCR API, which services/ocr/mistral.py answers
+# LiteLLM keeps chat calls off the second because of `supported_endpoints`. It does not check that for /v1/ocr, so there
+# the weights decide. Use weights, not `order`: with `order` a failed call is sent a second time.
 model_list:
   - model_name: apple-vision
     litellm_params:
@@ -8,24 +13,72 @@ model_list:
       api_base: os.environ/OCR_API_BASE
       api_key: unused
       timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: apple-vision
+    litellm_params:
+      model: mistral/apple-vision
+      api_base: os.environ/OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
   - model_name: pp-ocr
     litellm_params:
       model: openai/pp-ocr
       api_base: os.environ/OCR_API_BASE
       api_key: unused
       timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: pp-ocr
+    litellm_params:
+      model: mistral/pp-ocr
+      api_base: os.environ/OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
   - model_name: sikadeer-ocr
     litellm_params:
       model: openai/sikadeer-ocr
       api_base: os.environ/OCR_API_BASE
       api_key: unused
       timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: sikadeer-ocr
+    litellm_params:
+      model: mistral/sikadeer-ocr
+      api_base: os.environ/OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
   - model_name: hybrid-ocr
     litellm_params:
       model: openai/hybrid-ocr
       api_base: os.environ/OCR_API_BASE
       api_key: unused
       timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: hybrid-ocr
+    litellm_params:
+      model: mistral/hybrid-ocr
+      api_base: os.environ/OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
   # de-identification: services/redact reads the page through the OCR service and paints the personal data out
   - model_name: redact
     litellm_params:

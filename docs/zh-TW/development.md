@@ -46,7 +46,7 @@ python3 -m unittest discover -s tests
 uv run --project services/ocr python -m unittest discover -s services/ocr/tests
 ```
 
-改了 `/v1/documents` 的欄位或路徑後重產 OpenAPI，否則上面的測試會失敗：
+改了 `/v1/documents` 或 `/v1/ocr` 的欄位或路徑後重產 OpenAPI，否則上面的測試會失敗；[Postman 集合](../postman/)也要一起改，`tests/test_postman.py` 會檢查每個操作都有請求：
 
 ```bash
 uv run --project services/ocr python services/ocr/export_openapi.py

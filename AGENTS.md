@@ -37,7 +37,7 @@ scripts/test.sh
 
 - **PR 的 CI 只跑 `lint`**。綠燈不代表測試過了，推送前在本機跑 `scripts/test.sh`。改到安裝腳本、launchd 或 `gateway/config.yaml` 時，合併前另外執行 `gh workflow run ci.yml --ref <分支>`。
 - **文件與程式同一個提交**，`docs/en/` 與 `docs/zh-TW/` 一起改；索引是兩份 README。操作步驟只寫在本 repo 的文件。
-- **改了 `/v1/documents` 的欄位或路徑**，重產 OpenAPI：`uv run --project services/ocr python services/ocr/export_openapi.py`。
+- **改了 `/v1/documents` 或 `/v1/ocr` 的欄位或路徑**，重產 OpenAPI（`uv run --project services/ocr python services/ocr/export_openapi.py`），並更新 `docs/postman/` 的集合。
 - **服務只聽 `127.0.0.1`**，本身沒有完整的認證；對外一律經閘道與代理。
 - **不把密鑰放進 repo 或 CI**。密鑰在 Keychain。
 - **範例與測試只用虛構資料**。輸入與辨識結果不寫進日誌。

@@ -40,7 +40,12 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 400 `cannot decode image` | Not PNG, JPEG, TIFF, WebP or BMP (HEIC, for example), or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
 | 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
-| 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
+| 400 `Invalid model name passed in` | Misspelled `model` with a key that is not limited to certain models, the master key included | Fix the name |
+| `task`, `dpi` or `char_boxes` of `/v1/ocr` has no effect and gives no error | It is at the top level of the request, where the gateway drops it | Put it inside [`extra_body`](api.md#what-to-send) |
+| `/v1/ocr` read the page after the one you wanted | `pages` counts from 0 through the gateway | Subtract 1; only the [Documents API](documents-api.md) counts from 1 |
+| 400 `invalid provider: openai` | `/v1/ocr` was called with `redact` | De-identify through [Chat Completions](redact-api.md) |
+| 413 `… pages; this endpoint reads up to …` | More pages than `/v1/ocr` reads at once | Send batches with `pages`, or use the Documents API |
+| 415 `not a PDF, PNG, …` | `/v1/ocr` got another format or a broken file | Convert it to a supported format |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
 | 429 `request bodies already take …` | The requests being served hold as many megabytes as `OCR_BODY_BUDGET_MB` or `REDACT_BODY_BUDGET_MB` allows | Back off and retry, send smaller images, or lower concurrency; raise the setting if there is memory to spare |
 | 429 `Rate limit exceeded for api_key …` | The key is at its limit of requests at a time or a minute, which the message names | Lower the caller's concurrency, or raise the limits of that key in the Admin UI; the default for new keys is [a setting](configuration.md#gateway-and-access) |

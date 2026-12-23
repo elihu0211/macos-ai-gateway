@@ -33,15 +33,15 @@ Not done:
 
 ## API design
 
-### Two ways to call
+### Three kinds of call
 
-| | One image | A whole document |
-| :--- | :--- | :--- |
-| Endpoint | `POST /v1/chat/completions` | `POST /v1/documents` |
-| Input | A base64 data URI, one per request | One file, multipart upload |
-| Result | In the response | `202` with a job ID, then poll or follow SSE |
-| Fits | One page wanted now | Multi-page PDF and TIFF, or no wish to hold a connection |
-| Retention | Not written to disk | The file until the job ends, results until they expire ([Security](security.md)) |
+| | Image or short document | One image, OpenAI format | Whole document |
+| :--- | :--- | :--- | :--- |
+| Endpoint | `POST /v1/ocr` | `POST /v1/chat/completions` | `POST /v1/documents` |
+| Input | Multipart upload, or `document` in base64 | A base64 data URI, one per request | One file, multipart upload |
+| Result | `document.v1` in the response | Text or a JSON string in the response | `202` with a job ID, then poll or follow SSE |
+| Fits | New clients; up to 5 pages by default | Programs that already use an OpenAI SDK | Multi-page PDF and TIFF, or no wish to hold a connection |
+| Retention | A PDF or TIFF has a temporary file until the request ends | Not written to disk | The file until the job ends, results until they expire ([Security](security.md)) |
 
 States of a document job:
 
@@ -67,6 +67,7 @@ A job that is still queued or processing can be deleted too, and is deleted when
 | Topic | Choice | Why |
 | :--- | :--- | :--- |
 | Inference format | OpenAI Chat Completions | Any OpenAI SDK works and the gateway supports it natively |
+| Format of `/v1/ocr` | The request of Mistral's OCR API; the answer is `document.v1` with the fields of that API added | It is the OCR route built into the gateway, so keys, model limits, rates and usage apply as usual, and an existing SDK works. The gateway takes none of the formats of Google, Azure or AWS |
 | Engine and output | `model` picks the engine, `task` picks `text`, `markdown`, `json` or `kv` | The engines trade off differently, so the caller chooses |
 | Errors | OpenAI's `{"error": {…}}`; callers go by the status code | It is what the gateway passes on and SDKs parse; [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details is not used |
 | Coordinates | Pixels `[x0, y0, x1, y1]`, origin top left, with the page size; `kv` field boxes are relative, 0 to 999 | A box can be drawn straight on the image |
@@ -78,7 +79,7 @@ A job that is still queued or processing can be deleted too, and is deleted when
 | Topic | Standard or mainstream | Here |
 | :--- | :--- | :--- |
 | Long-running work | `202` with a status URL, or an operation resource ([AIP-151](https://google.aip.dev/151)) | `202` with `Location`; the resource carries its own `status`, plus SSE |
-| Polling interval | The service suggests one (Azure advises at least 1 second) | `Retry-After: 2` on a `GET` of an unfinished job |
+| Polling interval | The service suggests one (Azure advises at least 2 seconds, then longer each time) | `Retry-After: 2` on a `GET` of an unfinished job |
 | Idempotency key | `Idempotency-Key` of the [IETF draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) | The same header name |
 | Same key, same payload | The original result | The original job, with `Idempotent-Replayed: true` |
 | Same key, different payload | `422` | `422` |
@@ -89,17 +90,30 @@ The draft is not an RFC.
 
 ## Trade-offs against mainstream services
 
+Limits of one request and one file:
+
+| Service | Synchronous | Asynchronous | Page numbers | Traditional Chinese |
+| :--- | :--- | :--- | :--- | :--- |
+| This project (defaults, adjustable) | 32 MB, 5 pages | 50 MB, 200 pages | From 0 in `/v1/ocr`, from 1 in the Documents API | Printed and handwritten |
+| [Google Document AI](https://docs.cloud.google.com/document-ai/docs/limits) | 40 MB, 15 pages | 1 GB, 500 pages | From 1 | Handwriting not stated |
+| [Google Vision](https://docs.cloud.google.com/vision/quotas) | 20 MB an image; 5 pages of a PDF | 2,000 pages | From 1 | Handwriting not stated |
+| [Azure Document Intelligence](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/service-limits) | None: always asynchronous | 500 MB, 2,000 pages (S0) | From 1 | Printed; handwriting lists Simplified only |
+| [AWS Textract](https://docs.aws.amazon.com/textract/latest/dg/limits-document.html) | 10 MB, 1 page | 500 MB, 3,000 pages, from S3 only | No page selection | Printed; handwriting in English only |
+| [Mistral OCR](https://docs.mistral.ai/resources/known-limitations) | 50 MB, 1,000 pages | Batch API | From 0 | Not stated |
+
 | Mainstream practice | Here | Trade-off |
 | :--- | :--- | :--- |
 | Long documents as asynchronous jobs (Google, Azure, AWS) | The Documents API | Adopted, with progress over SSE as well |
 | Results written to the caller's cloud storage (Google, Textract `OutputConfig`) | Results stay on the server until they expire | Not adopted: data does not leave the machine |
 | Input given as a URL (Vision `imageUri`, Azure `urlSource`) | Only what is in the request | Not adopted: the server could be made to call out |
 | A hierarchy of blocks, paragraphs, words and characters (Vision, Document AI, Textract) | Lines, with character boxes on request | No word level: Chinese has no word boundaries and the two readers are arbitrated by line |
-| Markdown output (Mistral OCR) | `task=markdown` | Adopted; layout and table models arrange the recognised lines, no language model rewrites them |
+| Markdown output (Mistral OCR) | `task=markdown`, the default of `/v1/ocr` | Adopted; layout and table models arrange the recognised lines, no language model rewrites them |
 | Confidence values (all of them) | One per line | Adopted, and `hybrid-ocr` adds the second reading |
 | Completion notifications (Textract SNS) | SSE | No webhooks: the server would have to call out |
 | A handwriting flag (Azure `isHandwritten`, Textract `TextType`, Document AI `styleInfo`) | None | Gap |
-| Page selection (the `pages` kind of parameter in Vision, Document AI, Azure, Mistral) | None | Gap |
+| Page selection (the `pages` kind of parameter in Vision, Document AI, Azure, Mistral) | `pages` in `/v1/ocr` and the Documents API | Adopted |
+| Image quality scores (Document AI) | None | Gap; for now the confidence of each line and the review list |
+| Fields extracted by a prompt or schema (Mistral `document_annotation`) | `task=kv`, no schema of your own | Not adopted: a language model writes that content, and it does not point back to a place on the page |
 | Choosing a version (Azure `api-version`, Document AI processor version, Vision `model`) | Path `/v1`, model versions fixed by the deployment | No choosing; results carry `model_versions`, which tells what read them |
 
 ## Limits and failures
@@ -149,18 +163,18 @@ None of these is done.
 | Decision | Suggestion | What it needs |
 | :--- | :--- | :--- |
 | Versioning and deprecation policy | Within `/v1` only add fields, never change meaning; announce removal with `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) and `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) | Decide first how long an old version is kept |
-| Page selection in the Documents API | A `pages` field | Page splitting and the idempotency fingerprint change together |
-| Stable error codes | A fixed string in `error.code` | First check that the gateway passes it on |
+| Stable error codes through the gateway | The services and the Documents API have a fixed `error.code`; `/v1/ocr` and Chat Completions keep only the status after the gateway | Support in LiteLLM, or a conversion added to the gateway |
 | Handwriting flag | Mark each line handwritten or printed | A classifier and evaluation data |
 | An evaluation set of real paperwork | Set the bar for release on your own documents | Samples with invented personal data, and their ground truth |
 | Completion notification | Not for now; if added, sign as [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) does | Outbound connections and SSRF protection |
-| A common result structure | One kind of JSON from OCR, documents and de-identification | Built on the services' endpoints, not on the gateway or the Documents API: [format](document-format.md) |
+| `document.v1` for de-identification through the gateway | Not for now; use the `redact` model through the gateway | LiteLLM has no such route: [format](document-format.md#not-done-yet) |
 
 ## Sources
 
-What mainstream services do was checked on 2026-12-22; read the originals again before relying on it.
+What mainstream services do, and their limits, was checked on 2026-12-23; read the originals again before relying on it.
 
-- Google: [Cloud Vision OCR](https://docs.cloud.google.com/vision/docs/ocr), [Document AI process](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/projects.locations.processors/process), [ProcessOptions](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/ProcessOptions)
-- Azure: [Document Intelligence response format](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/concept/analyze-document-response), [version migration](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/versioning/migration-guide-overview)
+- Google: [Cloud Vision OCR](https://docs.cloud.google.com/vision/docs/ocr), [Document AI process](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/projects.locations.processors/process), [ProcessOptions](https://docs.cloud.google.com/document-ai/docs/reference/rest/v1/ProcessOptions), [Enterprise Document OCR](https://docs.cloud.google.com/document-ai/docs/enterprise-document-ocr)
+- Azure: [Document Intelligence response format](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/concept/analyze-document-response), [version migration](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/versioning/migration-guide-overview), [Read model](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/prebuilt/read), [languages](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/language-support/ocr)
 - AWS: [StartDocumentTextDetection](https://docs.aws.amazon.com/textract/latest/dg/API_StartDocumentTextDetection.html), [Block](https://docs.aws.amazon.com/textract/latest/dg/API_Block.html)
-- Mistral: [OCR API](https://docs.mistral.ai/api/endpoint/ocr)
+- Mistral: [OCR API](https://docs.mistral.ai/api/endpoint/ocr), [Document processing](https://docs.mistral.ai/studio/document-processing)
+- LiteLLM: [`/ocr`](https://docs.litellm.ai/docs/ocr)

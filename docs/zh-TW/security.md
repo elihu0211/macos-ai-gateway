@@ -53,11 +53,11 @@
 
 ### 4. 檔案會寫進 SSD 嗎
 
-**文件 API 會；單張影像的 `/v1/chat/completions` 與去識別化服務不主動寫檔。**
+**文件 API 會；`/v1/ocr` 讀 PDF 與 TIFF 時有一份暫存檔；單張影像與去識別化服務不主動寫檔。**
 
 | 寫到哪裡 | 內容 | 留多久 |
 | :--- | :--- | :--- |
-| 閘道與 OCR 服務的系統暫存區 | 超過 1 MiB 的上傳檔 | 一次請求 |
+| 閘道與 OCR 服務的系統暫存區 | 超過 1 MiB 的上傳檔，以及 `/v1/ocr` 的 PDF 與 TIFF | 一次請求 |
 | `DOCUMENTS_DIR` | 原始檔 | 到工作結束；沒做完的最多 24 小時 |
 | `DOCUMENTS_DIR` | 辨識文字、座標與原始檔名 | 完成後 24 小時（`DOCUMENTS_TTL_HOURS`），也可以隨時刪除 |
 | `DOCUMENTS_DIR` | 刪除紀錄：文件編號、原始檔雜湊與大小、時間、擁有者代號 | 1825 天（`DOCUMENTS_RECORD_DAYS`） |
@@ -67,7 +67,7 @@
 
 - **沒有使用 RAM Disk。** 一般方式掛載的 RAM Disk 仍可能被換頁到 SSD（推論，未實測），解碼後的影像與文字也本來就在程式的記憶體裡。
 - **SSD 上的舊區塊不能靠覆寫清掉**（NIST SP 800-88r2）。要靠加密，所以 [FileVault 要開](deploy-server.md#1-系統設定)，健康檢查會在它關閉時提醒。FileVault 防的是機器遺失，不防已登入的人。
-- 要求檔案不落地的客戶，請用單頁影像的 `/v1/chat/completions`。
+- 要求檔案不落地的客戶，請用單張影像，以 base64 送 `/v1/chat/completions` 或 `/v1/ocr`。
 
 ### 5. 能證明檔案已經銷毀嗎
 

@@ -143,7 +143,7 @@ jobs:
           grep -q '^ok .* v1\.0\.0: updated to ' var/release-result
           [ "$(git rev-parse HEAD)" = "$(git -C "$RUNNER_TEMP/author" rev-parse HEAD)" ]
           launchctl print "$job" >/dev/null # still loaded, for the next night
-      - name: A virtual key calls chat and documents through the gateway
+      - name: A virtual key calls chat, OCR and documents through the gateway
         run: |
           OCR_API_KEY="$(scripts/documents-key.sh new ci)"
           echo "::add-mask::$OCR_API_KEY"
@@ -155,6 +155,18 @@ jobs:
           /usr/bin/python3 services/ocr/examples/documents.py two-pages.pdf --model pp-ocr | tee result.txt
           test -s result.txt
           OCR_MODEL=apple-vision services/ocr/examples/documents.sh samples/hello.png json
+          # LiteLLM's own /v1/ocr: an upload, its page numbers from 0, and options in extra_body
+          ocr() { curl -sS --fail-with-body http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" "$@"; }
+          ocr -F model=pp-ocr -F file=@two-pages.pdf -F pages=1 | tee ocr.json
+          jq -e '.schema == "document.v1" and [.pages[].page] == [2] and (.pages[0].markdown | length > 0)' ocr.json
+          # chat and OCR share a model name; with a wrong weight or endpoint filter only some of the calls fail
+          jq -n --arg image "data:image/png;base64,$(base64 -i samples/hello.png)" '{model: "apple-vision",
+            messages: [{role: "user", content: [{type: "image_url", image_url: {url: $image}}]}]}' >chat.json
+          for _ in $(seq 8); do
+            ocr -F model=apple-vision -F file=@samples/hello.png -F 'extra_body={"task": "text"}' | jq -e '.pages[0].text | length > 0'
+            curl -sS --fail-with-body http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $OCR_API_KEY" \
+              -H "Content-Type: application/json" -d @chat.json | jq -e '.choices[0].message.content | length > 0'
+          done
           # the redact model with its own parameters (extra_body) through LiteLLM, on a page without data to paint
           /usr/bin/python3 services/redact/examples/redact.py samples/hello.png redacted.png --visual barcodes
           test -s redacted.png

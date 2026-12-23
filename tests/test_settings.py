@@ -231,6 +231,31 @@ class Lists(unittest.TestCase):
         self.assertEqual({entry["model_name"] for entry in listed}, {*worker.MODELS, "redact"})
         self.assertEqual(set(get_args(Model)), set(worker.MODELS))
 
+    def test_an_ocr_model_has_one_entry_for_chat_and_one_for_the_ocr_route(self):
+        # Chat calls stay off the second entry because of its supported_endpoints; for /v1/ocr LiteLLM looks at the
+        # weights only. With `order` in place of weights a failed call would reach the service twice.
+        import worker
+
+        listed = cast("dict[str, Any]", yaml.safe_load((ROOT / "gateway/config.yaml").read_text(encoding="utf-8")))["model_list"]
+        for model in worker.MODELS:
+            chat, ocr = [entry for entry in listed if entry["model_name"] == model]
+            self.assertEqual((chat["litellm_params"]["model"], chat["litellm_params"]["weight"]), (f"openai/{model}", 0))
+            self.assertEqual((ocr["litellm_params"]["model"], ocr["litellm_params"]["weight"]), (f"mistral/{model}", 1))
+            self.assertEqual((ocr["model_info"]["supported_endpoints"], ocr["model_info"]["enforce_supported_endpoints"]),
+                             (["/v1/ocr"], True))
+            self.assertNotIn("model_info", chat)
+        self.assertFalse([entry for entry in listed if "order" in entry["litellm_params"]])
+
+    def test_both_proxies_let_the_same_calls_through(self):
+        caddy = re.search(r"@api path (.+)", (ROOT / "deploy/Caddyfile").read_text())
+        tunnel = re.search(r"path: (\^.+)", (ROOT / "deploy/cloudflared.example.yml").read_text())
+        assert caddy and tunnel
+        paths = caddy[1].split()
+        self.assertIn("/v1/ocr", paths)
+        # the tunnel leaves out /health/readiness, which tells about the database
+        refused = [path for path in paths if not re.search(tunnel[1], path.replace("*", "doc_1"))]
+        self.assertEqual(refused, ["/health/readiness"])
+
     def test_the_manual_has_every_setting(self):
         for language in ("en", "zh-TW"):
             text = (ROOT / "docs" / language / "configuration.md").read_text(encoding="utf-8")

@@ -53,11 +53,11 @@ Not done: envelope encryption (HPKE) for the documents API, so that only the OCR
 
 ### 4. Are files written to the SSD
 
-**The documents API writes them; `/v1/chat/completions` with a single image and the de-identification service do not write files themselves.**
+**The documents API writes them; `/v1/ocr` keeps a temporary file while it reads a PDF or TIFF; single images and the de-identification service are not written to files.**
 
 | Written to | What | Kept for |
 | :--- | :--- | :--- |
-| The system's temporary folder, by the gateway and the OCR service | Uploads over 1 MiB | One request |
+| The system's temporary folder, by the gateway and the OCR service | Uploads over 1 MiB, and the PDFs and TIFFs of `/v1/ocr` | One request |
 | `DOCUMENTS_DIR` | The original file | Until the job ends; at most 24 hours if it never does |
 | `DOCUMENTS_DIR` | Text, positions and the original file name | 24 hours after completion (`DOCUMENTS_TTL_HOURS`), or until deleted |
 | `DOCUMENTS_DIR` | Deletion records: document ID, hash and size of the file, times, owner code | 1825 days (`DOCUMENTS_RECORD_DAYS`) |
@@ -67,7 +67,7 @@ Only the service account can read the documents folder, and it is excluded from 
 
 - **There is no RAM disk.** One mounted the usual way can still be paged out to the SSD (inferred, not tested), and decoded images and text are in the memory of the programs anyway.
 - **Overwriting does not clear old blocks on an SSD** (NIST SP 800-88r2). Encryption does, so [turn FileVault on](deploy-server.md#1-system-settings); the health check warns when it is off. FileVault protects a lost machine, not one where somebody is logged in.
-- Callers who need files kept off the disk should send single images to `/v1/chat/completions`.
+- Callers who need files kept off the disk should send single images in base64, to `/v1/chat/completions` or `/v1/ocr`.
 
 ### 5. Can you prove a file is destroyed
 

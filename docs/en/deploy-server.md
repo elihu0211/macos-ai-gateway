@@ -165,7 +165,7 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 Under **Virtual Keys**, create one key per caller with its models, budget, rate limit and expiry. A key without limits gets [the defaults](configuration.md#gateway-and-access): 16 requests at a time, 600 a minute. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
 
-## 9. Try the three kinds of call
+## 9. Try the four kinds of call
 
 Make one more key for this test. It can use every model and the [documents API](documents-api.md). An alias can be used once, so delete the old key in the Admin UI before running this again:
 
@@ -177,6 +177,12 @@ Read one image; the text on the sample is printed:
 
 ```bash
 cd ~/macos-ai-gateway && uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
+```
+
+Upload the same image to `/v1/ocr`; JSON is printed, with the text in `pages[0].text`:
+
+```bash
+cd ~/macos-ai-gateway && curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=hybrid-ocr -F file=@samples/hello.png
 ```
 
 Send the same image through the documents API (upload, wait, delete); the result is printed:
@@ -191,7 +197,7 @@ De-identify it: one line of JSON is printed and `/tmp/redacted.png` is written. 
 cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
 ```
 
-Without the SikaDeer weights, give `client.py` the model `pp-ocr` and add `--model pp-ocr` to `documents.py`. When you are done, delete `acceptance` under **Virtual Keys** in the Admin UI.
+Without the SikaDeer weights, give `client.py` and `curl` the model `pp-ocr` and add `--model pp-ocr` to `documents.py`. When you are done, delete `acceptance` under **Virtual Keys** in the Admin UI.
 
 ## 10. Let other machines in
 
@@ -324,7 +330,7 @@ Cloudflare opens the TLS connection and can see files, keys and results. Documen
 | Check | Passes when |
 | :--- | :--- |
 | Reboot and recover as chosen in step 2 | `scripts/service.sh status` shows every service `running` |
-| The three calls of step 9 | Both readings print text, and de-identification writes an image |
+| The four calls of step 9 | All three readings print text, and de-identification writes an image |
 | `scripts/backup.sh` | It prints the backup file path |
 | Run the models on your real documents | The error rate is acceptable (the [evaluation](ocr-evaluation.md) numbers do not represent your documents) |
 | A call from another machine, if step 10 applies | It succeeds over `https://`, and `/ui` is refused |

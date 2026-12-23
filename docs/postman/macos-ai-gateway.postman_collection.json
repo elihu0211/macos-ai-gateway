@@ -1,0 +1,2931 @@
+{
+ "info": {
+  "_postman_id": "6a0f2c52-6a1f-4b0e-9c0c-3f6f2d8f6a11",
+  "name": "macos-ai-gateway",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+  "description": "在自己的 Mac 上執行的 OCR 與去識別化。範例資料都是虛構的。\n\n## 開始之前\n\n1. 匯入這份集合，以及同一個資料夾的環境檔：`local`（伺服器本機）或 `server`（從其他機器連入，先改 `gateway`）。右上角選用該環境。\n2. 在伺服器上建金鑰：`scripts/documents-key.sh new my-app alice`，填進環境變數 `api_key` 的 **目前值（Current value）**，不要填初始值，否則匯出或同步時會帶出去。\n3. 先送「0. 確認連線」。`ocr_model` 要是伺服器上有權重的模型；`apple-vision` 不需要權重。\n\n## 選哪個端點\n\n| 要做什麼 | 資料夾 |\n| :--- | :--- |\n| 一張影像或 5 頁內的 PDF，要座標、版面或 Markdown | 1. OCR |\n| 已經在用 OpenAI SDK，一次一張影像 | 2. OCR：Chat Completions |\n| 長文件，不想掛著連線 | 3. 文件 API |\n| 把個資塗掉 | 4. 去識別化 |\n\n完整說明：[API](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md)、[文件 API](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/documents-api.md)、[去識別化 API](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/redact-api.md)、[document.v1](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/document-format.md)。"
+ },
+ "auth": {
+  "type": "bearer",
+  "bearer": [
+   {
+    "key": "token",
+    "value": "{{api_key}}",
+    "type": "string"
+   }
+  ]
+ },
+ "item": [
+  {
+   "name": "0. 確認連線",
+   "description": "依序確認閘道活著、金鑰有效。",
+   "item": [
+    {
+     "name": "閘道是否就緒",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"資料庫已連線\", () => {",
+         "    pm.expect(pm.response.json().db).to.eql('connected');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/health/readiness",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "health",
+        "readiness"
+       ]
+      },
+      "description": "不需要金鑰。`db` 是 `connected` 才能驗金鑰。經 Cloudflare Tunnel 的範例設定不公開這個路徑。",
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "response": [
+      {
+       "name": "200",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/health/readiness",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "health",
+          "readiness"
+         ]
+        },
+        "auth": {
+         "type": "noauth"
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"status\": \"healthy\",\n  \"db\": \"connected\"\n}"
+      }
+     ]
+    },
+    {
+     "name": "這把金鑰可用的模型",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有清單時，要包含 ocr_model\", () => {",
+         "    const names = pm.response.json().data.map(m => m.id);",
+         "    if (names.length) pm.expect(names).to.include(pm.variables.get('ocr_model'));",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/models",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "models"
+       ]
+      },
+      "description": "`401` 是金鑰不對。清單裡沒有的模型，呼叫會得到 `403`。金鑰綁了還沒在管理介面建立的使用者時，清單是空的，但模型照樣能用。"
+     },
+     "response": [
+      {
+       "name": "200",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/models",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "models"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"data\": [\n    {\n      \"id\": \"apple-vision\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"pp-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"sikadeer-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"hybrid-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"redact\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    }\n  ],\n  \"object\": \"list\"\n}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "1. OCR",
+   "description": "`POST /v1/ocr`：同步讀一張影像或短 PDF（預設最多 5 頁），回 `document.v1`。請求與 Mistral OCR API 相同，Mistral 的 SDK 把網址指到閘道就能用。\n\n- `pages` **從 0 起算**；回應的 `index` 從 0、`page` 從 1。\n- `task`、`dpi`、`banned_chars`、`char_boxes` 要放在 `extra_body` 裡，放在最外層會被閘道直接丟掉。\n- 沒給 `task` 時是 `markdown`，`apple-vision` 是 `text`。\n\n[欄位說明](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md#ocr-端點)",
+   "item": [
+    {
+     "name": "讀一張影像",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1，而且讀到文字\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.schema).to.eql('document.v1');",
+         "    pm.expect(doc.status).to.eql('completed');",
+         "    pm.expect(doc.pages[0].text).to.be.a('string').and.not.empty;",
+         "});",
+         "pm.test(\"附 Mistral OCR 的欄位\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.pages[0].index).to.eql(doc.pages[0].page - 1);",
+         "    pm.expect(doc.pages[0].markdown).to.be.a('string');",
+         "    pm.expect(doc.usage_info.pages_processed).to.eql(doc.pages.length);",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "最少的欄位：模型與檔案。檔案是 data URI，不收 http(s) 網址。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"pages\": [\n    {\n      \"index\": 0,\n      \"markdown\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"images\": [],\n      \"dimensions\": {\n        \"dpi\": 200,\n        \"height\": 420,\n        \"width\": 900\n      },\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"model\": \"apple-vision\",\n  \"document_annotation\": null,\n  \"usage_info\": {\n    \"pages_processed\": 1,\n    \"pages_processed_annotation\": null,\n    \"credits\": null,\n    \"doc_size_bytes\": 20960\n  },\n  \"content\": null,\n  \"tables\": null,\n  \"keyValuePairs\": null,\n  \"object\": \"ocr\",\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "直接選檔上傳",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1，而且讀到文字\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.schema).to.eql('document.v1');",
+         "    pm.expect(doc.status).to.eql('completed');",
+         "    pm.expect(doc.pages[0].text).to.be.a('string').and.not.empty;",
+         "});",
+         "pm.test(\"附 Mistral OCR 的欄位\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.pages[0].index).to.eql(doc.pages[0].page - 1);",
+         "    pm.expect(doc.pages[0].markdown).to.be.a('string');",
+         "    pm.expect(doc.usage_info.pages_processed).to.eql(doc.pages.length);",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "圖片、PDF 或多頁 TIFF，不用自己轉 base64。`pages` 與 `extra_body` 是選填，勾選後才會送。",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "model",
+         "type": "text",
+         "value": "{{ocr_model}}",
+         "description": "用哪個引擎"
+        },
+        {
+         "key": "file",
+         "type": "file",
+         "src": "samples/form.png",
+         "description": "要送的檔案；第一次使用請按右側選檔"
+        },
+        {
+         "key": "pages",
+         "type": "text",
+         "value": "0-1",
+         "description": "從 0 起算，這是前兩頁；不給是全部",
+         "disabled": true
+        },
+        {
+         "key": "extra_body",
+         "type": "text",
+         "value": "{\"task\": \"text\", \"dpi\": 200}",
+         "description": "JSON：task、dpi、banned_chars、char_boxes",
+         "disabled": true
+        }
+       ]
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "formdata",
+         "formdata": [
+          {
+           "key": "model",
+           "type": "text",
+           "value": "{{ocr_model}}",
+           "description": "用哪個引擎"
+          },
+          {
+           "key": "file",
+           "type": "file",
+           "src": "samples/form.png",
+           "description": "要送的檔案；第一次使用請按右側選檔"
+          },
+          {
+           "key": "pages",
+           "type": "text",
+           "value": "0-1",
+           "description": "從 0 起算，這是前兩頁；不給是全部",
+           "disabled": true
+          },
+          {
+           "key": "extra_body",
+           "type": "text",
+           "value": "{\"task\": \"text\", \"dpi\": 200}",
+           "description": "JSON：task、dpi、banned_chars、char_boxes",
+           "disabled": true
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"pages\": [\n    {\n      \"index\": 0,\n      \"markdown\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"images\": [],\n      \"dimensions\": {\n        \"dpi\": 200,\n        \"height\": 420,\n        \"width\": 900\n      },\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"model\": \"apple-vision\",\n  \"document_annotation\": null,\n  \"usage_info\": {\n    \"pages_processed\": 1,\n    \"pages_processed_annotation\": null,\n    \"credits\": null,\n    \"doc_size_bytes\": 20960\n  },\n  \"content\": null,\n  \"tables\": null,\n  \"keyValuePairs\": null,\n  \"object\": \"ocr\",\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "指定頁與輸出",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1，而且讀到文字\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.schema).to.eql('document.v1');",
+         "    pm.expect(doc.status).to.eql('completed');",
+         "    pm.expect(doc.pages[0].text).to.be.a('string').and.not.empty;",
+         "});",
+         "pm.test(\"附 Mistral OCR 的欄位\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.pages[0].index).to.eql(doc.pages[0].page - 1);",
+         "    pm.expect(doc.pages[0].markdown).to.be.a('string');",
+         "    pm.expect(doc.usage_info.pages_processed).to.eql(doc.pages.length);",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "`pages: [0]` 是第一頁。`extra_body.task` 可以是 `text`、`markdown`、`json`、`kv`；`kv` 只限 `hybrid-ocr` 與 `sikadeer-ocr`，`apple-vision` 只有 `text`。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  },\n  \"pages\": [\n    0\n  ],\n  \"extra_body\": {\n    \"task\": \"text\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  },\n  \"pages\": [\n    0\n  ],\n  \"extra_body\": {\n    \"task\": \"text\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"pages\": [\n    {\n      \"index\": 0,\n      \"markdown\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"images\": [],\n      \"dimensions\": {\n        \"dpi\": 200,\n        \"height\": 420,\n        \"width\": 900\n      },\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"model\": \"apple-vision\",\n  \"document_annotation\": null,\n  \"usage_info\": {\n    \"pages_processed\": 1,\n    \"pages_processed_annotation\": null,\n    \"credits\": null,\n    \"doc_size_bytes\": 20960\n  },\n  \"content\": null,\n  \"tables\": null,\n  \"keyValuePairs\": null,\n  \"object\": \"ocr\",\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "沒有作用的選項會列出來",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1，而且讀到文字\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.schema).to.eql('document.v1');",
+         "    pm.expect(doc.status).to.eql('completed');",
+         "    pm.expect(doc.pages[0].text).to.be.a('string').and.not.empty;",
+         "});",
+         "pm.test(\"附 Mistral OCR 的欄位\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.pages[0].index).to.eql(doc.pages[0].page - 1);",
+         "    pm.expect(doc.pages[0].markdown).to.be.a('string');",
+         "    pm.expect(doc.usage_info.pages_processed).to.eql(doc.pages.length);",
+         "});",
+         "pm.test(\"warnings 指出被忽略的選項\", () => {",
+         "    pm.expect(pm.response.json().warnings.map(w => w.code)).to.include('ignored_include_image_base64');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "Mistral 有、這裡沒有的選項不會讓請求失敗，而是列在 `warnings`：`ignored_<選項>`。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  },\n  \"include_image_base64\": true,\n  \"extra_body\": {\n    \"task\": \"text\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  },\n  \"include_image_base64\": true,\n  \"extra_body\": {\n    \"task\": \"text\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"pages\": [\n    {\n      \"index\": 0,\n      \"markdown\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"images\": [],\n      \"dimensions\": {\n        \"dpi\": 200,\n        \"height\": 420,\n        \"width\": 900\n      },\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"model\": \"apple-vision\",\n  \"document_annotation\": null,\n  \"usage_info\": {\n    \"pages_processed\": 1,\n    \"pages_processed_annotation\": null,\n    \"credits\": null,\n    \"doc_size_bytes\": 20960\n  },\n  \"content\": null,\n  \"tables\": null,\n  \"keyValuePairs\": null,\n  \"object\": \"ocr\",\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": [\n    {\n      \"page\": 1,\n      \"code\": \"ignored_include_image_base64\"\n    }\n  ]\n}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "2. OCR：Chat Completions",
+   "description": "`POST /v1/chat/completions`：OpenAI 相容，一次一張影像，不收 PDF。結果在 `choices[0].message.content`。這裡的 `task` 放在最外層（OpenAI SDK 用 `extra_body`）。\n\n[欄位說明](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md#請求)",
+   "item": [
+    {
+     "name": "純文字",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有辨識結果\", () => {",
+         "    pm.expect(pm.response.json().choices[0].message.content).to.not.be.empty;",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/chat/completions",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "chat",
+        "completions"
+       ]
+      },
+      "description": "`content` 就是整頁文字。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ]\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/chat/completions",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "chat",
+          "completions"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ]\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"chatcmpl-8ea98e03e42541c3a9cc988f949bfd2b\",\n  \"created\": 1797983336,\n  \"model\": \"apple-vision\",\n  \"object\": \"chat.completion\",\n  \"choices\": [\n    {\n      \"finish_reason\": \"stop\",\n      \"index\": 0,\n      \"message\": {\n        \"content\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n        \"role\": \"assistant\"\n      },\n      \"provider_specific_fields\": {}\n    }\n  ],\n  \"usage\": {\n    \"completion_tokens\": 0,\n    \"prompt_tokens\": 0,\n    \"total_tokens\": 0\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "JSON：每行的位置與信心值",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有辨識結果\", () => {",
+         "    pm.expect(pm.response.json().choices[0].message.content).to.not.be.empty;",
+         "});",
+         "pm.test(\"每行都有框\", () => {",
+         "    const result = JSON.parse(pm.response.json().choices[0].message.content);",
+         "    result.lines.forEach(line => pm.expect(line.bbox).to.have.length(4));",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/chat/completions",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "chat",
+        "completions"
+       ]
+      },
+      "description": "`response_format` 是 `json_object` 時，`content` 是 JSON 字串，要再解一次。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"response_format\": {\n    \"type\": \"json_object\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/chat/completions",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "chat",
+          "completions"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"response_format\": {\n    \"type\": \"json_object\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"chatcmpl-65500d2eafb9441aaaca7f2c09309a80\",\n  \"created\": 1797983336,\n  \"model\": \"apple-vision\",\n  \"object\": \"chat.completion\",\n  \"choices\": [\n    {\n      \"finish_reason\": \"stop\",\n      \"index\": 0,\n      \"message\": {\n        \"content\": \"{\\\"text\\\": \\\"清運登記表（虛構資料）\\\\n姓名\\\\n王小明\\\\n身分證字號\\\\nA123456789\\\\n聯絡電話\\\\n0912-345-678\\\\n地址\\\\n臺北市信義區松仁路100號7樓\\\\n重量\\\\n230公斤\\\", \\\"lines\\\": [{\\\"text\\\": \\\"清運登記表（虛構資料）\\\", \\\"confidence\\\": 0.5, \\\"bbox\\\": [296, 22, 616, 60]}, {\\\"text\\\": \\\"姓名\\\", \\\"confidence\\\": 1.0, \\\"bbox\\\": [55, 95, 118, 130]}, {\\\"text\\\": \\\"王小明\\\", \\\"confidence\\\": 0.5, \\\"bbox\\\": [299, 95, 392, 130]}, {\\\"text\\\": \\\"身分證字號\\\", \\\"confidence\\\": 1.0, \\\"bbox\\\": [55, 159, 210, 194]}, {\\\"text\\\": \\\"A123456789\\\", \\\"confidence\\\": 0.5, \\\"bbox\\\": [297, 159, 484, 192]}, {\\\"text\\\": \\\"聯絡電話\\\", \\\"confidence\\\": 0.3, \\\"bbox\\\": [55, 223, 179, 259]}, {\\\"text\\\": \\\"0912-345-678\\\", \\\"confidence\\\": 1.0, \\\"bbox\\\": [297, 223, 492, 254]}, {\\\"text\\\": \\\"地址\\\", \\\"confidence\\\": 1.0, \\\"bbox\\\": [55, 287, 118, 322]}, {\\\"text\\\": \\\"臺北市信義區松仁路100號7樓\\\", \\\"confidence\\\": 1.0, \\\"bbox\\\": [299, 287, 700, 322]}, {\\\"text\\\": \\\"重量\\\", \\\"confidence\\\": 1.0, \\\"bbox\\\": [55, 351, 118, 386]}, {\\\"text\\\": \\\"230公斤\\\", \\\"confidence\\\": 0.5, \\\"bbox\\\": [295, 348, 421, 388]}], \\\"model_versions\\\": {\\\"apple_vision\\\": \\\"macOS 27.3.1, revision 3\\\"}, \\\"engine\\\": \\\"apple-vision\\\", \\\"width\\\": 900, \\\"height\\\": 420, \\\"seconds\\\": 0.064}\",\n        \"role\": \"assistant\"\n      },\n      \"provider_specific_fields\": {}\n    }\n  ],\n  \"usage\": {\n    \"completion_tokens\": 0,\n    \"prompt_tokens\": 0,\n    \"total_tokens\": 0\n  }\n}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "3. 文件 API",
+   "description": "整份 PDF 的非同步辨識。依序送出，或用 Run folder 一次跑完：上傳後 `document_id` 會自動填入，「看進度」會自己重問到做完。\n\n金鑰要有 `/v1/documents` 權限（`scripts/documents-key.sh`）。這裡的 `pages` **從 1 起算**，和 `/v1/ocr` 不同。\n\n[說明](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/documents-api.md)",
+   "item": [
+    {
+     "name": "1. 上傳",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 202\", () => {",
+         "    pm.response.to.have.status(202);",
+         "});",
+         "pm.test(\"記下 document_id\", () => {",
+         "    const id = pm.response.json().id;",
+         "    pm.expect(id).to.match(/^doc_/);",
+         "    pm.collectionVariables.set('document_id', id);",
+         "    pm.collectionVariables.set('polls', 0);",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Idempotency-Key",
+        "value": "{{$guid}}",
+        "description": "選填，最長 255 字元"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/documents",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents"
+       ]
+      },
+      "description": "立刻回 `202` 與工作 ID。`Idempotency-Key` 讓重送不會重做：同鍵同內容回原來的工作，同鍵不同內容回 `422`。",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "file",
+         "type": "file",
+         "src": "samples/form.png",
+         "description": "PDF（不可加密碼）、PNG、JPEG、TIFF、WebP 或 BMP"
+        },
+        {
+         "key": "model",
+         "type": "text",
+         "value": "{{ocr_model}}",
+         "description": "預設 hybrid-ocr"
+        },
+        {
+         "key": "task",
+         "type": "text",
+         "value": "text",
+         "description": "text、markdown、json、kv"
+        },
+        {
+         "key": "pages",
+         "type": "text",
+         "value": "1-3,5",
+         "description": "從 1 起算；不給是全部",
+         "disabled": true
+        },
+        {
+         "key": "dpi",
+         "type": "text",
+         "value": "200",
+         "description": "PDF 渲染解析度，72 到 300",
+         "disabled": true
+        }
+       ]
+      }
+     },
+     "response": [
+      {
+       "name": "202（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Idempotency-Key",
+          "value": "{{$guid}}",
+          "description": "選填，最長 255 字元"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/documents",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents"
+         ]
+        },
+        "body": {
+         "mode": "formdata",
+         "formdata": [
+          {
+           "key": "file",
+           "type": "file",
+           "src": "samples/form.png",
+           "description": "PDF（不可加密碼）、PNG、JPEG、TIFF、WebP 或 BMP"
+          },
+          {
+           "key": "model",
+           "type": "text",
+           "value": "{{ocr_model}}",
+           "description": "預設 hybrid-ocr"
+          },
+          {
+           "key": "task",
+           "type": "text",
+           "value": "text",
+           "description": "text、markdown、json、kv"
+          },
+          {
+           "key": "pages",
+           "type": "text",
+           "value": "1-3,5",
+           "description": "從 1 起算；不給是全部",
+           "disabled": true
+          },
+          {
+           "key": "dpi",
+           "type": "text",
+           "value": "200",
+           "description": "PDF 渲染解析度，72 到 300",
+           "disabled": true
+          }
+         ]
+        }
+       },
+       "status": "Accepted",
+       "code": 202,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"doc_f713174f77d042469b7107ff\",\n  \"object\": \"document\",\n  \"status\": \"queued\",\n  \"model\": \"apple-vision\",\n  \"task\": \"text\",\n  \"filename\": \"form.png\",\n  \"bytes\": 20960,\n  \"pages\": {\n    \"total\": null,\n    \"completed\": 0,\n    \"failed\": 0\n  },\n  \"page_status\": [],\n  \"review_lines\": 0,\n  \"error\": null,\n  \"created_at\": 1797983336,\n  \"updated_at\": 1797983336,\n  \"expires_at\": 1798069736\n}"
+      }
+     ]
+    },
+    {
+     "name": "2. 看進度",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "const job = pm.response.json();",
+         "const polls = Number(pm.collectionVariables.get('polls') || 0) + 1;",
+         "pm.collectionVariables.set('polls', polls);",
+         "if (['queued', 'processing'].includes(job.status) && polls < 60) {",
+         "    pm.execution.setNextRequest(pm.info.requestId);",
+         "    setTimeout(() => {}, 1000 * Number(pm.response.headers.get('Retry-After') || 2));",
+         "} else {",
+         "    pm.test(\"已完成\", () => {",
+         "        pm.expect(job.status, job.error).to.eql('completed');",
+         "    });",
+         "}"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}"
+       ]
+      },
+      "description": "還沒做完時帶 `Retry-After`。用 Run folder 執行時，會照它的間隔再問，最多 60 次。"
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"doc_f713174f77d042469b7107ff\",\n  \"object\": \"document\",\n  \"status\": \"completed\",\n  \"model\": \"apple-vision\",\n  \"task\": \"text\",\n  \"filename\": \"form.png\",\n  \"bytes\": 20960,\n  \"pages\": {\n    \"total\": 1,\n    \"completed\": 1,\n    \"failed\": 0\n  },\n  \"page_status\": [\n    {\n      \"page\": 1,\n      \"status\": \"completed\",\n      \"review_lines\": 0,\n      \"error\": null\n    }\n  ],\n  \"review_lines\": 0,\n  \"error\": null,\n  \"created_at\": 1797983336,\n  \"updated_at\": 1797983336,\n  \"expires_at\": 1798069736\n}"
+      }
+     ]
+    },
+    {
+     "name": "3. 事件串流（SSE）",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"以 done 結束\", () => {",
+         "    pm.expect(pm.response.text()).to.include('event: done');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}/events",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}",
+        "events"
+       ]
+      },
+      "description": "`page`、`progress`、`done`、`deleted` 四種事件。做完的工作會重播一次後結束；重連也一樣。"
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}/events",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}",
+          "events"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "text",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "text/event-stream; charset=utf-8"
+        }
+       ],
+       "cookie": [],
+       "body": "retry: 3000\n\nevent: page\ndata: {\"page\": 1, \"status\": \"completed\", \"review_lines\": 0, \"error\": null}\n\nid: 1\nevent: progress\ndata: {\"id\": \"doc_f713174f77d042469b7107ff\", \"status\": \"completed\", \"pages\": {\"total\": 1, \"completed\": 1, \"failed\": 0}, \"review_lines\": 0}\n\nevent: done\ndata: {\"id\": \"doc_f713174f77d042469b7107ff\", \"object\": \"document\", \"status\": \"completed\", \"model\": \"apple-vision\", \"task\": \"text\", \"filename\": \"form.png\", \"bytes\": 20960, \"pages\": {\"total\": 1, \"completed\": 1, \"failed\": 0}, \"page_status\": [{\"page\": 1, \"status\": \"completed\", \"review_lines\": 0, \"error\": null}], \"review_lines\": 0, \"error\": null, \"created_at\": 1797983336, \"updated_at\": 1797983336, \"expires_at\": 1798069736}\n\n"
+      }
+     ]
+    },
+    {
+     "name": "4. 取結果：document.v1",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1\", () => {",
+         "    pm.expect(pm.response.json().schema).to.eql('document.v1');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=document.v1",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}",
+        "result"
+       ],
+       "query": [
+        {
+         "key": "format",
+         "value": "document.v1"
+        }
+       ]
+      },
+      "description": "和 `/v1/ocr` 同一個結構，建議新程式用這個。"
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=document.v1",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}",
+          "result"
+         ],
+         "query": [
+          {
+           "key": "format",
+           "value": "document.v1"
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"schema\": \"document.v1\",\n  \"id\": \"doc_f713174f77d042469b7107ff\",\n  \"status\": \"completed\",\n  \"model\": \"apple-vision\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"markdown\": null,\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "4. 取結果：JSON",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有逐頁結果\", () => {",
+         "    pm.expect(pm.response.json().pages).to.not.be.empty;",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=json",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}",
+        "result"
+       ],
+       "query": [
+        {
+         "key": "format",
+         "value": "json"
+        }
+       ]
+      },
+      "description": "文件 API 自己的格式，不加 `format` 時的預設。"
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=json",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}",
+          "result"
+         ],
+         "query": [
+          {
+           "key": "format",
+           "value": "json"
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"doc_f713174f77d042469b7107ff\",\n  \"object\": \"document.result\",\n  \"status\": \"completed\",\n  \"model\": \"apple-vision\",\n  \"task\": \"text\",\n  \"error\": null,\n  \"pages\": [\n    {\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"lines\": [\n        {\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"bbox\": [296, 22, 616, 60]\n        },\n        {\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"bbox\": [55, 95, 118, 130]\n        },\n        {\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"bbox\": [299, 95, 392, 130]\n        },\n        {\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"bbox\": [55, 159, 210, 194]\n        },\n        {\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"bbox\": [297, 159, 484, 192]\n        },\n        {\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"bbox\": [55, 223, 179, 259]\n        },\n        {\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"bbox\": [297, 223, 492, 254]\n        },\n        {\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"bbox\": [55, 287, 118, 322]\n        },\n        {\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"bbox\": [299, 287, 700, 322]\n        },\n        {\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"bbox\": [55, 351, 118, 386]\n        },\n        {\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"bbox\": [295, 348, 421, 388]\n        }\n      ],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"width\": 900,\n      \"height\": 420,\n      \"review\": 0,\n      \"page\": 1,\n      \"status\": \"completed\",\n      \"error\": null\n    }\n  ],\n  \"review\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "4. 取結果：純文字",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有文字\", () => {",
+         "    pm.expect(pm.response.text()).to.not.be.empty;",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=text",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}",
+        "result"
+       ],
+       "query": [
+        {
+         "key": "format",
+         "value": "text"
+        }
+       ]
+      },
+      "description": "頁與頁之間是換頁字元 `\\f`。"
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=text",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}",
+          "result"
+         ],
+         "query": [
+          {
+           "key": "format",
+           "value": "text"
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "text",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "text/plain; charset=utf-8"
+        }
+       ],
+       "cookie": [],
+       "body": "清運登記表（虛構資料）\n姓名\n王小明\n身分證字號\nA123456789\n聯絡電話\n0912-345-678\n地址\n臺北市信義區松仁路100號7樓\n重量\n230公斤"
+      }
+     ]
+    },
+    {
+     "name": "4. 取結果：Markdown",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有文字\", () => {",
+         "    pm.expect(pm.response.text()).to.not.be.empty;",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=markdown",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}",
+        "result"
+       ],
+       "query": [
+        {
+         "key": "format",
+         "value": "markdown"
+        }
+       ]
+      },
+      "description": "每頁一節，附待覆核與失敗的註記。"
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}/result?format=markdown",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}",
+          "result"
+         ],
+         "query": [
+          {
+           "key": "format",
+           "value": "markdown"
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "text",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "text/markdown; charset=utf-8"
+        }
+       ],
+       "cookie": [],
+       "body": "## 第 1 頁\n\n清運登記表（虛構資料）  \n姓名  \n王小明  \n身分證字號  \nA123456789  \n聯絡電話  \n0912-345-678  \n地址  \n臺北市信義區松仁路100號7樓  \n重量  \n230公斤\n"
+      }
+     ]
+    },
+    {
+     "name": "5. 刪除",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"已刪除\", () => {",
+         "    pm.expect(pm.response.json().deleted).to.eql(true);",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}"
+       ]
+      },
+      "description": "停止工作，刪掉檔案與結果。不刪的話，完成後 24 小時自動刪除。"
+     },
+     "response": [
+      {
+       "name": "200",
+       "originalRequest": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"doc_f713174f77d042469b7107ff\",\n  \"object\": \"document\",\n  \"deleted\": true,\n  \"record\": {\n    \"statement\": \"{\\\"bytes\\\":20960,\\\"covers\\\":\\\"the documents service's own copy of the uploaded file and of its results\\\",\\\"created_at\\\":1797983336,\\\"file_deleted_at\\\":1797983336,\\\"id\\\":\\\"doc_f713174f77d042469b7107ff\\\",\\\"not_covered\\\":[\\\"backups and snapshots\\\",\\\"swap\\\",\\\"copies made outside this service\\\",\\\"physical blocks of the disk\\\"],\\\"object\\\":\\\"document.deletion_record\\\",\\\"reason\\\":\\\"requested\\\",\\\"results_deleted_at\\\":1797983339,\\\"sha256\\\":\\\"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\\\",\\\"version\\\":1}\",\n    \"signature\": \"-----BEGIN SSH SIGNATURE-----（省略）\",\n    \"key_id\": \"SHA256:X8W/Yxkf8ZpZPqFSf3I7uokljuwELRBWQkY8O3EQLvU\"\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "6. 刪除紀錄",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有簽章\", () => {",
+         "    pm.expect(pm.response.json().signature).to.include('SSH SIGNATURE');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/{{document_id}}/deletion-record",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "{{document_id}}",
+        "deletion-record"
+       ]
+      },
+      "description": "伺服器簽章的紀錄，驗證方法見文件。還沒刪的文件回 `409`。"
+     },
+     "response": [
+      {
+       "name": "200",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/{{document_id}}/deletion-record",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "{{document_id}}",
+          "deletion-record"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"statement\": \"{\\\"bytes\\\":20960,\\\"covers\\\":\\\"the documents service's own copy of the uploaded file and of its results\\\",\\\"created_at\\\":1797983336,\\\"file_deleted_at\\\":1797983336,\\\"id\\\":\\\"doc_f713174f77d042469b7107ff\\\",\\\"not_covered\\\":[\\\"backups and snapshots\\\",\\\"swap\\\",\\\"copies made outside this service\\\",\\\"physical blocks of the disk\\\"],\\\"object\\\":\\\"document.deletion_record\\\",\\\"reason\\\":\\\"requested\\\",\\\"results_deleted_at\\\":1797983339,\\\"sha256\\\":\\\"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\\\",\\\"version\\\":1}\",\n  \"signature\": \"-----BEGIN SSH SIGNATURE-----（省略）\",\n  \"key_id\": \"SHA256:X8W/Yxkf8ZpZPqFSf3I7uokljuwELRBWQkY8O3EQLvU\"\n}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "4. 去識別化",
+   "description": "`POST /v1/chat/completions`，`model` 固定是 `redact`。`content` 是 JSON 字串：塗好的影像（或 PDF）加上塗了哪裡，不含個資內容。\n\n沒找到不等於頁面乾淨，重要的頁面要由人看過。讀頁面的引擎是 `redact_ocr_model`；`apple-vision` 沒有逐字框，會塗掉整行。\n\n[欄位說明](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/redact-api.md)",
+   "item": [
+    {
+     "name": "塗黑（預設）",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"只有位置，沒有個資內容\", () => {",
+         "    const result = JSON.parse(pm.response.json().choices[0].message.content);",
+         "    pm.expect(result.findings).to.be.an('array').and.not.empty;",
+         "    result.findings.forEach(f => pm.expect(f).to.not.have.property('text'));",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/chat/completions",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "chat",
+        "completions"
+       ]
+      },
+      "description": "找全部種類的個資。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/chat/completions",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "chat",
+          "completions"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\"\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"chatcmpl-8ef28145961f4d11bb7a6783fc7f403c\",\n  \"created\": 1797983339,\n  \"model\": \"redact\",\n  \"object\": \"chat.completion\",\n  \"choices\": [\n    {\n      \"finish_reason\": \"stop\",\n      \"index\": 0,\n      \"message\": {\n        \"content\": \"{\\\"image\\\": \\\"data:image/png;base64,（省略）\\\", \\\"pdf\\\": null, \\\"findings\\\": [{\\\"type\\\": \\\"tw_id\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 155, 488, 196]}, {\\\"type\\\": \\\"phone\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 219, 496, 258]}, {\\\"type\\\": \\\"address\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [295, 283, 704, 326]}, {\\\"type\\\": \\\"name\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [295, 91, 396, 134]}], \\\"counts\\\": {\\\"tw_id\\\": 1, \\\"phone\\\": 1, \\\"address\\\": 1, \\\"name\\\": 1}, \\\"width\\\": 900, \\\"height\\\": 420, \\\"pages\\\": null, \\\"dpi\\\": null, \\\"ocr_model\\\": \\\"apple-vision\\\", \\\"review\\\": 0, \\\"truncated\\\": false, \\\"fill\\\": \\\"black\\\", \\\"dry_run\\\": false, \\\"seconds\\\": 0.076}\",\n        \"role\": \"assistant\"\n      },\n      \"provider_specific_fields\": {}\n    }\n  ],\n  \"usage\": {\n    \"completion_tokens\": 0,\n    \"prompt_tokens\": 0,\n    \"total_tokens\": 0\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "只塗指定種類，換顏色",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"只有位置，沒有個資內容\", () => {",
+         "    const result = JSON.parse(pm.response.json().choices[0].message.content);",
+         "    pm.expect(result.findings).to.be.an('array').and.not.empty;",
+         "    result.findings.forEach(f => pm.expect(f).to.not.have.property('text'));",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/chat/completions",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "chat",
+        "completions"
+       ]
+      },
+      "description": "`fill` 可以是 `black`、`#RRGGBB` 或 `background`（補成周圍的紙張）。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"entities\": [\n    \"tw_id\",\n    \"phone\"\n  ],\n  \"fill\": \"#FFFFFF\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/chat/completions",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "chat",
+          "completions"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"entities\": [\n    \"tw_id\",\n    \"phone\"\n  ],\n  \"fill\": \"#FFFFFF\"\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"chatcmpl-e91ba3fda8db40b18d438579049d9f2d\",\n  \"created\": 1797983339,\n  \"model\": \"redact\",\n  \"object\": \"chat.completion\",\n  \"choices\": [\n    {\n      \"finish_reason\": \"stop\",\n      \"index\": 0,\n      \"message\": {\n        \"content\": \"{\\\"image\\\": \\\"data:image/png;base64,（省略）\\\", \\\"pdf\\\": null, \\\"findings\\\": [{\\\"type\\\": \\\"tw_id\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 155, 488, 196]}, {\\\"type\\\": \\\"phone\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 219, 496, 258]}], \\\"counts\\\": {\\\"tw_id\\\": 1, \\\"phone\\\": 1}, \\\"width\\\": 900, \\\"height\\\": 420, \\\"pages\\\": null, \\\"dpi\\\": null, \\\"ocr_model\\\": \\\"apple-vision\\\", \\\"review\\\": 0, \\\"truncated\\\": false, \\\"fill\\\": \\\"#FFFFFF\\\", \\\"dry_run\\\": false, \\\"seconds\\\": 0.089}\",\n        \"role\": \"assistant\"\n      },\n      \"provider_specific_fields\": {}\n    }\n  ],\n  \"usage\": {\n    \"completion_tokens\": 0,\n    \"prompt_tokens\": 0,\n    \"total_tokens\": 0\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "補成空白紙張",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"只有位置，沒有個資內容\", () => {",
+         "    const result = JSON.parse(pm.response.json().choices[0].message.content);",
+         "    pm.expect(result.findings).to.be.an('array').and.not.empty;",
+         "    result.findings.forEach(f => pm.expect(f).to.not.have.property('text'));",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/chat/completions",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "chat",
+        "completions"
+       ]
+      },
+      "description": "結果還要給 OCR 或其他程式讀時用這個，黑框會被當成表格或污漬。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"fill\": \"background\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/chat/completions",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "chat",
+          "completions"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"fill\": \"background\"\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"chatcmpl-7c12255ac10a42519fbf6cdf387f4a34\",\n  \"created\": 1797983339,\n  \"model\": \"redact\",\n  \"object\": \"chat.completion\",\n  \"choices\": [\n    {\n      \"finish_reason\": \"stop\",\n      \"index\": 0,\n      \"message\": {\n        \"content\": \"{\\\"image\\\": \\\"data:image/png;base64,（省略）\\\", \\\"pdf\\\": null, \\\"findings\\\": [{\\\"type\\\": \\\"tw_id\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 155, 488, 196]}, {\\\"type\\\": \\\"phone\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 219, 496, 258]}, {\\\"type\\\": \\\"address\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [295, 283, 704, 326]}, {\\\"type\\\": \\\"name\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [295, 91, 396, 134]}], \\\"counts\\\": {\\\"tw_id\\\": 1, \\\"phone\\\": 1, \\\"address\\\": 1, \\\"name\\\": 1}, \\\"width\\\": 900, \\\"height\\\": 420, \\\"pages\\\": null, \\\"dpi\\\": null, \\\"ocr_model\\\": \\\"apple-vision\\\", \\\"review\\\": 0, \\\"truncated\\\": false, \\\"fill\\\": \\\"background\\\", \\\"dry_run\\\": false, \\\"seconds\\\": 0.08}\",\n        \"role\": \"assistant\"\n      },\n      \"provider_specific_fields\": {}\n    }\n  ],\n  \"usage\": {\n    \"completion_tokens\": 0,\n    \"prompt_tokens\": 0,\n    \"total_tokens\": 0\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "只找不塗",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"只有位置，沒有個資內容\", () => {",
+         "    const result = JSON.parse(pm.response.json().choices[0].message.content);",
+         "    pm.expect(result.findings).to.be.an('array').and.not.empty;",
+         "    result.findings.forEach(f => pm.expect(f).to.not.have.property('text'));",
+         "});",
+         "pm.test(\"沒有影像\", () => {",
+         "    pm.expect(JSON.parse(pm.response.json().choices[0].message.content).image).to.eql(null);",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/chat/completions",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "chat",
+        "completions"
+       ]
+      },
+      "description": "`dry_run`：`image` 是 `null`，只回位置。適合先看會塗到哪裡。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"dry_run\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/chat/completions",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "chat",
+          "completions"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"redact\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"{{sample_image}}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"dry_run\": true\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"id\": \"chatcmpl-250819565ac94a94a8c385c0ceb909cc\",\n  \"created\": 1797983339,\n  \"model\": \"redact\",\n  \"object\": \"chat.completion\",\n  \"choices\": [\n    {\n      \"finish_reason\": \"stop\",\n      \"index\": 0,\n      \"message\": {\n        \"content\": \"{\\\"image\\\": null, \\\"pdf\\\": null, \\\"findings\\\": [{\\\"type\\\": \\\"tw_id\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 155, 488, 196]}, {\\\"type\\\": \\\"phone\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [293, 219, 496, 258]}, {\\\"type\\\": \\\"address\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [295, 283, 704, 326]}, {\\\"type\\\": \\\"name\\\", \\\"source\\\": \\\"text\\\", \\\"box\\\": [295, 91, 396, 134]}], \\\"counts\\\": {\\\"tw_id\\\": 1, \\\"phone\\\": 1, \\\"address\\\": 1, \\\"name\\\": 1}, \\\"width\\\": 900, \\\"height\\\": 420, \\\"pages\\\": null, \\\"dpi\\\": null, \\\"ocr_model\\\": \\\"apple-vision\\\", \\\"review\\\": 0, \\\"truncated\\\": false, \\\"fill\\\": \\\"black\\\", \\\"dry_run\\\": true, \\\"seconds\\\": 0.069}\",\n        \"role\": \"assistant\"\n      },\n      \"provider_specific_fields\": {}\n    }\n  ],\n  \"usage\": {\n    \"completion_tokens\": 0,\n    \"prompt_tokens\": 0,\n    \"total_tokens\": 0\n  }\n}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "5. 錯誤",
+   "description": "錯誤長什麼樣子、該不該重試。程式依狀態碼判斷，不要比對訊息；`429` 與 `503` 退避後重送，其他 4xx 修正後再送。\n\n[錯誤說明](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md#錯誤)",
+   "item": [
+    {
+     "name": "401 沒有金鑰",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 401\", () => {",
+         "    pm.response.to.have.status(401);",
+         "});",
+         "pm.test(\"錯誤格式\", () => {",
+         "    pm.expect(pm.response.json().error).to.include.keys('message', 'type', 'code');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "換一把有效的金鑰。",
+      "auth": {
+       "type": "noauth"
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "401",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "auth": {
+         "type": "noauth"
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "Unauthorized",
+       "code": 401,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"error\": {\n    \"message\": \"Authentication Error, No api key passed in.\",\n    \"type\": \"auth_error\",\n    \"param\": null,\n    \"code\": \"401\"\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "400／403 模型名稱不對或金鑰不准用",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 400 或 403\", () => {",
+         "    pm.expect(pm.response.code).to.be.oneOf([400, 403]);",
+         "});",
+         "pm.test(\"錯誤格式\", () => {",
+         "    pm.expect(pm.response.json().error).to.include.keys('message', 'type', 'code');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "金鑰限定了模型時是 `403`，沒有限定時是 `400`。改模型名，或請管理員調整金鑰。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"no-such-model\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "400",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"no-such-model\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "Bad Request",
+       "code": 400,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"error\": {\n    \"message\": \"/ocr: Invalid model name passed in model=no-such-model. Call `/v1/models` to view available models for your key.\",\n    \"type\": \"invalid_request_error\",\n    \"param\": null,\n    \"code\": \"400\",\n    \"provider_specific_fields\": {\n      \"error\": \"/ocr: Invalid model name passed in model=no-such-model. Call `/v1/models` to view available models for your key.\"\n    }\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "400 不收網址",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 400\", () => {",
+         "    pm.response.to.have.status(400);",
+         "});",
+         "pm.test(\"錯誤格式\", () => {",
+         "    pm.expect(pm.response.json().error).to.include.keys('message', 'type', 'code');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "伺服器不會去抓網址，檔案要放在請求裡。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"document_url\",\n    \"document_url\": \"https://example.com/scan.pdf\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "400",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"document_url\",\n    \"document_url\": \"https://example.com/scan.pdf\"\n  }\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "Bad Request",
+       "code": 400,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"error\": {\n    \"message\": \"litellm.BadRequestError: MistralException - (400, '{\\\"error\\\":{\\\"message\\\":\\\"file must be an inline data:...;base64, URI, or a multipart upload\\\",\\\"type\\\":\\\"invalid_request_error\\\",\\\"code\\\":\\\"invalid_request\\\",\\\"retryable\\\":false,\\\"retry_after\\\":null}}')\\n\\nLiteLLM: model group 'apple-vision' failed with the error above. No fallback was attempted.\",\n    \"type\": \"invalid_request_error\",\n    \"param\": null,\n    \"code\": \"400\"\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "404 文件不存在或是別人的",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 404\", () => {",
+         "    pm.response.to.have.status(404);",
+         "});",
+         "pm.test(\"錯誤格式\", () => {",
+         "    pm.expect(pm.response.json().error).to.include.keys('message', 'type', 'code');",
+         "});",
+         "pm.test(\"有固定代碼\", () => {",
+         "    pm.expect(pm.response.json().error.code).to.eql('not_found');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/documents/doc_000000000000000000000000",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "documents",
+        "doc_000000000000000000000000"
+       ]
+      },
+      "description": "兩種情況看起來一樣，不會透露別人有沒有這份文件。"
+     },
+     "response": [
+      {
+       "name": "404",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/documents/doc_000000000000000000000000",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "documents",
+          "doc_000000000000000000000000"
+         ]
+        }
+       },
+       "status": "Not Found",
+       "code": 404,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"error\": {\n    \"message\": \"no such document\",\n    \"type\": \"invalid_request_error\",\n    \"code\": \"not_found\",\n    \"retryable\": false,\n    \"retry_after\": null\n  }\n}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "6. 直連服務（只在伺服器本機）",
+   "description": "除錯用，不經過閘道，不需要金鑰。服務只聽 `127.0.0.1`，其他機器連不到。\n\n直連時 `/v1/ocr` 也收 `file`，這時 `pages` 從 1 起算，所有欄位放在最外層。`/v1/redact` 只有直連才有。\n\n[document.v1](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/document-format.md#怎麼要求)",
+   "item": [
+    {
+     "name": "OCR 健康狀態",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"正常\", () => {",
+         "    pm.expect(pm.response.json().status).to.eql('ok');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{ocr_service}}/health",
+       "host": [
+        "{{ocr_service}}"
+       ],
+       "path": [
+        "health"
+       ]
+      },
+      "description": "`fast`、`dual`、`full` 是三個行程池；`absent` 是沒有權重。"
+     },
+     "response": [
+      {
+       "name": "200",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{ocr_service}}/health",
+         "host": [
+          "{{ocr_service}}"
+         ],
+         "path": [
+          "health"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"status\": \"ok\",\n  \"fast\": \"ready\",\n  \"dual\": \"ready\",\n  \"full\": \"absent\",\n  \"lanes\": {\n    \"fast\": {\n      \"slots\": 2,\n      \"queue\": 64,\n      \"pending\": 0,\n      \"done\": 28,\n      \"rejected\": 0,\n      \"seconds\": 0.066\n    },\n    \"dual\": {\n      \"slots\": 2,\n      \"queue\": 32,\n      \"pending\": 0,\n      \"done\": 0,\n      \"rejected\": 0,\n      \"seconds\": 1.0\n    },\n    \"full\": {\n      \"slots\": 1,\n      \"queue\": 16,\n      \"pending\": 0,\n      \"done\": 0,\n      \"rejected\": 0,\n      \"seconds\": 1.0\n    }\n  },\n  \"bodies\": {\n    \"budget_mb\": 2048,\n    \"used_mb\": 0,\n    \"requests\": 0,\n    \"rejected\": 0\n  },\n  \"merged_jobs\": 0,\n  \"documents\": {\n    \"unfinished\": 0\n  }\n}"
+      }
+     ]
+    },
+    {
+     "name": "去識別化健康狀態",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"正常\", () => {",
+         "    pm.expect(pm.response.json().status).to.eql('ok');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{redact_service}}/health",
+       "host": [
+        "{{redact_service}}"
+       ],
+       "path": [
+        "health"
+       ]
+      },
+      "description": "`workers` 是 `ready` 才能用。"
+     },
+     "response": [
+      {
+       "name": "200",
+       "originalRequest": {
+        "method": "GET",
+        "header": [],
+        "url": {
+         "raw": "{{redact_service}}/health",
+         "host": [
+          "{{redact_service}}"
+         ],
+         "path": [
+          "health"
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"status\": \"ok\",\n  \"workers\": \"ready\",\n  \"lane\": {\n    \"slots\": 4,\n    \"queue\": 32,\n    \"pending\": 0,\n    \"done\": 10,\n    \"rejected\": 0,\n    \"seconds\": 0.182\n  },\n  \"bodies\": {\n    \"budget_mb\": 2048,\n    \"used_mb\": 0,\n    \"requests\": 0,\n    \"rejected\": 0\n  },\n  \"ocr\": \"http://127.0.0.1:18001\"\n}"
+      }
+     ]
+    },
+    {
+     "name": "OCR：JSON",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1，而且讀到文字\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.schema).to.eql('document.v1');",
+         "    pm.expect(doc.status).to.eql('completed');",
+         "    pm.expect(doc.pages[0].text).to.be.a('string').and.not.empty;",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{ocr_service}}/v1/ocr",
+       "host": [
+        "{{ocr_service}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "`task` 預設 `text`。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"file\": \"{{sample_image}}\",\n  \"model\": \"{{ocr_model}}\",\n  \"task\": \"text\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{ocr_service}}/v1/ocr",
+         "host": [
+          "{{ocr_service}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"file\": \"{{sample_image}}\",\n  \"model\": \"{{ocr_model}}\",\n  \"task\": \"text\"\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"model\": \"apple-vision\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"markdown\": null,\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "OCR：選檔上傳",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1，而且讀到文字\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.schema).to.eql('document.v1');",
+         "    pm.expect(doc.status).to.eql('completed');",
+         "    pm.expect(doc.pages[0].text).to.be.a('string').and.not.empty;",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{ocr_service}}/v1/ocr",
+       "host": [
+        "{{ocr_service}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "圖片、PDF 或多頁 TIFF。",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "file",
+         "type": "file",
+         "src": "samples/form.png",
+         "description": "要送的檔案；第一次使用請按右側選檔"
+        },
+        {
+         "key": "model",
+         "type": "text",
+         "value": "{{ocr_model}}",
+         "description": "用哪個引擎"
+        },
+        {
+         "key": "pages",
+         "type": "text",
+         "value": "1-3,5",
+         "description": "從 1 起算；不給是全部",
+         "disabled": true
+        },
+        {
+         "key": "dpi",
+         "type": "text",
+         "value": "200",
+         "description": "PDF 渲染解析度，72 到 300",
+         "disabled": true
+        }
+       ]
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [],
+        "url": {
+         "raw": "{{ocr_service}}/v1/ocr",
+         "host": [
+          "{{ocr_service}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "formdata",
+         "formdata": [
+          {
+           "key": "file",
+           "type": "file",
+           "src": "samples/form.png",
+           "description": "要送的檔案；第一次使用請按右側選檔"
+          },
+          {
+           "key": "model",
+           "type": "text",
+           "value": "{{ocr_model}}",
+           "description": "用哪個引擎"
+          },
+          {
+           "key": "pages",
+           "type": "text",
+           "value": "1-3,5",
+           "description": "從 1 起算；不給是全部",
+           "disabled": true
+          },
+          {
+           "key": "dpi",
+           "type": "text",
+           "value": "200",
+           "description": "PDF 渲染解析度，72 到 300",
+           "disabled": true
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"model\": \"apple-vision\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230公斤\",\n      \"markdown\": null,\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [296, 22, 616, 60],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 95, 118, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [299, 95, 392, 130],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 159, 210, 194],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [297, 159, 484, 192],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 0.3,\n          \"review\": false,\n          \"bbox\": [55, 223, 179, 259],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [297, 223, 492, 254],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 287, 118, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [299, 287, 700, 322],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"review\": false,\n          \"bbox\": [55, 351, 118, 386],\n          \"polygon\": null,\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230公斤\",\n          \"confidence\": 0.5,\n          \"review\": false,\n          \"bbox\": [295, 348, 421, 388],\n          \"polygon\": null,\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {\n        \"apple_vision\": \"macOS 27.3.1, revision 3\"\n      },\n      \"error\": null\n    }\n  ],\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "去識別化：JSON",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"有塗好的檔案\", () => {",
+         "    const doc = pm.response.json();",
+         "    pm.expect(doc.redactions).to.not.be.empty;",
+         "    pm.expect(doc.output.media_type).to.eql('image/png');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{redact_service}}/v1/redact",
+       "host": [
+        "{{redact_service}}"
+       ],
+       "path": [
+        "v1",
+        "redact"
+       ]
+      },
+      "description": "回 `document.v1`：位置在 `redactions`，塗好的檔案在 `output`。",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"file\": \"{{sample_image}}\",\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"fill\": \"black\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [
+         {
+          "key": "Content-Type",
+          "value": "application/json"
+         }
+        ],
+        "url": {
+         "raw": "{{redact_service}}/v1/redact",
+         "host": [
+          "{{redact_service}}"
+         ],
+         "path": [
+          "v1",
+          "redact"
+         ]
+        },
+        "body": {
+         "mode": "raw",
+         "raw": "{\n  \"file\": \"{{sample_image}}\",\n  \"ocr_model\": \"{{redact_ocr_model}}\",\n  \"fill\": \"black\"\n}",
+         "options": {
+          "raw": {
+           "language": "json"
+          }
+         }
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"model\": \"redact\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": null,\n      \"markdown\": null,\n      \"lines\": [],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {},\n      \"error\": null\n    }\n  ],\n  \"review\": [],\n  \"redactions\": [\n    {\n      \"page\": 1,\n      \"type\": \"tw_id\",\n      \"source\": \"text\",\n      \"bbox\": [293, 155, 488, 196]\n    },\n    {\n      \"page\": 1,\n      \"type\": \"phone\",\n      \"source\": \"text\",\n      \"bbox\": [293, 219, 496, 258]\n    },\n    {\n      \"page\": 1,\n      \"type\": \"address\",\n      \"source\": \"text\",\n      \"bbox\": [295, 283, 704, 326]\n    },\n    {\n      \"page\": 1,\n      \"type\": \"name\",\n      \"source\": \"text\",\n      \"bbox\": [295, 91, 396, 134]\n    }\n  ],\n  \"output\": {\n    \"media_type\": \"image/png\",\n    \"data\": \"data:image/png;base64,（省略）\"\n  },\n  \"warnings\": []\n}"
+      }
+     ]
+    },
+    {
+     "name": "去識別化：選檔上傳",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "pm.test(\"是 document.v1\", () => {",
+         "    pm.expect(pm.response.json().schema).to.eql('document.v1');",
+         "});"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{redact_service}}/v1/redact",
+       "host": [
+        "{{redact_service}}"
+       ],
+       "path": [
+        "v1",
+        "redact"
+       ]
+      },
+      "description": "`entities` 與 `visual` 用逗號分隔，或重複給。",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "file",
+         "type": "file",
+         "src": "samples/form.png",
+         "description": "要送的檔案；第一次使用請按右側選檔"
+        },
+        {
+         "key": "ocr_model",
+         "type": "text",
+         "value": "{{redact_ocr_model}}",
+         "description": "誰來讀頁面"
+        },
+        {
+         "key": "fill",
+         "type": "text",
+         "value": "#FFFFFF",
+         "description": "black、#RRGGBB 或 background"
+        },
+        {
+         "key": "entities",
+         "type": "text",
+         "value": "tw_id,phone",
+         "description": "不給是全部",
+         "disabled": true
+        }
+       ]
+      }
+     },
+     "response": [
+      {
+       "name": "200（apple-vision 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [],
+        "url": {
+         "raw": "{{redact_service}}/v1/redact",
+         "host": [
+          "{{redact_service}}"
+         ],
+         "path": [
+          "v1",
+          "redact"
+         ]
+        },
+        "body": {
+         "mode": "formdata",
+         "formdata": [
+          {
+           "key": "file",
+           "type": "file",
+           "src": "samples/form.png",
+           "description": "要送的檔案；第一次使用請按右側選檔"
+          },
+          {
+           "key": "ocr_model",
+           "type": "text",
+           "value": "{{redact_ocr_model}}",
+           "description": "誰來讀頁面"
+          },
+          {
+           "key": "fill",
+           "type": "text",
+           "value": "#FFFFFF",
+           "description": "black、#RRGGBB 或 background"
+          },
+          {
+           "key": "entities",
+           "type": "text",
+           "value": "tw_id,phone",
+           "description": "不給是全部",
+           "disabled": true
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"model\": \"redact\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": null,\n      \"markdown\": null,\n      \"lines\": [],\n      \"blocks\": [],\n      \"fields\": [],\n      \"model_versions\": {},\n      \"error\": null\n    }\n  ],\n  \"review\": [],\n  \"redactions\": [\n    {\n      \"page\": 1,\n      \"type\": \"tw_id\",\n      \"source\": \"text\",\n      \"bbox\": [293, 155, 488, 196]\n    },\n    {\n      \"page\": 1,\n      \"type\": \"phone\",\n      \"source\": \"text\",\n      \"bbox\": [293, 219, 496, 258]\n    },\n    {\n      \"page\": 1,\n      \"type\": \"address\",\n      \"source\": \"text\",\n      \"bbox\": [295, 283, 704, 326]\n    },\n    {\n      \"page\": 1,\n      \"type\": \"name\",\n      \"source\": \"text\",\n      \"bbox\": [295, 91, 396, 134]\n    }\n  ],\n  \"output\": {\n    \"media_type\": \"image/png\",\n    \"data\": \"data:image/png;base64,（省略）\"\n  },\n  \"warnings\": []\n}"
+      }
+     ]
+    }
+   ],
+   "auth": {
+    "type": "noauth"
+   }
+  }
+ ],
+ "variable": [
+  {
+   "key": "gateway",
+   "value": "http://127.0.0.1:4000",
+   "description": "閘道位址，不含 /v1；選用環境時以環境的值為準"
+  },
+  {
+   "key": "api_key",
+   "value": "",
+   "description": "虛擬金鑰。填在環境的目前值，不要填在這裡"
+  },
+  {
+   "key": "ocr_model",
+   "value": "pp-ocr",
+   "description": "apple-vision、pp-ocr、hybrid-ocr 或 sikadeer-ocr"
+  },
+  {
+   "key": "redact_ocr_model",
+   "value": "pp-ocr",
+   "description": "pp-ocr、hybrid-ocr 或 apple-vision"
+  },
+  {
+   "key": "ocr_service",
+   "value": "http://127.0.0.1:8001"
+  },
+  {
+   "key": "redact_service",
+   "value": "http://127.0.0.1:8002"
+  },
+  {
+   "key": "document_id",
+   "value": "",
+   "description": "上傳後自動填入"
+  },
+  {
+   "key": "polls",
+   "value": "0",
+   "description": "看進度問了幾次"
+  },
+  {
+   "key": "sample_image",
+   "value": "data:image/png;base64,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",
+   "description": "samples/form.png，虛構資料"
+  }
+ ]
+}
