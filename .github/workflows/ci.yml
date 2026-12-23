@@ -56,13 +56,15 @@ jobs:
         run: scripts/test.sh
 
   # The documented installation on a clean Mac, up to launchd services that read real text. The two
-  # SikaDeer models are gated on Hugging Face and stay out, so this runs apple-vision and pp-ocr.
+  # SikaDeer models are gated on Hugging Face and CI holds no token, so SKIP_GATED_MODELS leaves them out and this
+  # runs apple-vision and pp-ocr. An installation anywhere else fails without them.
   install:
     if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
+      SKIP_GATED_MODELS: "1"
       HEALTH_TRIES: "180" # a fresh database makes the gateway migrate every table on a small runner
     defaults:
       run:
@@ -126,6 +128,7 @@ jobs:
           mkdir -p "$settings"
           echo "release namespaces=\"git\" $(cat "$RUNNER_TEMP/release.pub")" >"$settings/allowed_signers"
           echo "AUTO_UPDATE=true" >>"$settings/settings.env"
+          echo "SKIP_GATED_MODELS=1" >>"$settings/settings.env" # launchd does not pass this job's environment on
 
           scripts/service.sh install
           job="gui/$(id -u)/local.macos-ai-gateway.update"

@@ -15,7 +15,7 @@ from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
 from pipeline.preprocessor import PreparedPage  # noqa: E402
 from recognizers.base import LineRead  # noqa: E402
 
-RED, BLACK = (205, 45, 50), (45, 45, 50)
+RED, BLUE, BLACK = (205, 45, 50), (50, 70, 200), (45, 45, 50)
 
 
 def box(x0, y0, x1, y1):
@@ -102,6 +102,44 @@ class Separate(unittest.TestCase):
                 empty = cv2.dilate((written[..., 0] < 200).astype(np.uint8), np.ones((5, 5))) == 0
                 self.assertLess(lifted[strokes].max(), 90)
                 self.assertLess(np.abs(lifted[empty].astype(int) - paper).max(), 12)
+
+    def test_a_blue_stamp_marks_the_line_and_stays(self):
+        """A scan blends the stamp into the writing, so the blue is left and the line is for a person."""
+        page = stamp(write(blank(), NAME), ink=BLUE)
+        lifted, found, parts, asked = self.separate(page, [NAME, OTHER], [NAME])
+        self.assertLines(found, [OTHER, NAME])
+        self.assertEqual((parts, len(asked)), ([None, "over"], 1))
+        np.testing.assert_array_equal(lifted, page)
+
+    def test_writing_that_a_blue_stamp_has_lightened_is_still_under_it(self):
+        """A scan mixes the stamp into the ink, so the writing is dark in every channel and not in blue alone."""
+        page = write(blank(), NAME, (110, 112, 130))
+        cv2.line(page, (200, 320), (600, 320), BLACK, 2)
+        cv2.circle(page, (400, 330), 75, BLUE, 5)
+        for at in range(370, 431, 20):
+            cv2.line(page, (at, 275), (at, 295), BLUE, 5)
+        found = stamps.over_writing(page, stamps.paper_around(page), stamps.BLUE)
+        self.assertEqual(len(found), 1)
+
+    def test_a_blue_ring_around_black_text_is_not_a_stamp(self):
+        page = blank()
+        cv2.circle(page, (400, 330), 75, BLUE, 5)
+        write(page, NAME)
+        self.assertEqual(stamps.over_writing(page, stamps.paper_around(page), stamps.BLUE), [])
+
+    def test_a_blue_banner_is_not_a_stamp(self):
+        page = write(blank(), OTHER)
+        cv2.rectangle(page, (80, 280), (720, 420), BLUE, -1)
+        write(page, NAME, (245, 245, 245))
+        self.untouched(page, [NAME, OTHER])
+
+    def test_what_somebody_wrote_with_a_blue_pen_stays(self):
+        signature = write(blank(), NAME)
+        cv2.polylines(signature, [np.array([(300, 380), (340, 270), (380, 390), (430, 260), (470, 380), (520, 300)])],
+                      False, BLUE, 6)
+        for name, page in (("blue writing", write(blank(), NAME, BLUE)), ("a signature over print", signature)):
+            with self.subTest(name):
+                self.untouched(page, [NAME])
 
     def test_a_form_printed_in_red_photographed_at_an_angle(self):
         """Its lines must not join the stamp to the rest of the form."""

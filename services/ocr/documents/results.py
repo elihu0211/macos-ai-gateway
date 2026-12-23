@@ -15,13 +15,13 @@ _MARK = re.compile(r"⟦[^⟦⟧]*⟧")
 def to_check(result: dict) -> list[dict]:
     """What a person still has to check on one page: [{line, text, bbox}].
 
-    Results with lines (the CTC readers) list the lines left in dispute. Results of the full model have no
+    Results with lines (the CTC readers) list the lines left in dispute, covered, or contradicted by another amount or date. Results of the full model have no
     lines: every ⟦…⟧ in the text is listed with its surroundings, and so is a reading that did not end
     properly (line 0).
     """
     if "lines" in result:
         return [{"line": index, "text": line["marked"], "bbox": line["bbox"]}
-                for index, line in enumerate(result["lines"], 1) if line.get("status") == "review"]
+                for index, line in enumerate(result["lines"], 1) if line.get("status") == "review" or "contradicted" in line]
     places = [{"line": index, "text": line[max(0, found.start() - 20):found.end() + 20], "bbox": None}
               for index, line in enumerate(result.get("text", "").split("\n"), 1) for found in _MARK.finditer(line)]
     if result.get("stop", "eos") != "eos":
@@ -73,7 +73,7 @@ def as_markdown(job: dict, pages: list[dict]) -> str:
             # two trailing spaces keep one recognised line per rendered line
             body.append("  \n".join(_MARKDOWN.sub(_escape, line) for line in page["text"].split("\n")))
         if page.get("review"):
-            body.append(f"> 本頁有 {page['review']} 處待覆核（不確定的字以 `⟦甲|乙⟧` 標記；被紅章壓到的行不一定有標記）。")
+            body.append(f"> 本頁有 {page['review']} 處待覆核（不確定的字以 `⟦甲|乙⟧` 標記；被印章、紙張蓋到或金額日期對不上的行不一定有標記）。")
         sections.append("\n\n".join(body))
     return "\n\n".join(sections) + "\n"
 

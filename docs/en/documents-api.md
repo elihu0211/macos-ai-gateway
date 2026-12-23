@@ -163,7 +163,7 @@ Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`,
 
 ### Places to check
 
-`review[]` lists every place a person should look at; uncertain characters are written `⟦a|b⟧`; a line [under a red stamp](ocr-models.md#writing-under-a-red-stamp) is listed as a whole, with or without marks:
+`review[]` lists every place a person should look at; uncertain characters are written `⟦a|b⟧`; a line [under a stamp](ocr-models.md#writing-under-a-stamp) or another sheet, or with [an amount or date that does not agree](document-format.md#warnings-of-the-checks), is listed as a whole, with or without marks:
 
 ```json
 {"page": 2, "line": 7, "text": "無機⟦懂泥|護藻⟧", "bbox": [458, 414, 790, 504]}

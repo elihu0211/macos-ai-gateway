@@ -54,15 +54,16 @@ class TableModel(unittest.TestCase):
 
 
 class Direction(unittest.TestCase):
-    def turn(self, scores, boxes=3):
+    def turn(self, *scores, boxes=3):
+        """`scores`: of the whole page, and of its text when the classifier is asked again."""
         session = mock.Mock()
         session.get_inputs.return_value = [mock.Mock()]
-        session.run.return_value = [np.array([scores], np.float32)]
+        session.run.side_effect = [[np.array([each], np.float32)] for each in scores]
         self.seen = []
 
         def detector(image):
             self.seen.append(image.shape[:2])
-            return [None] * boxes
+            return [np.array([[100, 100], [200, 100], [200, 140], [100, 140]], np.float32)] * boxes
 
         with mock.patch.object(orientation, "cpu_session", return_value=session):
             model = orientation.Orientation(pathlib.Path("."), 1, detector)
@@ -72,7 +73,12 @@ class Direction(unittest.TestCase):
         self.assertEqual(self.turn([0.0, 0.95, 0.05, 0.0]), 90)
         self.assertEqual(self.seen, [(500, 300)])
         self.assertEqual(self.turn([0.0, 0.0, 0.1, 0.9]), 270)
-        self.assertEqual(self.turn([0.3, 0.5, 0.2, 0.0]), 0)
+        self.assertEqual(self.turn([0.3, 0.5, 0.2, 0.0], [0.3, 0.5, 0.2, 0.0]), 0)
+
+    def test_a_small_slip_on_a_large_sheet_is_judged_by_its_text(self):
+        self.assertEqual(self.turn([0.1, 0.3, 0.3, 0.3], [0.0, 0.0, 0.1, 0.9]), 270)
+        self.assertEqual(self.seen, [(300, 500), (500, 300)])
+        self.assertEqual(self.turn([0.1, 0.3, 0.3, 0.3], boxes=2), 0)
 
     def test_a_lone_line_or_column_is_not_a_page(self):
         self.assertEqual(self.turn([0.0, 0.95, 0.05, 0.0], boxes=2), 0)
@@ -98,6 +104,44 @@ class Page(unittest.TestCase):
         self.assertEqual(page["text"], "## 標題\n\n內文⟦甲|申⟧")
         self.assertEqual(page["regions"][0]["bbox"], move([10, 10, 90, 30], back))
         self.assertEqual(page["lines"], result["lines"])
+
+    def test_sheets_and_notes_are_taken_apart(self):
+        structure = Structure.__new__(Structure)
+        seen = []
+
+        def layout(image):
+            seen.append(image.copy())
+            return [Region("text", 0.9, (0, 0, image.shape[1], image.shape[0]), 1)]
+
+        setattr(structure, "layout", layout)
+        image = np.full((200, 300, 3), 250, np.uint8)
+        image[:100, :100] = 90  # the upper sheet
+        image[150:180, 200:280] = (150, 230, 210)  # the note
+        corners = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]  # noqa: E731
+        result = {"sheets": [{"sheet": 2, "polygon": corners(0, 0, 100, 100)}],
+                  "notes": [{"note": 1, "polygon": corners(200, 150, 280, 180)}],
+                  "lines": [line("姓名：甲", 120, 10, 200, 30, sheet=1), line("側註", 280, 20, 295, 90, sheet=1, upward=True),
+                            line("編號：乙", 10, 10, 90, 30, sheet=2), line("便條", 210, 155, 260, 175, sheet=1, note=1)]}
+        page = structure.describe(image, result)
+        self.assertEqual(page["text"], "姓名：甲\n\n側註\n\n編號：乙\n\n> 便條")
+        self.assertEqual([(block["type"], block["sheet"], block["bbox"]) for block in page["regions"]],
+                         [("text", 1, [0, 0, 300, 200]), ("text", 1, [280, 20, 295, 90]), ("text", 2, [0, 0, 100, 100]),
+                          ("note", 1, [200, 150, 280, 180])])
+        self.assertEqual([(field["key"], field["value"], field["sheet"]) for field in page["fields"]],
+                         [("姓名", "甲", 1), ("編號", "乙", 2)])
+        self.assertEqual((int(seen[0].min()), seen[1].shape[:2]), (250, (100, 100)))
+
+    def test_amounts_that_contradict_one_another_are_for_a_person(self):
+        structure = Structure.__new__(Structure)
+        setattr(structure, "layout", lambda image: [])
+        lines = [line("總計：250", 10, 10, 100, 30, status="agreed"), line("貳佰陸拾元整", 10, 50, 100, 70, status="agreed"),
+                 line("品名：測試品", 10, 90, 100, 110, status="agreed")]
+        page = structure.describe(np.full((200, 300, 3), 250, np.uint8), {"lines": lines, "review": 0})
+        self.assertEqual(page["warnings"], [{"code": "amount_in_words_differs", "labels": ["總計", "中文大寫"]}])
+        self.assertEqual([part.get("contradicted") for part in page["lines"]], ["amount_in_words_differs"] * 2 + [None])
+        self.assertEqual((page["review"], [part["text"] for part in page["lines"]]), (2, [part["text"] for part in lines]))
+        self.assertEqual([(field["key"], field["value"], field["review"]) for field in page["fields"]],
+                         [("總計", "250", True), ("品名", "測試品", False)])
 
     def test_every_quarter_turn_matches_numpy(self):
         image = np.arange(12).reshape(3, 4)

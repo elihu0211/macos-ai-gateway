@@ -74,7 +74,7 @@ class Line:
     bbox: tuple[int, int, int, int]
     polygon: tuple[tuple[int, int], ...]
     vertical: bool
-    status: str | None  # hybrid-ocr: agreed | resolved | review; pp-ocr: review for a line under a red stamp
+    status: str | None  # hybrid-ocr: agreed | resolved | review; pp-ocr: review for a line under a stamp or another sheet
     marked: str | None  # hybrid-ocr: the text with ⟦…⟧ where a person should look
     chars: tuple[Char, ...] | None  # one per character of `text` when the reading asked for char_boxes, else None
 

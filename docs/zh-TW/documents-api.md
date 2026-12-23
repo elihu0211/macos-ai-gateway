@@ -163,7 +163,7 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 
 ### 待覆核
 
-`review[]` 列出每一處要人看的地方，不確定的字寫成 `⟦甲|乙⟧`；[被紅章壓到](ocr-models.md#紅章壓到的字)的行整行列入，不一定有標記：
+`review[]` 列出每一處要人看的地方，不確定的字寫成 `⟦甲|乙⟧`；[被印章壓到](ocr-models.md#印章壓到的字)、被另一張紙蓋住或[金額日期對不上](document-format.md#核對的警告)的行整行列入，不一定有標記：
 
 ```json
 {"page": 2, "line": 7, "text": "無機⟦懂泥|護藻⟧", "bbox": [458, 414, 790, 504]}

@@ -1,4 +1,4 @@
-# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-19)
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-23)
 # Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: 一個請求怎麼走
 subtitle: （全部原生跑在一台 Apple Silicon Mac）
@@ -26,12 +26,25 @@ bands:
     rows:
       - - {id: ocr, at: [7, 27], strong: true, text: [OCR 服務, 有界佇列・滿了回 429]}
         - {id: next, at: [37, 12], callout: true, accent: 1, text: [下一個服務, 多一個資料夾]}
+  - color: yellow
+    name: 前處理
+    note: OpenCV
+    rows:
+      - - {id: turn, at: [11, 11], text: [整頁轉正, PP-LCNet・傾斜校正]}
+        - {id: split, at: [24, 12], text: [分開疊放的單據, 重疊單據・便利貼]}
+        - {id: ink, at: [38, 11], text: [紅章與側躺行, 藍章只標出]}
   - color: green
     name: 引擎
+    note: 全部必裝
     rows:
-      - - {id: vision, at: [1, 15], text: [快速引擎, Apple Vision・PP-OCRv6]}
-        - {id: dual, at: [17, 16], text: [雙讀, PP-OCRv6＋SikaDeer-Flash]}
-        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, 爭議行・抽欄位]}
+      - - {id: vision, at: [1, 9], text: [Apple Vision, 單獨讀整頁]}
+        - {id: dual, at: [12, 17], strong: true, text: [逐行讀與仲裁, PP-OCRv6＋SikaDeer-Flash]}
+        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, 第三讀・抽欄位]}
+  - color: purple
+    name: 組合與核對
+    rows:
+      - - {id: layout, at: [12, 17], text: [版面、表格、欄位, PP-DocLayoutV3・SLANet_plus]}
+        - {id: checks, at: [34, 15], text: [金額與日期核對, 規則・不一致就待覆核]}
 edges:
   - {from: app, to: entry, label: /v1}
   - {from: entry, to: gateway}
@@ -39,5 +52,10 @@ edges:
   - {from: gateway, to: db, arrow: both}
   - {from: gateway, to: ocr, weight: thick, label: "127.0.0.1:8001"}
   - {from: ocr.bottom, to: vision.top}
-  - {from: ocr.bottom, to: dual.top}
-  - {from: ocr.bottom, to: sika.top}
+  - {from: ocr.bottom, to: turn.top}
+  - {from: turn.right, to: split.left}
+  - {from: split.right, to: ink.left}
+  - {from: ink.bottom, to: dual.top}
+  - {from: dual.right, to: sika.left, arrow: both, label: 爭議行}
+  - {from: dual.bottom, to: layout.top}
+  - {from: layout.right, to: checks.left}

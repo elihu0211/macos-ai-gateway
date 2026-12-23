@@ -18,7 +18,7 @@ flowchart TB
   end
   subgraph prep["前處理：pp-ocr、hybrid-ocr"]
     direction LR
-    O["整頁轉正<br/>PP-LCNet"] --> P["解析度與傾斜"] --> D["找行框<br/>PP-OCRv6 det"]
+    O["整頁轉正<br/>PP-LCNet"] --> P["解析度與傾斜"] --> Q["分開疊放的<br/>單據與便利貼"] --> D["各區找行框<br/>PP-OCRv6 det"] --> K["去紅章、標出藍章<br/>側躺行轉正"]
   end
   subgraph read["每一行"]
     direction LR
@@ -28,7 +28,8 @@ flowchart TB
   T["第三讀<br/>SikaDeer-OCR<br/>只看這一行"]
   MK["標 ⟦…⟧<br/>人工覆核"]
   LINES["行文字與框"]
-  S["版面與表格組合<br/>PP-DocLayoutV3<br/>框線或 SLANet_plus"]
+  S["逐張組合版面與表格<br/>PP-DocLayoutV3<br/>框線或 SLANet_plus"]
+  CH["核對金額與日期<br/>規則，只警告"]
   FULL["整頁轉正後<br/>SikaDeer-OCR<br/>讀整頁"]
   AV["Apple Vision"]
   RES["回應"]
@@ -41,7 +42,7 @@ flowchart TB
   MK --> LINES
   LINES -->|"text"| RES
   LINES -->|"markdown、json"| S
-  S --> RES
+  S --> CH --> RES
   entry -->|"sikadeer-ocr、kv"| FULL
   entry -->|"apple-vision"| AV
   FULL --> RES
@@ -51,7 +52,7 @@ flowchart TB
   style read fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
-每一行由兩個不生成文字的讀取器各讀一次，語言模型只看中文爭議行與整頁欄位抽取。`pp-ocr` 只有 PP-OCRv6 一讀，不仲裁，只有被紅章壓到的行標示覆核。模組對照與仲裁規則見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md)。
+每一行由兩個不生成文字的讀取器各讀一次，語言模型只看中文爭議行與整頁欄位抽取。`pp-ocr` 只有 PP-OCRv6 一讀，不仲裁，只有被印章壓到、被另一張紙蓋住，或數字對不上的行標示覆核。前處理的步驟每次都跑，沒有開關。模組對照與仲裁規則見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md)。
 
 ## 元件
 
@@ -71,8 +72,8 @@ flowchart TB
   subgraph sv["OCR 服務，8001 埠，只聽本機"]
     direction LR
     W["HTTP、上限、佇列"]
-    W -->|"apple-vision、pp-ocr"| F["fast × N<br/>Apple Vision、PP-OCRv6、版面與表格"]
-    W -->|"hybrid-ocr"| R["dual × N<br/>PP-OCRv6＋SikaDeer-Flash"]
+    W -->|"apple-vision、pp-ocr"| F["fast × N<br/>Apple Vision、PP-OCRv6<br/>版面、表格、核對"]
+    W -->|"hybrid-ocr"| R["dual × N<br/>前處理、PP-OCRv6＋SikaDeer-Flash"]
     W -->|"中文爭議行、sikadeer-ocr、kv"| U1["full × 1<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>金鑰、模型、用量")]
@@ -202,15 +203,21 @@ sequenceDiagram
   participant S as OCR 服務
   participant D as dual 行程
   participant F as full 行程
+  participant A as fast 行程
   C->>L: 影像與虛擬金鑰
   L->>L: 驗金鑰與權限
   L->>S: 轉送
   alt 佇列有位置
     S->>D: 影像
+    D->>D: 轉正、分開單據<br/>去章、側躺行轉正
     D-->>S: 雙讀、仲裁結果<br/>爭議行裁圖
     opt 有中文爭議行且 full 有位
       S->>F: 裁圖併批
       F-->>S: 第三讀
+    end
+    opt markdown、json
+      S->>A: 影像與辨識出的行
+      A-->>S: 版面、表格、欄位<br/>金額與日期核對
     end
     S-->>L: 依閱讀順序的結果
     L-->>C: OpenAI 格式回應
@@ -296,7 +303,7 @@ flowchart TB
   end
   subgraph cpu["CPU"]
     direction LR
-    ORT["ONNX Runtime<br/>偵測、兩個 CTC 讀取器<br/>版面、表格、轉正"] ~~~ AV["Apple Vision 辨識<br/>指定 CPU"] ~~~ RD["去識別化<br/>規則、OpenCV"]
+    ORT["ONNX Runtime<br/>偵測、兩個 CTC 讀取器<br/>版面、表格、轉正"] ~~~ CV["OpenCV 與規則<br/>分開單據、去章<br/>金額與日期核對"] ~~~ AV["Apple Vision 辨識<br/>指定 CPU"] ~~~ RD["去識別化<br/>規則、OpenCV"]
   end
   subgraph sys["由 macOS 決定裝置"]
     FV["Apple Vision<br/>人臉、條碼"]

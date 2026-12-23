@@ -63,6 +63,30 @@ class Format(unittest.TestCase):
         check(out, SCHEMA)
         self.assertEqual(out["review"], [{"page": 1, "line_id": "p1-l1", "reason": "under_stamp", "alternatives": []}])
 
+    def test_what_covers_a_line_or_contradicts_it_is_the_reason(self):
+        for more, reason in (({"cut_off": True}, "cut_off"), ({"cut_off": True, "stamp": "over"}, "under_stamp"),
+                             ({"contradicted": "sheet_amounts_differ"}, "readers_disagree"),
+                             ({"contradicted": "sheet_amounts_differ", "status": "agreed"}, "sheet_amounts_differ")):
+            out = document.ocr([{**READ, "lines": [{**READ["lines"][0], **more}],
+                                 "warnings": [{"code": "sheet_amounts_differ", "labels": ["總計"]}]}], "image/png", b"x", "text")
+            check(out, SCHEMA)
+            self.assertEqual([entry["reason"] for entry in out["review"]], [reason])
+            self.assertTrue(out["pages"][0]["lines"][0]["review"])
+            self.assertEqual(out["warnings"], [{"page": 1, "code": "sheet_amounts_differ", "labels": ["總計"]}])
+
+    def test_lines_blocks_and_fields_name_their_sheet(self):
+        line, whole = {**READ["lines"][0], "status": "agreed"}, [0, 0, 100, 50]
+        field = {"key": "總計", "value": "甲", "confidence": 0.9, "bbox": whole, "review": False, "sheet": 2}
+        out = document.ocr([{**READ, "fields": [field], "lines": [{**line, "sheet": 1}, {**line, "sheet": 2},
+                                                                   {**line, "sheet": 1, "note": 1}],
+                             "regions": [{"type": "text", "bbox": whole, "sheet": 1}, {"type": "text", "bbox": whole, "sheet": 2},
+                                         {"type": "note", "bbox": whole, "sheet": 1}]}], "image/png", b"x", "markdown")
+        check(out, SCHEMA)
+        page = out["pages"][0]
+        self.assertEqual([part["sheet"] for part in (*page["lines"], *page["blocks"], *page["fields"])], [1, 2, 1, 1, 2, 1, 2])
+        self.assertEqual([block["line_ids"] for block in page["blocks"]], [["p1-l1"], ["p1-l2"], ["p1-l3"]])
+        self.assertNotIn("sheet", document.ocr([READ], "image/png", b"x", "text")["pages"][0]["lines"][0])
+
     def test_a_line_read_with_low_confidence_is_for_a_person(self):
         def flags(engine: str, confidence: float | None) -> tuple[bool, bool, list[str]]:
             line = {"text": "甲", "confidence": confidence, "bbox": [0, 0, 10, 10]}

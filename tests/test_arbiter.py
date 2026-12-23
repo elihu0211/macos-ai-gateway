@@ -119,6 +119,10 @@ class ThirdReader(unittest.TestCase):
         result = finalise({"lines": lines})
         self.assertEqual(([line["status"] for line in result["lines"]], result["review"]), ([REVIEW, AGREED, AGREED], 1))
 
+    def test_a_line_that_ends_under_another_sheet_stays_for_a_person(self):
+        result = finalise({"lines": [{"text": "王小", "marked": "王小", "status": AGREED, "cut_off": True}]})
+        self.assertEqual((result["lines"][0]["status"], result["review"]), (REVIEW, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

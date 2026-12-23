@@ -96,6 +96,8 @@ brew install uv postgresql@18 node && brew services start postgresql@18
 git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 ```
 
+`setup.sh` downloads every model and stops when one is missing, so first [get access to the two SikaDeer models](docs/en/deploy-server.md#5-get-access-to-the-models):
+
 ```bash
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
@@ -104,7 +106,7 @@ cd ~/macos-ai-gateway && scripts/setup.sh
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-started.md) walks through your first request, and [Server deployment](docs/en/deploy-server.md) covers a production machine, access from other computers and the SikaDeer-OCR weights.
+Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-started.md) walks through your first request, and [Server deployment](docs/en/deploy-server.md) covers a production machine and access from other computers.
 
 ## 📚 Documentation
 

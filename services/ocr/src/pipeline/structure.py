@@ -6,13 +6,14 @@ Every character comes from a recognised line, so nothing is written that is not 
 from __future__ import annotations
 
 import html
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from pipeline import form_fields
+from pipeline import checks, form_fields, sheets
 from pipeline.detector import MEAN, STD, cpu_session, infer, read_yaml
 from pipeline.preprocessor import quarter_turn
 from pipeline.versions import version_of
@@ -199,6 +200,10 @@ def move(box: list[float] | tuple[float, ...], matrix: np.ndarray) -> list[int]:
     return [round(float(low[0])), round(float(low[1])), round(float(high[0])), round(float(high[1]))]
 
 
+def _shift(box: Sequence[float], x: int, y: int) -> list[float]:
+    return [box[0] + x, box[1] + y, box[2] + x, box[3] + y]
+
+
 class Structure:
     def __init__(self, folder: Path, threads: int):
         self.layout = Layout(folder / "layout", threads)
@@ -208,22 +213,69 @@ class Structure:
         """The page as sent and what was read on it -> the same result, its text now Markdown, plus regions and fields.
 
         Disputed characters keep their marks; a field has the chosen reading and `review` instead. Boxes stay in the
-        coordinates of the image as sent.
+        coordinates of the image as sent. Amounts and dates that contradict one another are named in `warnings`, and
+        their lines and fields are for a person to check.
         """
         turn = result.get("rotation", 0)
         upright = quarter_turn(turn, image.shape[1], image.shape[0])
         lines = [{"text": line.get("marked") or line["text"], "plain": line["text"],
                   "review": line.get("status") == "review", "confidence": line.get("confidence"),
-                  "stamp": line.get("stamp"), "bbox": move(line["bbox"], upright)}
+                  **{key: line.get(key) for key in ("stamp", "sheet", "note", "upward")},
+                  "bbox": move(line["bbox"], upright)}
                  for line in result["lines"]]
-        document = self(np.ascontiguousarray(np.rot90(image, turn // 90)), lines)
+        found = checks.of_page(lines)
+        contradicted = {at: finding.code for finding in reversed(found) for at in finding.lines}
+        for at in contradicted:
+            lines[at]["review"] = True
+
+        def places(name: str) -> list[np.ndarray]:
+            return [cv2.perspectiveTransform(np.array([part["polygon"]], np.float64), upright)[0].astype(np.float32)
+                    for part in result.get(name, [])]
+
+        document = self(np.ascontiguousarray(np.rot90(image, turn // 90)), lines, places("sheets"), places("notes"))
         back = np.linalg.inv(upright)
         for part in (*document["regions"], *document["fields"]):
             part["bbox"] = move(part["bbox"], back)
-        return {**result, "text": document["markdown"], "regions": document["regions"], "fields": document["fields"]}
+        answer = {**result, "text": document["markdown"], "regions": document["regions"], "fields": document["fields"]}
+        if found:
+            answer["lines"] = [{**line, "contradicted": contradicted[at]} if at in contradicted else line
+                               for at, line in enumerate(result["lines"])]
+            answer["review"] = sum(line.get("status") == "review" or "contradicted" in line for line in answer["lines"])
+            answer["warnings"] = [{"code": finding.code, "labels": list(finding.labels)} for finding in found]
+        return answer
 
-    def __call__(self, image: np.ndarray, lines: list[dict]) -> dict:
-        """Upright RGB page and its lines (bbox in page coordinates) -> {markdown, regions, fields}."""
+    def __call__(self, image: np.ndarray, lines: list[dict], upper: Sequence[np.ndarray] = (),
+                 notes: Sequence[np.ndarray] = ()) -> dict:
+        """Upright RGB page and its lines (bbox in page coordinates) -> {markdown, regions, fields}. `upper` and `notes`
+        are the sheets and the sticky notes that lie on the page: each sheet is taken apart alone, so that no table or
+        region reaches from one into another. What runs up the page or stands on a note belongs to no row or field."""
+        blocks: list[dict] = []
+        fields: list[dict] = []
+        bare = sheets.without(image, notes)
+        for number, polygon in enumerate((None, *upper), 1):
+            x0, y0, page = 0, 0, sheets.without(bare, upper)
+            if polygon is not None:
+                x0, y0 = (max(0, int(low)) for low in polygon.min(0))
+                right, bottom = (int(np.ceil(high)) for high in polygon.max(0))
+                page = np.ascontiguousarray(bare[y0:bottom, x0:right])
+            own = [line for line in lines if (line.get("sheet") or 1) == number and not line.get("note")]
+            part = self._sheet(page, [{**line, "bbox": _shift(line["bbox"], -x0, -y0)} for line in own])
+            for entry in (*part["regions"], *part["fields"]):
+                entry["bbox"] = _shift(entry["bbox"], x0, y0)
+                if upper:
+                    entry["sheet"] = number
+            blocks += part["regions"]
+            fields += part["fields"]
+        for number, polygon in enumerate(notes, 1):
+            written = [line for line in lines if line.get("note") == number]
+            low, high = polygon.min(0), polygon.max(0)
+            blocks.append({"type": "note", "bbox": [round(float(at)) for at in (*low, *high)], "score": 1.0,
+                           "text": "\n".join(line["text"] for line in written),
+                           **({"sheet": written[0].get("sheet") or 1} if upper and written else {})})
+        return {"markdown": markdown(blocks), "regions": blocks, "fields": fields}
+
+    def _sheet(self, image: np.ndarray, lines: list[dict]) -> dict:
+        """One sheet -> its regions in reading order and its fields."""
         regions = self.layout(image)
         owner: dict[int, list[dict]] = {i: [] for i in range(len(regions))}
         loose = []
@@ -234,6 +286,8 @@ class Structure:
                 loose.append(line)
             else:
                 owner[best].append(line)
+        aside = [line for line in loose if line.get("upward")]
+        loose = [line for line in loose if not line.get("upward")]
         blocks = []
         outside, fields = list(loose), []  # the lines outside every table; what the tables hold
         for i, region in enumerate(regions):
@@ -257,6 +311,8 @@ class Structure:
                 # nothing that was read may disappear because the table model missed a cell
                 block["text"] = "\n".join(line["text"] for line in left)
             else:
+                aside += [line for line in owner[i] if line.get("upward")]
+                owner[i] = [line for line in owner[i] if not line.get("upward")]
                 block["text"] = "\n".join(line["text"] for line in owner[i])
                 outside += owner[i]
             blocks.append(block)
@@ -264,7 +320,9 @@ class Structure:
             at = next((n for n, b in enumerate(blocks) if b["bbox"][1] > line["bbox"][1]), len(blocks))
             blocks.insert(at, {"type": "text", "bbox": [round(v) for v in line["bbox"]], "score": 0.0,
                                "text": line["text"]})
-        return {"markdown": markdown(blocks), "regions": blocks, "fields": form_fields.of_lines(outside) + fields}
+        for line in aside:  # it runs up the page beside the others and follows them; in a table it stays in its cell
+            blocks.append({"type": "text", "bbox": [round(v) for v in line["bbox"]], "score": 0.0, "text": line["text"]})
+        return {"regions": blocks, "fields": form_fields.of_lines(outside) + fields}
 
 
 def markdown(blocks: list[dict]) -> str:
@@ -273,6 +331,8 @@ def markdown(blocks: list[dict]) -> str:
         text = block.get("text", "")
         if block["type"] == "table":
             parts += [block["html"], text]
+        elif block["type"] == "note" and text:
+            parts.append("\n".join(f"> {line}" for line in text.split("\n")))
         elif block["type"] in TITLES and text:
             parts.append(f"{TITLES[block['type']]} {text.replace(chr(10), '')}")
         elif block["type"] in PICTURES:

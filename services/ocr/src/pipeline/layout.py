@@ -111,3 +111,42 @@ def reading_order(lines: list[dict]) -> list[dict]:
         else:
             ordered += _rows(stretch)
     return ordered
+
+
+def _run_up(lines: list[dict]) -> list[dict]:
+    """Lines that run up the page. Their first line is the one furthest left; on it, the lowest piece comes first."""
+    return sorted(lines, key=lambda line: (line["bbox"][0], -line["bbox"][3]))
+
+
+def _level(lines: list[dict]) -> list[dict]:
+    """The reading order of the lines of one sheet, which may lie at an angle of its own: the page was straightened by
+    one angle, and a degree is enough to break up the rows of a wide sheet."""
+    slopes = sorted((float(right[1] - left[1]) / width, width)
+                    for line in lines if "polygon" in line and not is_column(line) and len(line["text"]) > 1
+                    for left, right in [line["polygon"][:2]] if (width := float(right[0] - left[0])) > 0)
+    slope, half = 0.0, sum(width for _, width in slopes) / 2
+    for slope, width in slopes:  # the median, by length: a short line has hardly an angle
+        half -= width
+        if half <= 0:
+            break
+    levelled = []
+    for at, line in enumerate(lines):
+        box = line["bbox"]
+        lows = [float(y) - slope * float(x) for x, y in line.get("polygon", ((box[0], box[1]), (box[2], box[3])))]
+        levelled.append({"text": line["text"], "bbox": [box[0], min(lows), box[2], max(lows)], "at": at})
+    return [lines[line["at"]] for line in reading_order(levelled)]
+
+
+def page_order(lines: list[dict]) -> list[dict]:
+    """The reading order of a whole page: sheet by sheet, the lowest one first; on each the lines that lie on their side
+    after the others; and at the end the sticky notes. A page with none of these is one reading_order()."""
+    if not any(line.get("upward") or line.get("note") or line.get("sheet") for line in lines):
+        return reading_order(lines)
+    parts: dict[tuple[int, int], list[dict]] = {}
+    for line in lines:
+        parts.setdefault((line.get("note", 0), 0 if line.get("note") else line.get("sheet", 1)), []).append(line)
+    ordered: list[dict] = []
+    for _, part in sorted(parts.items(), key=lambda item: item[0]):
+        ordered += _level([line for line in part if not line.get("upward")])
+        ordered += _run_up([line for line in part if line.get("upward")])
+    return ordered

@@ -18,7 +18,7 @@ flowchart TB
   end
   subgraph prep["Preparation: pp-ocr, hybrid-ocr"]
     direction LR
-    O["Turn page upright<br/>PP-LCNet"] --> P["Scale and deskew"] --> D["Find line boxes<br/>PP-OCRv6 det"]
+    O["Turn page upright<br/>PP-LCNet"] --> P["Scale and deskew"] --> Q["Separate sheets<br/>and sticky notes"] --> D["Find lines in each<br/>PP-OCRv6 det"] --> K["Red stamps off, blue marked<br/>turn sideways lines"]
   end
   subgraph read["Each line"]
     direction LR
@@ -28,7 +28,8 @@ flowchart TB
   T["Third reading<br/>SikaDeer-OCR<br/>this line only"]
   MK["Mark ⟦…⟧<br/>human review"]
   LINES["Line text and boxes"]
-  S["Layout and tables<br/>PP-DocLayoutV3<br/>rules or SLANet_plus"]
+  S["Layout and tables, sheet by sheet<br/>PP-DocLayoutV3<br/>rules or SLANet_plus"]
+  CH["Check amounts and dates<br/>rules, warnings only"]
   FULL["Turn upright<br/>SikaDeer-OCR<br/>reads the page"]
   AV["Apple Vision"]
   RES["Response"]
@@ -41,7 +42,7 @@ flowchart TB
   MK --> LINES
   LINES -->|"text"| RES
   LINES -->|"markdown, json"| S
-  S --> RES
+  S --> CH --> RES
   entry -->|"sikadeer-ocr, kv"| FULL
   entry -->|"apple-vision"| AV
   FULL --> RES
@@ -51,7 +52,7 @@ flowchart TB
   style read fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
-Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration, and only lines under a red stamp are marked for review. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
+Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration, and only lines under a stamp or another sheet, or with numbers that do not agree, are marked for review. Every step of the preparation always runs; there is no switch. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
 
 ## Components
 
@@ -71,8 +72,8 @@ flowchart TB
   subgraph sv["OCR service, port 8001, loopback only"]
     direction LR
     W["HTTP, limits, queues"]
-    W -->|"apple-vision, pp-ocr"| F["fast × N<br/>Apple Vision, PP-OCRv6, layout, tables"]
-    W -->|"hybrid-ocr"| R["dual × N<br/>PP-OCRv6 + SikaDeer-Flash"]
+    W -->|"apple-vision, pp-ocr"| F["fast × N<br/>Apple Vision, PP-OCRv6<br/>layout, tables, checks"]
+    W -->|"hybrid-ocr"| R["dual × N<br/>preparation, PP-OCRv6 + SikaDeer-Flash"]
     W -->|"disputed Chinese lines, sikadeer-ocr, kv"| U1["full × 1<br/>SikaDeer-OCR"]
   end
   D[("PostgreSQL<br/>keys, models, usage")]
@@ -202,15 +203,21 @@ sequenceDiagram
   participant S as OCR service
   participant D as dual process
   participant F as full process
+  participant A as fast process
   C->>L: Image, virtual key
   L->>L: Check key
   L->>S: Forward
   alt a queue place is free
     S->>D: Image
+    D->>D: Upright, separate sheets<br/>stamps, sideways lines
     D-->>S: Readings, arbitration,<br/>disputed crops
     opt disputed Chinese lines, full has room
       S->>F: Batched crops
       F-->>S: Third reading
+    end
+    opt markdown, json
+      S->>A: Image and the lines read
+      A-->>S: Layout, tables, fields<br/>checks of amounts, dates
     end
     S-->>L: Result in reading order
     L-->>C: OpenAI-format reply
@@ -295,7 +302,7 @@ flowchart TB
   end
   subgraph cpu["CPU"]
     direction LR
-    ORT["ONNX Runtime<br/>detector, both CTC readers<br/>layout, table, orientation"] ~~~ AV["Apple Vision OCR<br/>bound to the CPU"] ~~~ RD["De-identification<br/>rules, OpenCV"]
+    ORT["ONNX Runtime<br/>detector, both CTC readers<br/>layout, table, orientation"] ~~~ CV["OpenCV and rules<br/>separate sheets, stamps<br/>checks of amounts, dates"] ~~~ AV["Apple Vision OCR<br/>bound to the CPU"] ~~~ RD["De-identification<br/>rules, OpenCV"]
   end
   subgraph sys["macOS picks the device"]
     FV["Apple Vision<br/>faces, barcodes"]

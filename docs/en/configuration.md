@@ -136,7 +136,7 @@ See the [Documents API](documents-api.md).
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
 | `services/redact/evaluate.py` | Measures the [recall](redact-spec.md#recall) of de-identification: `generate` draws pages of invented data, `score` counts per kind |
-| `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table and SikaDeer-Flash models at pinned revisions and checks their hashes; `setup.sh` calls it |
+| `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table, SikaDeer-Flash and SikaDeer-OCR models at pinned revisions, checks their hashes and fails when one is missing; `setup.sh` calls it |
 | `services/ocr/bench.py` | Load test: `bench.py <model> <images>... -c concurrency -n requests` |
 | `services/ocr/client.py` | Example client: `client.py <model> <image or PDF> [task]` |
 

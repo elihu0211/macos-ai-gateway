@@ -2,9 +2,9 @@
 
 [English](../en/getting-started.md) · **繁體中文**
 
-在自己的 Apple Silicon Mac 上，用本倉庫的 OCR 服務與範例影像送出第一個請求，並在管理介面建一把 API 金鑰。只用 `apple-vision`；`setup.sh` 另外會下載公開的 PP-OCRv6（約 140 MB）。要裝成長期運行的機器見[伺服器部署](deploy-server.md)。
+在自己的 Apple Silicon Mac 上，用本倉庫的 OCR 服務與範例影像送出第一個請求，並在管理介面建一把 API 金鑰。範例用 `apple-vision`；`setup.sh` 會下載全部模型（約 3 GB）。要裝成長期運行的機器見[伺服器部署](deploy-server.md)。
 
-需要 [Homebrew](https://brew.sh/) 與三個終端機分頁。
+需要 [Homebrew](https://brew.sh/)、Hugging Face 帳號與三個終端機分頁。
 
 ## 1. 安裝工具
 
@@ -18,6 +18,8 @@ brew services start postgresql@18
 
 ## 2. 取得程式並建置
 
+先[取得模型授權](deploy-server.md#5-取得模型授權)：在兩個 SikaDeer 模型頁同意條款，並把 token 存進 Keychain。
+
 ```bash
 git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 ```
@@ -26,7 +28,7 @@ git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-腳本依 lockfile 安裝相依、把密鑰存進 Keychain、建立 `litellm` 資料庫，最後印出 `Done.`
+腳本依 lockfile 安裝相依、下載模型並核對雜湊、把密鑰存進 Keychain、建立 `litellm` 資料庫，最後印出 `Done.`
 
 ## 3. 啟動 OCR 服務（第一個分頁）
 
@@ -105,5 +107,5 @@ Weight 230 kg, checked
 ## 接下來
 
 - 換成自己的影像。回應格式與座標見 [API](api.md)。
-- 要辨識手寫：[下載權重](deploy-server.md#6-下載-sikadeer-權重)後重啟 OCR 服務，用 `hybrid-ocr`（[怎麼選](ocr-models.md)）。
+- 要辨識手寫：把模型換成 `hybrid-ocr`（[怎麼選](ocr-models.md)）。
 - 給別人用：[伺服器部署](deploy-server.md)。

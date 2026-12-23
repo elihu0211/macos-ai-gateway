@@ -25,15 +25,30 @@ class Orientation:
         self.session = cpu_session(folder / "inference.onnx", threads)
         self.detector, self.confidence = detector, confidence
 
-    def page_turn(self, image: np.ndarray) -> int:
-        """Degrees to turn an RGB page counterclockwise so that it stands upright; 0 when unsure."""
+    def scores(self, image: np.ndarray) -> np.ndarray:
+        """How likely each of PAGE_ANGLES is. The classifier sees a square from the middle of the image."""
         height, width = image.shape[:2]
         scale = 256 / min(height, width)
         small = cv2.resize(image, (max(224, round(width * scale)), max(224, round(height * scale))),
                            interpolation=cv2.INTER_AREA)
         top, left = (small.shape[0] - 224) // 2, (small.shape[1] - 224) // 2
         pixels = (small[top:top + 224, left:left + 224].astype(np.float32) / 255 - MEAN) / STD
-        scores = infer(self.session, {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]})[0][0]
+        return infer(self.session, {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]})[0][0]
+
+    def page_turn(self, image: np.ndarray) -> int:
+        """Degrees to turn an RGB page counterclockwise so that it stands upright; 0 when unsure.
+
+        On a large sheet with a small slip on it the middle is mostly empty paper, and the classifier cannot tell. It
+        is then asked once more, about the part of the page that has text."""
+        scores = self.scores(image)
+        if scores.max() < self.confidence:
+            lines = self.detector(image)
+            if len(lines) < PAGE_LINES:
+                return 0
+            points = np.concatenate(lines)
+            left, top = np.maximum(points.min(0), 0).astype(int)
+            right, bottom = np.ceil(points.max(0)).astype(int)
+            scores = self.scores(image[top:bottom + 1, left:right + 1])
         best = int(scores.argmax())
         turn = PAGE_ANGLES[best] if scores[best] >= self.confidence else 0
         if turn and len(self.detector(np.ascontiguousarray(np.rot90(image, turn // 90)))) < PAGE_LINES:
