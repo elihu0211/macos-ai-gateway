@@ -1,10 +1,12 @@
 """Tests for lib/aigw/queueing.py. Standard library only: python3 -m unittest discover -s tests"""
 import asyncio
+import functools
 import os
 import pathlib
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import unittest
@@ -59,6 +61,33 @@ def reject(_):
 
 def lose_a_helper(_):
     raise WorkerFailed("a process the job started was ended")
+
+
+def nap(seconds):
+    time.sleep(seconds)
+    return os.getpid()
+
+
+def load(folder, failing):
+    """A preload that fails when it is one of the `failing` ones, counted from 0 over all processes."""
+    number = 0
+    while True:
+        try:
+            os.close(os.open(os.path.join(folder, str(number)), os.O_CREAT | os.O_EXCL))
+            break
+        except FileExistsError:
+            number += 1
+    if number in failing:
+        raise RuntimeError("cannot load the model")
+
+
+def load_alone(folder, failing):
+    """`load`, which also fails while another process is loading."""
+    load(folder, failing)
+    busy = os.path.join(folder, "busy")
+    os.close(os.open(busy, os.O_CREAT | os.O_EXCL))
+    time.sleep(0.5)
+    os.remove(busy)
 
 
 class LaneTest(unittest.IsolatedAsyncioTestCase):
@@ -300,6 +329,96 @@ class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Abandoned):
             await pool.run(sleep, 30, wanted=gone)
         self.assertLess(time.perf_counter() - started, 5)
+
+
+class FailedLoadTest(unittest.IsolatedAsyncioTestCase):
+    """What the pool does when a process cannot load what it needs, such as a model it warms up."""
+
+    async def pool(self, failing, size=1, delays=(0.1, 0.1), preload=load):
+        patcher = mock.patch.object(queueing, "RELOAD_AFTER", delays)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        pool = WorkerPool(size, functools.partial(preload, folder.name, failing), timeout=20)
+        self.addAsyncCleanup(pool.close)
+        return pool
+
+    def loads(self):
+        return len(os.listdir(self.folder))
+
+    async def settled(self, pool):
+        """Wait until the pool has nothing left to try -> the state of each process."""
+        async with asyncio.timeout(30):
+            while pool.reloads:
+                await asyncio.sleep(0.05)
+        return [process.state for process in pool.processes]
+
+    async def test_processes_that_fail_to_load_together_are_started_again(self):
+        with self.assertLogs("uvicorn.error", "WARNING") as log:
+            pool = await self.pool(range(3), size=3)
+            self.assertEqual(await self.settled(pool), ["ready"] * 3)
+        self.assertEqual(self.loads(), 6)
+        self.assertIn("worker failed to start: cannot load the model", "".join(log.output))
+
+    async def test_they_are_started_again_one_at_a_time(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool = await self.pool(range(3), size=3, delays=(0,), preload=load_alone)
+            self.assertEqual(await self.settled(pool), ["ready"] * 3)
+
+    async def test_after_the_last_try_it_is_failed_and_still_takes_jobs(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool = await self.pool(range(99))
+            self.assertEqual(await self.settled(pool), ["failed"])
+        await asyncio.sleep(0.5)
+        self.assertEqual((pool.state(), self.loads()), ("failed", 3))
+        self.assertEqual(await pool.run(sleep, 0.1), 0.1)
+        self.assertEqual(pool.state(), "ready")
+
+    async def one_failed_one_ready(self, delay):
+        """Two processes of which one could not load -> the pool, and the number of the process that could."""
+        pool = await self.pool(range(1), size=2, delays=(delay,))
+        async with asyncio.timeout(30):
+            while sorted(process.state for process in pool.processes) != ["failed", "ready"]:
+                await asyncio.sleep(0.05)
+        ready = next(process for process in pool.processes if process.state == "ready")
+        return pool, next(iter(ready._children()))
+
+    async def test_one_that_is_to_be_started_again_leaves_jobs_to_one_that_can_serve(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool, ready = await self.one_failed_one_ready(60)
+            self.assertEqual(await asyncio.gather(*(pool.run(nap, 0.1) for _ in range(4))), [ready] * 4)
+
+    async def test_once_started_again_it_takes_from_the_jobs_that_are_waiting(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool, ready = await self.one_failed_one_ready(2)
+            served = await asyncio.gather(*(pool.run(nap, 0.3) for _ in range(20)))
+        self.assertEqual((served[0], len(set(served))), (ready, 2))
+
+    async def test_a_job_does_not_wait_for_the_next_try_when_no_process_can_serve(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool = await self.pool(range(2), size=2, delays=(60,))
+            async with asyncio.timeout(20):
+                while pool.state() != "failed":
+                    await asyncio.sleep(0.05)
+                await pool.run(sleep, 0.1)
+        self.assertEqual((pool.state(), self.loads()), ("ready", 2))
+
+    async def test_a_process_is_not_started_again_under_its_job(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool = await self.pool(range(1), delays=(0,))
+            self.assertEqual(await pool.run(sleep, 1), 1)  # it waits behind the load that fails
+            # the job succeeded, which does not show that what failed to load works: a new process is still started
+            self.assertEqual((await self.settled(pool), self.loads()), (["ready"], 2))
+
+    async def test_a_replacement_that_fails_to_load_is_started_again_too(self):
+        with self.assertLogs("uvicorn.error", "WARNING"):
+            pool = await self.pool({1})
+            self.assertEqual(await self.settled(pool), ["ready"])
+            with self.assertRaises(WorkerFailed):
+                await pool.run(crash, None)
+            self.assertEqual((await self.settled(pool), self.loads()), (["ready"], 3))
 
 
 if __name__ == "__main__":

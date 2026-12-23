@@ -344,3 +344,5 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
 | `seconds` | 單一工作的移動平均耗時 |
 | `bodies` | 為請求內文預留的記憶體、占用它的請求數，以及啟動以來退回的數量 |
 | `merged_jobs` | 爭議行併進同一次解碼的請求數 |
+
+工作程序啟動時載入模型失敗，服務 5 秒後換一個新程序再試，再失敗就隔 30 秒試最後一次；同一組一次只換一個。一組裡沒有任何程序是 `ready` 或 `loading` 時，那一組才是 `failed`、`/health` 回 503：可能是正在等下一次重試，也可能是次數用完了。等待重試的程序，在同一組還有別的程序是 `ready` 或 `loading` 時不接工作；整組都失敗時請求照樣送給它們，成功一次就回到 `ready`。次數用完的程序照常接工作。去識別化服務的 `workers` 也一樣。
