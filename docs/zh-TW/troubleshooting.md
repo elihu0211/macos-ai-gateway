@@ -15,7 +15,7 @@
 | `error: database litellm exists but the Keychain has no LITELLM_SALT_KEY` | 換了帳號或刪過項目 | 照[換一台機器](operations.md#換一台機器)放回原值 |
 | 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
 | `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
-| 下載權重回 401 或 403，或出現 `SikaDeer-Flash-OCR was not downloaded` | 模型頁還沒同意條款，或 token 不能讀 gated repo | 照[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)同意條款、重建 token，再下載一次 |
+| 下載權重回 401 或 403，或出現 `… was not downloaded, and the OCR service needs it` | 模型頁還沒同意條款，或 token 不能讀 gated repo | 照[部署第 5 步](deploy-server.md#5-取得模型授權)同意條款、重建 token，再跑一次 `services/ocr/fetch.sh` |
 | 手動用 `pg_ctl` 啟動 PostgreSQL 失敗：`postmaster became multithreaded during startup` | 沒有有效的 locale | 用 `brew services start postgresql@18`（它會設 `LC_ALL`），或啟動前自己設 `LC_ALL` |
 | 在管理介面加模型出現 `Set 'STORE_MODEL_IN_DB='True'`，或以前加的模型不見了 | 模型只從 `gateway/config.yaml` 載入 | 不要照訊息設環境變數；[在開發端改這個檔案](operations.md#改設定)，再更新伺服器 |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
@@ -59,7 +59,7 @@
 | 管理介面 **Logs** 頁看不到失敗請求的錯誤文字 | 刻意不存進資料庫 | 用請求的時間在 `gateway.log` 裡找 |
 | 429 `queue full` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
 | 503 `Worker at capacity` | 閘道手上已有 `GATEWAY_MAX_REQUESTS` 件請求；還在上傳的呼叫端看到的可能是斷線 | 呼叫端降併發；記憶體夠就調高[這個設定](configuration.md#閘道與存取) |
-| 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | PP-OCRv6、版面與表格、Flash 跑 `services/ocr/fetch.sh`，完整版做[部署第 6 步](deploy-server.md#6-下載-sikadeer-權重)，再重啟 |
+| 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | 跑 `services/ocr/fetch.sh`，再重啟 |
 | 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_DUAL_WORKERS`、`OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | 工作超過 `OCR_JOB_TIMEOUT` | 找出呼叫端是哪一頁造成；確屬正常就調高逾時 |
 | 503 `worker process took too much memory and was restarted` | 那一頁需要的記憶體超過[每個程序的上限](configuration.md#ocr-服務)；很小的檔案也能做成展開後有好幾 GB | 找出呼叫端是哪一頁造成。日誌的 `worker process takes … MB` 有用量：確屬正常就調高上限；每一頁都失敗也要調高，因為模型也算在內 |

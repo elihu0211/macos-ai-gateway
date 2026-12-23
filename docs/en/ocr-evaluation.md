@@ -96,7 +96,7 @@ The price is 2 to 4 percentage points more lines to review.
 
 ## Writing under a red stamp
 
-Synthetic registration forms: names in handwriting fonts under randomly placed round approval stamps, date stamps and square seals, with faint and opaque stamps, photos in uneven light, blue pen, pink paper, forms printed in red and stamps over print. The same 79 pages were read before and after [taking stamps off](ocr-models.md#writing-under-a-red-stamp) (M5 Max, 2026-12-23). A cell is right only when its whole text is; "no mark" is a wrong value with no call for a review.
+Synthetic registration forms: names in handwriting fonts under randomly placed round approval stamps, date stamps and square seals, with faint and opaque stamps, photos in uneven light, blue pen, pink paper, forms printed in red and stamps over print. The same 79 pages were read before and after [taking stamps off](ocr-models.md#writing-under-a-stamp) (M5 Max, 2026-12-23). A cell is right only when its whole text is; "no mark" is a wrong value with no call for a review.
 
 | Field values (cells) | Measure | `pp-ocr` before → after | `hybrid-ocr` before → after |
 | :--- | :--- | ---: | ---: |

@@ -126,7 +126,7 @@ When GitHub is short of macOS machines, a job that got none within 15 minutes is
 gh run rerun <run-id> --failed
 ```
 
-CI holds no secret, so the two gated SikaDeer models are left out: verify `hybrid-ocr` and `sikadeer-ocr` on your own machine. CodeQL also scans the code and the workflows, and Dependabot opens weekly pull requests for dependencies and Actions (a release has to be a week old).
+CI holds no secret, so it leaves out the two gated SikaDeer models with `SKIP_GATED_MODELS=1` (a switch for CI only): verify `hybrid-ocr` and `sikadeer-ocr` on your own machine. CodeQL also scans the code and the workflows, and Dependabot opens weekly pull requests for dependencies and Actions (a release has to be a week old).
 
 The server runs no self-hosted runner: on a public repository a pull request could run arbitrary code on it ([GitHub's security guidance](https://docs.github.com/en/actions/reference/security/secure-use)). The server pulls instead.
 
@@ -168,7 +168,7 @@ scripts/backup.sh && scripts/setup.sh
 
 ## Upgrade the OCR models
 
-The library versions are the two `rev` values in `services/ocr/pyproject.toml`; the revisions and hashes of PP-OCRv6 and Flash are in `services/ocr/fetch.sh`; the full model's revision is `--revision` in the [download command](deploy-server.md#6-download-the-sikadeer-weights). `barbet/` in the full weights repository contains code that runs on load, so read the diff before changing it. Then relock:
+The library versions are the two `rev` values in `services/ocr/pyproject.toml`; the revisions and hashes of every model are in `services/ocr/fetch.sh` (for the full model `full_rev` and the hash of its `SHA256SUMS`). `barbet/` in the full weights repository contains code that runs on load, so read the diff before changing it. Then relock:
 
 ```bash
 uv lock --project services/ocr

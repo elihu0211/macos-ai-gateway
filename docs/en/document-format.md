@@ -94,7 +94,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `review` | Places a person should look at |
 | `redactions` | What was painted out, see [de-identification](#de-identification) |
 | `output` | A produced file: `{media_type, data}`, `data` being a data URI; de-identification only |
-| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy`, or `ignored_<option>` for an option that had no effect. `annotation_…` also has `field` and `labels`, see [Fields of a form](api.md#fields-of-a-form); `fields_unreadable` means the output of `task=kv` could not be parsed |
+| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy`, `ignored_<option>` for an option that had no effect, or one of the [warnings of the checks](#warnings-of-the-checks). `annotation_…` also has `field` and `labels`, see [Fields of a form](api.md#fields-of-a-form); `fields_unreadable` means the output of `task=kv` could not be parsed |
 
 ### Page
 
@@ -118,7 +118,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `confidence` is 0 to 1, or `null` when the engine has none | No false precision; engines are not comparable |
 | An engine without line boxes (`sikadeer-ocr`) gives empty `lines` and `blocks`, and still `text` | No invented places |
 | `writing` is `printed`, `handwritten` or `null` | There is no classifier yet, so always `null` |
-| A field without a value is `null` or an empty array, never left out | A caller need not tell a missing field from an empty one |
+| A field without a value is `null` or an empty array, never left out; `chars` and `sheet` are the exceptions | A caller need not tell a missing field from an empty one |
 
 ### Disputes and review
 
@@ -130,7 +130,9 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | :--- | :--- |
 | `readers_disagree` | The readers differ; `alternatives` has the reading of each |
 | `low_confidence` | `pp-ocr` or `hybrid-ocr` read the line with a `confidence` below 0.5; `alternatives` is empty. [Where the limit comes from](ocr-evaluation.md#low-confidence) |
-| `under_stamp` | [A red stamp lies over the line](ocr-models.md#writing-under-a-red-stamp), however sure the reader is. With `hybrid-ocr`, `alternatives` has the reading of each reader, which may be the same; with `pp-ocr` it is empty |
+| `under_stamp` | [A stamp lies over the line](ocr-models.md#writing-under-a-stamp), however sure the reader is. With `hybrid-ocr`, `alternatives` has the reading of each reader, which may be the same; with `pp-ocr` it is empty |
+| `cut_off` | [Another sheet covers part of the line](ocr-models.md#receipts-and-notes-that-overlap): what was read is not the whole line |
+| `amounts_…`, `amount_in_words_differs`, `sheet_…` | The number on the line does not agree with another, see [warnings of the checks](#warnings-of-the-checks) |
 
 A form field with a confidence below 0.5 has `fields[].review` set to `true` as well. The confidence of `apple-vision` has another scale, so the limit does not apply to it.
 
@@ -139,15 +141,31 @@ A form field with a confidence below 0.5 has `fields[].review` set to `true` as 
 - When `review` is not empty, `text` is not confirmed content.
 - A dispute without a line (`kv`, a page whose reading did not end normally) has `line_id: null`.
 
+### Warnings of the checks
+
+With `task` set to `markdown` or `json`, `warnings` has what the [checks of amounts and dates](ocr-models.md#checks-of-amounts-and-dates) found: `{page, code, labels}`, where `labels` are the labels or the content concerned. The `review` of those lines is `true`, and `review[].reason` is the same code.
+
+| `code` | What does not agree |
+| :--- | :--- |
+| `amounts_do_not_multiply` | Quantity × unit price and the amount of the row |
+| `amounts_do_not_add_up` | The items and the total |
+| `amount_in_words_differs` | The amount in Chinese words and in figures |
+| `sheet_amounts_differ` | The amounts of sheets that overlap |
+| `sheet_dates_differ` | The dates of sheets that overlap |
+
+### Sheets that overlap
+
+Where one sheet lies on another, `lines[]`, `blocks[]` and `fields[]` also have `sheet`: 1 is the lowest, and those on it count from 2. A page without overlapping sheets does not have it. A sticky note is a block of `type: "note"`.
+
 ### The `status` of a line
 
-`lines[].status` says how the two readers compare on the line, with the values of [`lines[].status`](api.md#response) in Chat Completions. Only `hybrid-ocr` has two readers; with any other engine it is always `null`, also for a line of `pp-ocr` under a red stamp (`review` in Chat Completions).
+`lines[].status` says how the two readers compare on the line, with the values of [`lines[].status`](api.md#response) in Chat Completions. Only `hybrid-ocr` has two readers; with any other engine it is always `null`, also for a line of `pp-ocr` under a stamp (`review` in Chat Completions).
 
 | `status` | Meaning |
 | :--- | :--- |
 | `agreed` | The two readers read the same; spacing and full or half width forms do not count as a difference |
 | `resolved` | They differ and the line is settled: by score, or because the third reading is the same as PP-OCRv6's |
-| `review` | They differ and the line is not settled, or [a red stamp lies over the line](ocr-models.md#writing-under-a-red-stamp), when the two readings may be the same. The `review` of the line is always `true` |
+| `review` | They differ and the line is not settled, or [a stamp lies over the line](ocr-models.md#writing-under-a-stamp), or another sheet covers it, when the two readings may be the same. The `review` of the line is always `true` |
 
 - **Whether a person has to look is still what `review` says.** `status` does not replace it: a line with a confidence below 0.5 can be `agreed` and have `review` set to `true`.
 - **`agreed` does not mean correct.** Both readers can make the same mistake.

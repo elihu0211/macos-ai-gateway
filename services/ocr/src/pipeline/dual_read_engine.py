@@ -9,22 +9,28 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 
 from config import Config
 from pipeline import stamps
-from pipeline.arbiter import REVIEW, Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
+from pipeline.arbiter import (REVIEW, Arbitrator, apply_third_readings, covered, finalise, for_decoder,
+                              load_common_characters)
 from pipeline.chars import attach
 from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
 from pipeline.direction import set_right
-from pipeline.layout import reading_order
+from pipeline.layout import page_order
 from pipeline.orientation import Orientation
 from pipeline.preprocessor import PreparedPage, prepare
+from pipeline.regions import Regions
 from pipeline.reread import reread
 from recognizers.base import LineRead, ReadOptions
 from recognizers.ppocr_v6_reader import PPOCRv6Reader
+
+# A tall line is read as a column, from the top down, unless PP-OCRv6 is this sure of it as a line that runs up the page
+# and surer by this much than of the column. A piece this many times as long as it is wide is enough to tell
+UPWARD, UPWARD_LEAD, UPWARD_PIECE = 0.75, 0.25, 10
 
 # crops -> the decoder's text for each, "" where it has none
 ThirdReader = Callable[[list[np.ndarray]], list[str]]
@@ -33,21 +39,38 @@ ThirdReader = Callable[[list[np.ndarray]], list[str]]
 @dataclass
 class Segmented:
     page: PreparedPage
-    polygons: list[np.ndarray]
-    crops: list[np.ndarray]
-    vertical: list[bool]
-    stamped: list[stamps.Part | None]  # what a red stamp is to each line
     turn: int  # degrees the page was turned counterclockwise to stand upright
-    lifted: np.ndarray  # the page without the ink of its red stamps
+    regions: Regions  # the sheets and notes that lie on the page
+    plain: tuple[np.ndarray, np.ndarray]  # the page, and the page without what lies on it
+    lifted: tuple[np.ndarray, np.ndarray]  # the same two without the ink of the red stamps
+    polygons: list[np.ndarray] = field(default_factory=list)
+    crops: list[np.ndarray] = field(default_factory=list)
+    vertical: list[bool] = field(default_factory=list)
+    stamped: list[stamps.Part | None] = field(default_factory=list)  # what a stamp is to each line
+    upward: list[bool] = field(default_factory=list)  # lies on its side, runs up; the polygon starts at the first character
 
     def add(self, polygon: np.ndarray, part: stamps.Part | None) -> None:
-        """A line, unless nothing is written in it. Under a red stamp it is cut from the page without its ink."""
-        crop = crop_line(self.lifted if part == "over" else self.page.image, polygon)
+        """A line, unless nothing is written in it. Under a stamp it is cut from the page without the red ink."""
+        whole, lowest = self.lifted if part == "over" else self.plain
+        # a line that is cut off must not take in the edge of what covers it
+        above = self.regions and self.regions.place(polygon) != (1, None)
+        crop = crop_line(whole if above else lowest, polygon)
         if not is_blank(crop):
             self.polygons.append(polygon)
             self.crops.append(crop)
             self.vertical.append(is_vertical(crop))
             self.stamped.append(part)
+            self.upward.append(False)
+
+    def only(self, places: list[int]) -> Segmented:
+        """The same page with these lines alone."""
+        return replace(self, **{name: [getattr(self, name)[at] for at in places] for name in LINES})
+
+    def with_lines(self, other: Segmented) -> Segmented:
+        return replace(self, **{name: getattr(self, name) + getattr(other, name) for name in LINES})
+
+
+LINES = ("polygons", "crops", "vertical", "stamped", "upward")
 
 
 class DualReadEngine:
@@ -86,35 +109,64 @@ class DualReadEngine:
         return found
 
     def segment(self, image: np.ndarray) -> Segmented:
-        """RGB page -> straightened line crops; boxes with nothing written in them are dropped. The lines under a red
-        stamp are cut from the page without its ink."""
+        """RGB page -> straightened line crops; boxes with nothing written in them are dropped. The lines under a
+        stamp are cut from the page without its ink, and a line that lies on its side is turned upright here."""
         turn = self.orientation.page_turn(image) if self.orientation else 0
         page = prepare(image, self.config.preprocess, turn)
-        lifted, *found = stamps.separate(page.image, self.detector(page.image), self.detector)
-        segmented = Segmented(page, [], [], [], [], turn, lifted)
+        regions = Regions.of(page.image)
+
+        def detect(pixels: np.ndarray) -> list[np.ndarray]:
+            return regions.detect(pixels, self.detector)
+
+        lifted, *found = stamps.separate(page.image, detect(page.image), detect)
+        segmented = Segmented(page, turn, regions, (page.image, regions.lowest(page.image)), (lifted, regions.lowest(lifted)))
         for polygon, part in zip(*found):
             segmented.add(polygon, part)
+        segmented.upward = self._run_up(segmented.crops, segmented.vertical)
+        for at in np.flatnonzero(segmented.upward):
+            # its bottom left corner is the top left one of the text: every reader gets the line as it is read
+            segmented.polygons[at] = np.roll(segmented.polygons[at], 1, axis=0)
+            segmented.crops[at] = np.ascontiguousarray(np.rot90(segmented.crops[at], 3))
+            segmented.vertical[at] = False
         return segmented
 
     def _set_right(self, segmented: Segmented, reads: list[LineRead], banned: str) -> tuple[Segmented, list[LineRead], list[int]]:
         """Lines that run across the words are cut again along them. -> the lines, reader A's readings of them and
-        which of the lines before are left; the new ones follow those."""
-        turned = set_right(segmented.polygons, segmented.vertical, reads)
-        kept = [at for at in range(len(reads)) if at not in set(turned.dropped)]
-        if not turned.polygons:
+        which of the lines before are left; the new ones follow those. Every sheet and note is looked at alone, so that
+        no line is put together from two of them, and without the lines that run up the page."""
+        papers: dict[tuple[int, int | None], list[int]] = {}
+        for at, polygon in enumerate(segmented.polygons):
+            if not segmented.upward[at]:
+                papers.setdefault(segmented.regions.place(polygon), []).append(at)
+        dropped: set[int] = set()
+        new = segmented.only([])
+        for lines in papers.values():
+            turned = set_right([segmented.polygons[at] for at in lines], [segmented.vertical[at] for at in lines],
+                               [reads[at] for at in lines])
+            gone = {lines[at] for at in turned.dropped}
+            stamped = any(segmented.stamped[at] == "over" for at in gone)
+            for polygon in turned.polygons:
+                new.add(polygon, "over" if stamped else None)
+            dropped |= gone
+        kept = [at for at in range(len(reads)) if at not in dropped]
+        if not dropped:
             return segmented, reads, kept
-        stamped = any(segmented.stamped[at] == "over" for at in turned.dropped)
-        new = Segmented(segmented.page, [], [], [], [], segmented.turn, segmented.lifted)
-        for polygon in turned.polygons:
-            new.add(polygon, "over" if stamped else None)
-        again = self._read_a(new, banned)
+        return segmented.only(kept).with_lines(new), [reads[at] for at in kept] + self._read_a(new, banned), kept
 
-        def both(name: str) -> list:
-            return [getattr(segmented, name)[at] for at in kept] + getattr(new, name)
-
-        whole = Segmented(segmented.page, both("polygons"), both("crops"), both("vertical"), both("stamped"),
-                          segmented.turn, segmented.lifted)
-        return whole, [reads[at] for at in kept] + again, kept
+    def _run_up(self, crops: list[np.ndarray], vertical: list[bool]) -> list[bool]:
+        """Which tall lines are text that lies on its side and runs up the page, as on a note stuck to the margin."""
+        upward = [False] * len(crops)
+        tall = [at for at, column in enumerate(vertical) if column]
+        if not tall:
+            return upward
+        pieces = [crops[at][:UPWARD_PIECE * crops[at].shape[1]] for at in tall]
+        down = self.reader_a.read([np.rot90(piece) for piece in pieces])
+        up = self.reader_a.read([np.rot90(piece, 3) for piece in pieces])
+        for at, column, line in zip(tall, down, up):
+            sure, other = (float(np.mean(read.confidences)) if read.confidences else 0.0 for read in (line, column))
+            # one character says little, and a dot or a dash reads the same either way
+            upward[at] = sum(map(str.isalnum, line.text)) > 1 and sure >= UPWARD and sure - other >= UPWARD_LEAD
+        return upward
 
     def _read_a(self, segmented: Segmented, banned: str = "") -> list[LineRead]:
         # PP-OCRv6 reads left to right only, so a column is turned on its side
@@ -131,7 +183,28 @@ class DualReadEngine:
         line["vertical"] = segmented.vertical[index]
         if segmented.stamped[index]:
             line["stamp"] = segmented.stamped[index]
+        if segmented.upward[index]:
+            line["upward"] = True
+        if segmented.regions:
+            sheet, note = segmented.regions.place(polygon)
+            if segmented.regions.upper:
+                line["sheet"] = sheet
+            if note:
+                line["note"] = note
+            if segmented.regions.cut_off(polygon):
+                line["cut_off"] = True
         return line
+
+    @staticmethod
+    def _parts(segmented: Segmented, shape: tuple[int, ...]) -> dict[str, list[dict]]:
+        """Where the sheets on top and the notes lie on the original image; nothing for a page without them."""
+        def points(polygon: np.ndarray) -> list[list[int]]:
+            original = np.clip(segmented.page.original_points(polygon), 0, np.array([shape[1], shape[0]]))
+            return [[round(float(x)), round(float(y))] for x, y in original]
+
+        upper, notes = segmented.regions.upper, segmented.regions.notes
+        return {**({"sheets": [{"sheet": at, "polygon": points(part)} for at, part in enumerate(upper, 2)]} if upper else {}),
+                **({"notes": [{"note": at, "polygon": points(part)} for at, part in enumerate(notes, 1)]} if notes else {})}
 
     @staticmethod
     def _boxes(line: dict, reading: LineRead) -> None:
@@ -142,7 +215,7 @@ class DualReadEngine:
     @staticmethod
     def _finish(segmented: Segmented, lines: list[dict], shape: tuple[int, ...]) -> list[dict]:
         """Reading order on the straightened page, coordinates on the original image."""
-        lines = reading_order(lines)
+        lines = page_order(lines)
         limit = np.array([shape[1], shape[0]])
         for line in lines:
             if "_chars" in line:  # the line's own polygon is cut in the original coordinates when the text is final
@@ -155,7 +228,7 @@ class DualReadEngine:
         return lines
 
     def read_single(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> dict:
-        """PP-OCRv6 alone: fast, no second opinion. Only a line under a stamp is marked for a person."""
+        """PP-OCRv6 alone: fast, no second opinion. Only a line that something covers is marked for a person."""
         segmented = self.segment(image)
         segmented, reads, _ = self._set_right(segmented, self._read_a(segmented, options.banned), options.banned)
         lines = []
@@ -164,14 +237,14 @@ class DualReadEngine:
                 line = self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
                 if options.char_boxes:
                     self._boxes(line, read)
-                if line.get("stamp") == "over":
+                if covered(line):
                     line.update(status=REVIEW, marked=read.text)
                 lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
         return attach({"text": "\n".join(line["text"] for line in lines), "lines": lines,
                        "review": sum(line.get("status") == REVIEW for line in lines),
                        "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn,
-                       "model_versions": self.versions()})
+                       "model_versions": self.versions(), **self._parts(segmented, image.shape)})
 
     def first_pass(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> tuple[dict, list[np.ndarray]]:
         """Both CTC readers and arbitration. Also returns the crops of the lines that are still disputed;
@@ -210,7 +283,8 @@ class DualReadEngine:
             del line["crop"]
         result = {"lines": lines, "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn,
                   "model_versions": {**self.versions(), "sikadeer_flash": reader_b.version},
-                  "timings": {"segment": round(clock[1] - clock[0], 3), "read": round(clock[2] - clock[1], 3)}}
+                  "timings": {"segment": round(clock[1] - clock[0], 3), "read": round(clock[2] - clock[1], 3)},
+                  **self._parts(segmented, image.shape)}
         return result, crops
 
     def read(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> dict:

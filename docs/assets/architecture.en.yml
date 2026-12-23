@@ -1,4 +1,4 @@
-# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-19)
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-23)
 # Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: How a request flows
 subtitle: (everything runs natively on one Apple Silicon Mac)
@@ -26,12 +26,26 @@ bands:
     rows:
       - - {id: ocr, at: [7, 27], strong: true, text: [OCR service, bounded queues · 429 when full]}
         - {id: next, at: [37, 12], callout: true, accent: 1, text: [Your next service, one more folder]}
+  - color: yellow
+    name: Preparation
+    note: OpenCV
+    rows:
+      - - {id: turn, at: [11, 11], text: [Turn upright, "PP-LCNet, deskew"]}
+        - {id: split, at: [24, 12], text: [Separate papers, "receipts on top, notes"]}
+        - {id: ink, at: [38, 11], text: [Stamps and sideways lines, "red off, blue marked"]}
   - color: green
     name: Engines
+    note: all installed
     rows:
-      - - {id: vision, at: [1, 15], text: [Quick engines, "Apple Vision, PP-OCRv6"]}
-        - {id: dual, at: [17, 16], text: [Dual read, PP-OCRv6 + SikaDeer-Flash]}
-        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, "disputed lines, fields"]}
+      - - {id: vision, at: [1, 9], text: [Apple Vision, reads alone]}
+        - {id: dual, at: [12, 17], strong: true, text: [Read lines and arbitrate, PP-OCRv6 + SikaDeer-Flash]}
+        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, "third reading, fields"]}
+  - color: purple
+    name: Assembly
+    note: and checks
+    rows:
+      - - {id: layout, at: [12, 17], text: ["Layout, tables, fields", "PP-DocLayoutV3, SLANet_plus"]}
+        - {id: checks, at: [34, 15], text: [Amounts and dates, "rules; a mismatch is for review"]}
 edges:
   - {from: app, to: entry, label: /v1}
   - {from: entry, to: gateway}
@@ -39,5 +53,10 @@ edges:
   - {from: gateway, to: db, arrow: both}
   - {from: gateway, to: ocr, weight: thick, label: "127.0.0.1:8001"}
   - {from: ocr.bottom, to: vision.top}
-  - {from: ocr.bottom, to: dual.top}
-  - {from: ocr.bottom, to: sika.top}
+  - {from: ocr.bottom, to: turn.top}
+  - {from: turn.right, to: split.left}
+  - {from: split.right, to: ink.left}
+  - {from: ink.bottom, to: dual.top}
+  - {from: dual.right, to: sika.left, arrow: both, label: disputed}
+  - {from: dual.bottom, to: layout.top}
+  - {from: layout.right, to: checks.left}

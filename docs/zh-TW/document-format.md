@@ -94,7 +94,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `review` | 要人看的地方 |
 | `redactions` | 塗掉的地方，見[去識別化](#去識別化) |
 | `output` | 產生的檔案：`{media_type, data}`，`data` 是 data URI；只有去識別化有 |
-| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy`，或沒有作用的選項 `ignored_<選項>`。`annotation_…` 另有 `field` 與 `labels`，見[取回表單欄位](api.md#取回表單欄位)；`fields_unreadable` 表示 `task=kv` 的輸出無法解析 |
+| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy`，沒有作用的選項 `ignored_<選項>`，或[核對的警告](#核對的警告)。`annotation_…` 另有 `field` 與 `labels`，見[取回表單欄位](api.md#取回表單欄位)；`fields_unreadable` 表示 `task=kv` 的輸出無法解析 |
 
 ### 頁
 
@@ -118,7 +118,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `confidence` 是 0 到 1，引擎給不出就是 `null` | 不放假精確的數字；不同引擎不能互比 |
 | 引擎沒有行框時（`sikadeer-ocr`），`lines` 與 `blocks` 是空陣列，`text` 照給 | 不編造位置 |
 | `writing` 是 `printed`、`handwritten` 或 `null` | 目前沒有分類器，一律 `null` |
-| 沒有值的欄位給 `null` 或空陣列，不省略 | 呼叫端不用分辨缺欄位和空值 |
+| 沒有值的欄位給 `null` 或空陣列，不省略；`chars` 與 `sheet` 例外 | 呼叫端不用分辨缺欄位和空值 |
 
 ### 爭議與覆核
 
@@ -130,7 +130,9 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | :--- | :--- |
 | `readers_disagree` | 讀取器的結果不同，`alternatives` 是各自的讀法 |
 | `low_confidence` | `pp-ocr` 或 `hybrid-ocr` 對這行的 `confidence` 低於 0.5，`alternatives` 是空的。[門檻怎麼來的](ocr-evaluation.md#低信心的行) |
-| `under_stamp` | [紅章壓在這行上](ocr-models.md#紅章壓到的字)，信心值再高也要看。`hybrid-ocr` 的 `alternatives` 是各自的讀法，可能相同；`pp-ocr` 的是空的 |
+| `under_stamp` | [印章壓在這行上](ocr-models.md#印章壓到的字)，信心值再高也要看。`hybrid-ocr` 的 `alternatives` 是各自的讀法，可能相同；`pp-ocr` 的是空的 |
+| `cut_off` | [另一張紙蓋住這行的一部分](ocr-models.md#疊在一起的單據與便利貼)，讀到的不是整行 |
+| `amounts_…`、`amount_in_words_differs`、`sheet_…` | 這行的數字與別處不一致，見[核對的警告](#核對的警告) |
 
 表單欄位的信心值低於 0.5 時，`fields[].review` 也是 `true`。`apple-vision` 的信心值是另一種刻度，不套用這個門檻。
 
@@ -139,15 +141,31 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 - `review` 不是空的時，`text` 不能當成已確認的內容。
 - 沒有行的爭議（`kv`、整頁讀取沒有正常結束）用 `line_id: null`。
 
+### 核對的警告
+
+`task` 是 `markdown` 或 `json` 時，`warnings` 列出[金額與日期核對](ocr-models.md#金額與日期核對)的結果：`{page, code, labels}`，`labels` 是相關的標籤或讀到的內容。相關的行 `review` 為 `true`，`review[].reason` 是同一個代碼。
+
+| `code` | 不一致的是 |
+| :--- | :--- |
+| `amounts_do_not_multiply` | 數量 × 單價與該列金額 |
+| `amounts_do_not_add_up` | 明細加總與合計 |
+| `amount_in_words_differs` | 國字大寫與阿拉伯數字 |
+| `sheet_amounts_differ` | 疊在一起的單據之間的金額 |
+| `sheet_dates_differ` | 疊在一起的單據之間的日期 |
+
+### 疊在一起的單據
+
+頁面上有一張壓著另一張時，`lines[]`、`blocks[]`、`fields[]` 另有 `sheet`：1 是最下面那張，上面的從 2 起。沒有疊放的頁面不給這個欄位。便利貼是 `type: "note"` 的區塊。
+
 ### 行的 `status`
 
-`lines[].status` 說兩個讀取器對這一行的關係，值與 Chat Completions 的 [`lines[].status`](api.md#回應) 相同。只有 `hybrid-ocr` 有兩個讀取器，其他引擎一律是 `null`，`pp-ocr` 被紅章壓到的行也是（在 Chat Completions 是 `review`）。
+`lines[].status` 說兩個讀取器對這一行的關係，值與 Chat Completions 的 [`lines[].status`](api.md#回應) 相同。只有 `hybrid-ocr` 有兩個讀取器，其他引擎一律是 `null`，`pp-ocr` 被印章壓到的行也是（在 Chat Completions 是 `review`）。
 
 | `status` | 意思 |
 | :--- | :--- |
 | `agreed` | 兩個讀取器讀得相同；空白與全形半形的差異不算不同 |
 | `resolved` | 讀得不同，已經定案：靠比分，或第三讀與 PP-OCRv6 相同 |
-| `review` | 讀得不同，沒有定案；或[紅章壓在這行上](ocr-models.md#紅章壓到的字)，這時兩讀可能相同。該行的 `review` 一定是 `true` |
+| `review` | 讀得不同，沒有定案；或[印章壓在這行上](ocr-models.md#印章壓到的字)，或另一張紙蓋住它，這時兩讀可能相同。該行的 `review` 一定是 `true` |
 
 - **要不要人看，仍以 `review` 為準。** `status` 不取代它：信心值低於 0.5 的行可以是 `agreed`，而 `review` 是 `true`。
 - **`agreed` 不等於正確。** 兩個讀取器可能讀成同一個錯字。

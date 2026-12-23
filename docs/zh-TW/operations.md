@@ -237,7 +237,7 @@ scripts/service.sh install
 read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-3. 執行 `scripts/setup.sh`，複製舊機器的備份檔、`models/` 與 `settings.env`。
+3. 複製舊機器的備份檔、`models/` 與 `settings.env`，再執行 `scripts/setup.sh`；有 `models/` 就不用重新下載。
 4. 照[還原資料庫](#還原資料庫)匯入。虛擬金鑰、使用者與用量隨資料庫帶過去；`admin` 密碼是新機器產生的。
 
 有用 Cloudflare Tunnel 時，主機名與 Tunnel 都可以沿用，呼叫端不用改：

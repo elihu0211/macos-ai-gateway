@@ -153,14 +153,14 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 
 | `code` | 意義 |
 | :--- | :--- |
-| `annotation_review` | 有值，但辨識器彼此不同意、信心值低於 0.5，或[被紅章壓到](ocr-models.md#紅章壓到的字)，要由人核對 |
+| `annotation_review` | 有值，但辨識器彼此不同意、信心值低於 0.5，[被印章壓到](ocr-models.md#印章壓到的字)，或[和別的金額對不上](document-format.md#核對的警告)，要由人核對 |
 | `annotation_label` | 頁面上的標籤和要求的不完全相同，實際用的在 `labels` |
 | `annotation_missing` | 頁面上沒有這個標籤 |
 | `annotation_ambiguous` | 有好幾個欄位都符合而且內容不同，列在 `labels` |
 | `annotation_type` | 有內容，但不是要求的數字或 `enum` 裡的值 |
 | `annotation_repeated` | 沒列屬性時，同一標籤又出現一次；全部的值在 `pages[].fields` |
 
-用 `hybrid-ocr`：兩個辨識器互相核對，不一致就有 `annotation_review`。`pp-ocr` 較快但只讀一次，只有信心值低於 0.5 或被紅章壓到的欄位會有提示，其他讀錯而信心值高的不會。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
+用 `hybrid-ocr`：兩個辨識器互相核對，不一致就有 `annotation_review`。`pp-ocr` 較快但只讀一次，只有信心值低於 0.5 或被印章壓到的欄位會有提示，其他讀錯而信心值高的不會。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
 
 ### 用 Mistral 的 SDK
 
@@ -243,20 +243,24 @@ for page in reply.pages:
 | `lines[].text`、`confidence`、`bbox` | 單行文字、信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
 | `lines[].polygon`、`vertical` | 四點多邊形、是否直書 | `pp-ocr`、`hybrid-ocr` |
 | `lines[].chars` | 有 `char_boxes` 時：該行每個字一筆 `{text, confidence, polygon}`，依閱讀順序，座標是原圖的。`chars` 與該行最終的 `text` 逐字對應，不論文字來自哪個讀取器。位置由 PP-OCRv6 讀法中各字的位置沿行的多邊形切出：仲裁換掉的字取被換掉那個字的位置，PP-OCRv6 漏掉的字與相鄰的字平分那一段（其 `confidence` 是該行的） | `pp-ocr`、`hybrid-ocr` |
-| `lines[].marked`、`status`、`agreement` | 覆核標記、`agreed`／`resolved`／`review`、兩讀一致度 | `hybrid-ocr`；`pp-ocr` 只有被紅章壓到的行有 `marked` 與 `status: review` |
-| `lines[].stamp` | `over`：[紅章壓在這行上](ocr-models.md#紅章壓到的字)，`status` 一律是 `review`；`text`：這行是那個章自己的字。其他行沒有這個欄位 | `pp-ocr`、`hybrid-ocr` |
+| `lines[].marked`、`status`、`agreement` | 覆核標記、`agreed`／`resolved`／`review`、兩讀一致度 | `hybrid-ocr`；`pp-ocr` 只有被印章壓到、或被另一張紙蓋住的行有 `marked` 與 `status: review` |
+| `lines[].stamp` | `over`：[印章壓在這行上](ocr-models.md#印章壓到的字)，`status` 一律是 `review`；`text`：這行是那個章自己的字。其他行沒有這個欄位 | `pp-ocr`、`hybrid-ocr` |
+| `lines[].sheet`、`cut_off`、`note`、`upward` | [疊在一起的單據](ocr-models.md#疊在一起的單據與便利貼)中的第幾張（1 是最下面）、`true` 表示另一張紙蓋住這行的一部分（`status` 一律是 `review`）、第幾張便利貼、`true` 表示[由下往上的行](ocr-models.md#側躺的行)。不適用的行沒有這些欄位 | `pp-ocr`、`hybrid-ocr` |
+| `lines[].contradicted` | 這行的數字與別處不一致，值是[核對的代碼](document-format.md#核對的警告) | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
+| `sheets`、`notes` | 壓在上面的單據與便利貼的位置：`{sheet, polygon}`、`{note, polygon}`；沒有就沒有這個欄位 | `pp-ocr`、`hybrid-ocr` |
+| `warnings` | 核對出的不一致：`{code, labels}`；沒有就沒有這個欄位 | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
 | `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），送第三讀的行另有 `sikadeer_decoder` | `hybrid-ocr` |
 | `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
 | `review`、`escalated` | 仍需覆核的行數、送解碼器的行數 | `hybrid-ocr`；`pp-ocr` 只有 `review` |
 | `decoder` | 爭議行怎麼處理：`used`、`not-needed`（沒有要送第三讀的行）、`off`、`absent`、`busy`（完整版佇列滿，爭議行保留標記）、`failed` | `hybrid-ocr` |
 | `skew_degrees`、`rotation` | 前處理校正的傾斜角度；整頁轉正時逆時針轉了幾度（0、90、180、270）；`kv` 的 `bbox` 相對於轉正後的頁面 | `rotation`：`apple-vision` 以外全部 |
-| `regions` | 版面區塊，依閱讀順序：`type`（`doc_title`、`paragraph_title`、`text`、`table`、`seal`、`image` 等）、`bbox`、`text`，表格另有 `html` | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
+| `regions` | 版面區塊，依閱讀順序：`type`（`doc_title`、`paragraph_title`、`text`、`table`、`seal`、`image`，便利貼是 `note` 等）、`bbox`、`text`，表格另有 `html` | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
 | `fields` | 表單欄位：`key`、`value`、`confidence`、`bbox`、`review`，規則見[取回表單欄位](#取回表單欄位) | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
 | `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`repaired` 代表拿掉了不完整的欄位，`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與 `kv` |
 
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
-`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：爭議寫成 `⟦PP-OCRv6|Flash⟧`。解碼器與 PP-OCRv6 讀得相同時該行定案、去掉標記；讀得不同時標記不變，它的讀法在 `readings.sikadeer_decoder`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。被紅章壓到的行在文字裡也不一定有標記，要看 `lines[].status`。
+`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：爭議寫成 `⟦PP-OCRv6|Flash⟧`。解碼器與 PP-OCRv6 讀得相同時該行定案、去掉標記；讀得不同時標記不變，它的讀法在 `readings.sikadeer_decoder`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。被印章壓到、或被另一張紙蓋住的行在文字裡也不一定有標記，要看 `lines[].status`。
 
 ### 範例
 
@@ -318,7 +322,7 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
 
 整頁由完整版讀的請求（`sikadeer-ocr`、`kv` 等）只有 `sikadeer_full` 與 `orientation`。
 
-- `sha256:` 之後是權重檔 SHA-256 的前 12 碼，服務載入模型時算的。[`fetch.sh`](../../services/ocr/fetch.sh) 下載的檔案，對得上腳本裡寫的雜湊；更早的版本用 `git log -S 9c09abf0957f -- services/ocr/fetch.sh` 這樣找。完整版是手動下載的，用 `shasum -a 256 models/sikadeer-ocr/model.safetensors` 對照。
+- `sha256:` 之後是權重檔 SHA-256 的前 12 碼，服務載入模型時算的。[`fetch.sh`](../../services/ocr/fetch.sh) 下載的檔案，對得上腳本裡寫的雜湊；更早的版本用 `git log -S 9c09abf0957f -- services/ocr/fetch.sh` 這樣找。完整版的雜湊在它自己的 `models/sikadeer-ocr/SHA256SUMS`，腳本固定的是這個檔案的雜湊。
 - 換成自己微調的權重時，回的是那個檔案自己的雜湊，不會顯示成官方版本。
 - `apple_vision` 沒有可下載的權重，值是 macOS 版本與 Vision 的 revision。
 - `null` 代表用了這個模型但查不出版本。

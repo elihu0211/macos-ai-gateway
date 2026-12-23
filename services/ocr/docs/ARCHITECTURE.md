@@ -38,6 +38,8 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 | 第三讀附和任一讀法就定案，都不同時採用第三讀 | 只有與 PP-OCRv6 相同才定案，第三讀的文字不進結果 | 只附和 Flash 時六成的行有錯；都不同時，第三讀離標準答案比雙讀結果更遠（[實測](../../../docs/zh-TW/ocr-evaluation.md#第三讀只用來確認-pp-ocrv6)） |
 | 兩讀都用高度 48 px | PP-OCRv6 固定 48；Flash 保留裁切原高（`b_height: 0`） | 壓到 48 時出現免覆核卻讀錯的行 |
 | 自適應二值化與去噪 | 有實作，預設關閉 | 見下表 |
+| 一頁當成一張紙，只有正的與直書的行 | 先分開疊放的單據與便利貼，由下往上的側躺行轉正 | 真實單據常疊著掃、貼便利貼；原本兩張的字會接成一行，側躺字讀成亂碼 |
+| 只辨識，不看內容對不對 | 用規則核對金額與日期，不一致就待覆核 | 兩讀可能讀成同一個錯字，算式與大寫金額是獨立的第三個依據；只警告、不改值 |
 
 前處理各步驟的平均 CER（%，整頁、混排、手寫與字型圖，雙讀）：
 
@@ -61,7 +63,7 @@ flowchart TB
   IMG["影像"]
   subgraph prep["前處理"]
     direction LR
-    O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> D["detector.py<br/>找行框、透視拉正"] --> S["stamps.py<br/>去掉壓在字上的紅章"]
+    O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> G["regions.py<br/>分開單據與便利貼"] --> D["detector.py<br/>各區找行框、透視拉正"] --> S["stamps.py<br/>去掉壓在字上的紅章，藍章下的行標出"] --> UP["dual_read_engine.py<br/>側躺行轉正"]
   end
   subgraph read["逐行雙讀：CTC、不生成文字"]
     direction LR
@@ -70,7 +72,8 @@ flowchart TB
   end
   T["完整版解碼器（GPU）<br/>只看這行裁圖"]
   OUT["文字與覆核標記<br/>每行框、信心度、讀法"]
-  ST["structure.py<br/>版面與表格 → markdown、json"]
+  ST["structure.py<br/>逐張單據組合版面與表格"]
+  CK["checks.py<br/>核對金額與日期"]
   FULL["完整版（GPU）<br/>轉正後讀整頁"]
   IMG -->|"pp-ocr、hybrid-ocr"| prep
   IMG -->|"kv、sikadeer-ocr"| FULL
@@ -79,11 +82,12 @@ flowchart TB
   read -->|"中文爭議行"| T
   T --> OUT
   OUT -->|"markdown、json"| ST
+  ST --> CK
   style prep fill:transparent,stroke:#64748b,stroke-width:1.5px
   style read fill:transparent,stroke:#3b82f6,stroke-width:1.5px
 ```
 
-整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；去噪與二值化有實作、預設關閉。有紅章壓在行上時，去掉章後再偵測一次，只換掉被壓到的行（[做法與實測](../../../docs/zh-TW/ocr-models.md#紅章壓到的字)）。行距窄到框縱橫黏成一片時，把頁面壓窄再偵測一次，只換掉那一片；`direction.py` 再把讀到的字照橫、直各接一次，用 macOS 內建的斷詞看哪個方向成詞，方向錯的行重新裁、重新讀（[做法與實測](../../../docs/zh-TW/ocr-evaluation.md#行距很窄的頁面)）。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。
+整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；分類模型沒把握時，改看有文字的範圍再問一次。壓在上面的單據與便利貼先分開，各區分開偵測，一行字不會跨過兩張紙。去噪與二值化有實作、預設關閉。有紅章壓在行上時，去掉章後再偵測一次，只換掉被壓到的行；藍章不去掉，章下的行仍標出（[做法與實測](../../../docs/zh-TW/ocr-models.md#印章壓到的字)）。行距窄到框縱橫黏成一片時，把頁面壓窄再偵測一次，只換掉那一片；`direction.py` 再把讀到的字照橫、直各接一次，用 macOS 內建的斷詞看哪個方向成詞，方向錯的行重新裁、重新讀；每張單據與便利貼各自判斷，側躺行不參與（[做法與實測](../../../docs/zh-TW/ocr-evaluation.md#行距很窄的頁面)）。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。前處理與核對沒有開關，也不用語言模型。
 
 ### 服務行程
 
@@ -237,13 +241,17 @@ services/ocr/
 │   ├── pipeline/
 │   │   ├── orientation.py       整頁方向
 │   │   ├── preprocessor.py      轉正、解析度、去噪、傾斜、二值化；座標可換回原圖
+│   │   ├── regions.py           把頁面分成單據與便利貼，各區分開偵測
+│   │   ├── sheets.py            找出壓在別張上面的單據
+│   │   ├── notes.py             找出便利貼
 │   │   ├── detector.py          偵測、透視拉正、空白過濾、超寬切段
-│   │   ├── stamps.py            找出壓在深色字上的紅章、去掉它的墨、換掉被壓到的行
+│   │   ├── stamps.py            找出壓在深色字上的紅章與藍章；紅章去掉墨並換掉被壓到的行，藍章下的行標出
 │   │   ├── reread.py            章下沒把握的行換個寬度再讀，取多數
 │   │   ├── direction.py         行距和字距差不多時，用詞決定橫排或直排
-│   │   ├── layout.py            閱讀順序
+│   │   ├── layout.py            閱讀順序：逐張單據，便利貼最後
 │   │   ├── structure.py         版面區塊、表格格子、Markdown
 │   │   ├── form_fields.py       表單欄位：表格的標籤與右邊那格、「標籤：內容」的行
+│   │   ├── checks.py            核對金額與日期（只用標準函式庫）
 │   │   ├── arbiter.py           對齊、比分、第三讀（只用標準函式庫）
 │   │   └── dual_read_engine.py  主控管線
 │   ├── recognizers/

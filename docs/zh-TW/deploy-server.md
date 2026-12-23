@@ -2,7 +2,7 @@
 
 [English](../en/deploy-server.md) · **繁體中文**
 
-把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路、Hugging Face 帳號（只用 `apple-vision`、`pp-ocr` 可跳過步驟 6），磁碟建議留 10 GB 以上（權重約 3 GB，另有 Python 環境與資料庫備份）。原理見[架構](architecture.md)（[記憶體用量](architecture.md#記憶體按峰值配)也在那裡），出錯看[故障排除](troubleshooting.md)。
+把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路、Hugging Face 帳號，磁碟建議留 10 GB 以上（權重約 3 GB，另有 Python 環境與資料庫備份）。原理見[架構](architecture.md)（[記憶體用量](architecture.md#記憶體按峰值配)也在那裡），出錯看[故障排除](troubleshooting.md)。
 
 指令在 zsh（macOS 預設）執行。除了步驟 1、2，都能透過 SSH 做。
 
@@ -75,7 +75,15 @@ read -rs "PW?再輸入一次同樣的密碼: " && echo && printf '*:*:*:%s:%s\n'
 sed -i '' -E 's/trust$/scram-sha-256/' /opt/homebrew/var/postgresql@18/pg_hba.conf && brew services restart postgresql@18
 ```
 
-## 5. 取得程式並建置
+## 5. 取得模型授權
+
+兩個 SikaDeer 模型都是必裝的，要先登入 Hugging Face，在模型頁同意條款（自動核准）：[sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr)（`hybrid-ocr` 的第二個讀取器）與 [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr)（爭議行第三讀、`sikadeer-ocr` 與結構化任務）。建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
+
+```bash
+read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
+```
+
+## 6. 取得程式並建置
 
 ```bash
 git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
@@ -87,39 +95,15 @@ git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-它依 lockfile 安裝、建立四筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.` 可重跑，既有金鑰與資料不會被換掉。
+它依 lockfile 安裝、下載全部模型（約 3 GB）並核對雜湊、建立四筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.` 可重跑，既有金鑰與資料不會被換掉，已有的模型不會重抓。
+
+**少任何一個模型就會停下**，並印出要到哪一頁同意條款；處理好再跑一次。另一台已下載過的機器可以先把 `models/` 複製過來。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
 
 **立刻把 salt key 存進密碼管理器。** 弄丟它，資料庫裡加密的憑證就解不開：
 
 ```bash
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 ```
-
-## 6. 下載 SikaDeer 權重
-
-PP-OCRv6 在步驟 5 的 `setup.sh` 已下載。兩個 SikaDeer 模型要先在模型頁同意條款（自動核准）：[sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr)（`hybrid-ocr` 必需）與 [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr)（爭議行第三讀與 `sikadeer-ocr`、結構化任務）。建一把只勾「Read contents of gated repos you can access」的 fine-grained token，存進 Keychain（貼上後按 Enter，畫面不顯示）：
-
-```bash
-read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
-```
-
-Flash（約 130 MB）由腳本下載並核對雜湊：
-
-```bash
-cd ~/macos-ai-gateway && services/ocr/fetch.sh
-```
-
-完整版約 2.5 GB。固定 `--revision` 不要拿掉：權重倉庫的 `barbet/` 是載入時會執行的 Python 程式碼。
-
-```bash
-cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run --project services/ocr hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
-```
-
-```bash
-cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
-```
-
-每一行都要是 `OK`。另一台已下載過的機器可直接複製 `models/sikadeer-ocr`。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
 
 ## 7. 裝成常駐服務
 
