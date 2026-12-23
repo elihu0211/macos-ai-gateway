@@ -5,6 +5,11 @@
     port-gpu-det  this branch: one inference process holds all GPU sessions, the detector's included
     port-cpu-det  this branch: the inference process reads the lines, every worker detects on its CPU
 
+Only when --setups names them:
+
+    cpu-x2        cpu with twice as many fast processes, what the GPU has to beat on a Mac with cores to spare
+    port-gpu-det-threads, port-cpu-det-threads   the same with a thread for each session in the inference process
+
 Each setup gets its own service on a loopback port of its own, its own CoreML cache and documents folder under
 --work, and reads the installed models without writing to them. The full SikaDeer-OCR is never loaded. Phases:
 
@@ -12,6 +17,7 @@ Each setup gets its own service on a loopback port of its own, its own CoreML ca
     memory   peak memory of the whole service while it reads every test page, and how well it read them
     timing   services/ocr/bench.py, --rounds times, in alternating order; only counts on an idle Mac
     flash    hybrid-ocr with SikaDeer-Flash loaded, when --models has it
+    soak     the test pages again and again for --soak-minutes: does the memory level off? (not for cpu)
 
 Steps that are done are kept: run the same command again to fill in what failed or was taken on a busy Mac.
 
@@ -49,7 +55,7 @@ from report import render
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PAGE_SHAPES = [[1024, 1024], [2048, 1536], [1536, 2048]]
-PHASES = ("prepare", "memory", "timing", "flash")
+PHASES = ("prepare", "memory", "timing", "flash", "soak")
 SETTINGS_FILE = Path.home() / "Library/Application Support/macos-ai-gateway/settings.env"
 
 
@@ -59,15 +65,20 @@ class Setup:
     coreml: bool
     inference: bool
     det_shapes: list[list[int]] | None = None  # None: what the tree ships with
-    halve: bool = False  # half as many fast processes, as main's documentation says for its GPU option
+    times: float = 1  # fast processes, times what the service decides; main's documentation says half for its GPU option
+    parallel: bool = False  # a thread for each session in the inference process
 
 
 SETUPS = {
     "cpu": Setup("main", False, False),
-    "main-gpu": Setup("main", True, False, halve=True),
+    "main-gpu": Setup("main", True, False, times=0.5),
     "port-gpu-det": Setup("port", True, True, PAGE_SHAPES),
     "port-cpu-det": Setup("port", True, True, []),
+    "cpu-x2": Setup("main", False, False, times=2),
+    "port-gpu-det-threads": Setup("port", True, True, PAGE_SHAPES, parallel=True),
+    "port-cpu-det-threads": Setup("port", True, True, [], parallel=True),
 }
+STANDARD = ("cpu", "main-gpu", "port-gpu-det", "port-cpu-det")
 
 
 class Failed(Exception):
@@ -146,7 +157,7 @@ def plan(setups: list[str], phases: list[str], rounds: int, flash: bool) -> list
             for number in range(1, rounds + 1):
                 steps += [(phase, name, number) for name in (setups if number % 2 else setups[::-1])]
         else:
-            steps += [(phase, name, 0) for name in setups if phase != "prepare" or SETUPS[name].coreml]
+            steps += [(phase, name, 0) for name in setups if phase not in ("prepare", "soak") or SETUPS[name].coreml]
     return steps
 
 
@@ -283,10 +294,11 @@ class Run:
         setup = SETUPS[name]
         return {"code": self.port_rev if setup.tree == "port" else self.main_rev,
                 "setup": dataclasses.asdict(setup), "fast": self.workers(setup), "dual": self.dual,
-                "limit": self.args.limit, "requests": self.args.requests if phase == "timing" else None}
+                "limit": self.args.limit, "requests": self.args.requests if phase == "timing" else None,
+                "minutes": self.args.soak_minutes if phase == "soak" else None}
 
     def workers(self, setup: Setup) -> int:
-        return max(1, self.fast // 2) if setup.halve else self.fast
+        return max(1, int(self.fast * setup.times))
 
     def environment(self, name: str, flash: bool) -> dict[str, str]:
         """Only what is named here: nothing of the caller's OCR_ settings reaches the test service."""
@@ -296,6 +308,8 @@ class Run:
         overrides: dict[str, Any] = {"cache_dir": str(self.work / "cache" / name)}
         if setup.det_shapes is not None:
             overrides["det_shapes"] = setup.det_shapes
+        if setup.parallel:
+            overrides["parallel"] = True
         config = self.work / "config" / f"{name}.yaml"
         config.write_text(json.dumps({"coreml": overrides}))  # JSON is YAML
         tree = self.tree(setup)
@@ -369,7 +383,9 @@ class Run:
             self.read(record, name, "hybrid-ocr", "hybrid-", 4)
             return
         self.warm()
-        if phase == "memory":
+        if phase == "soak":
+            self.soak(record, sampler)
+        elif phase == "memory":
             self.read(record, name, "pp-ocr", "", 8)
         elif phase == "timing":
             self.neighbour.look()
@@ -378,6 +394,21 @@ class Run:
             for concurrency, requests in zip((1, 8), self.args.requests):
                 record["bench"].append(self.bench(concurrency, requests))
             sampler.watching.clear()
+
+    def soak(self, record: dict[str, Any], sampler: Sampler) -> None:
+        """Every page again and again, and what the processes take meanwhile."""
+        started, pages, errors = time.monotonic(), 0, {}
+        sampler.follow.set()
+        while time.monotonic() - started < self.args.soak_minutes * 60 and not sampler.aborted:
+            results, failed = read_pages(self.args.port, "pp-ocr", self.pages, 8)
+            pages += len(results)
+            sampler.pages = pages
+            for kind, count in failed.items():
+                errors[kind] = errors.get(kind, 0) + count
+            if not results:
+                raise Failed(f"no page was read: {errors}")
+        sampler.follow.clear()
+        record.update(pages_read=pages, errors=errors, seconds=round(time.monotonic() - started))
 
     def read(self, record: dict[str, Any], name: str, model: str, prefix: str, concurrency: int) -> None:
         started = time.monotonic()
@@ -431,6 +462,11 @@ class Run:
         for pid, peak in sorted(sampler.each.items()):
             if role := who.get(pid):
                 sizes.setdefault(role, []).append(peak)
+        if sampler.curve:
+            record["curve"] = [
+                {"minute": round((at - sampler.curve[0][0]) / 60, 2), "pages": pages, "total": sum(taken.values()),
+                 **{role: sum(size for pid, size in taken.items() if who.get(pid) == role)
+                    for role in ("inference", "fast", "dual")}} for at, pages, taken in sampler.curve]
         gpu, lines = read_log(log.read_text(errors="replace"))
         record.update(peak=sampler.tool_peak or None, peak_summed=sampler.peak, processes=sizes,
                       worst_pressure=sampler.worst_pressure, min_free=sampler.min_free, gpu=gpu,
@@ -465,7 +501,8 @@ class Run:
     def write(self) -> None:
         readings = {path.stem: json.loads(path.read_text()) for path in (self.work / "readings").glob("*.json")}
         meta = {"written": time.strftime("%F %T %z"), "host": self.machine, "main": self.main_rev,
-                "port": self.port_rev, "fast": self.fast, "fast_halved": max(1, self.fast // 2), "dual": self.dual,
+                "port": self.port_rev, "fast": {name: self.workers(setup) for name, setup in SETUPS.items()},
+                "dual": self.dual,
                 "limit": self.args.limit, "installed_service": self.installed,
                 "options": f"rounds {self.args.rounds}, requests {self.args.requests}, quiet load below "
                            f"{self.args.quiet_load:g}, guard at {self.args.min_free}% free or "
@@ -500,12 +537,13 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--out", type=Path, help="the results file (default: <work>/results.md)")
     parser.add_argument("--models", type=Path, default=Path("~/macos-ai-gateway/models"),
                         help="models of the installed service, only read (default: %(default)s)")
-    parser.add_argument("--setups", default=",".join(SETUPS), help="default: %(default)s")
+    parser.add_argument("--setups", default=",".join(STANDARD), help=f"of {', '.join(SETUPS)}; default: %(default)s")
     parser.add_argument("--phases", default=",".join(PHASES), help="default: %(default)s")
     parser.add_argument("--workers", type=int, help="fast processes (default: as the service decides)")
     parser.add_argument("--rounds", type=int, default=2, help="timing rounds (default: %(default)s)")
     parser.add_argument("--requests", type=int, nargs=2, default=[20, 80], metavar=("ONE", "EIGHT"),
                         help="requests of the timed loads at 1 and 8 at a time (default: 20 80)")
+    parser.add_argument("--soak-minutes", type=float, default=20, help="length of a soak (default: %(default)s)")
     parser.add_argument("--limit", type=int, help="only so many pages of each set: a check of the package")
     parser.add_argument("--main-rev", help="the commit to compare as main (default: where this branch left it)")
     parser.add_argument("--port", type=int, default=8911, help="of the test service (default: %(default)s)")

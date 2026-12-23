@@ -106,7 +106,8 @@ class FixedShapes:
 
     def fit(self, shape: Sequence[int], waste: float | None = None) -> Shape | None:
         """The smallest built shape that holds `shape`, see `smallest`."""
-        return smallest(self.sessions, self.declared, shape, waste)
+        # a copy: a run that fails in another thread takes its session out
+        return smallest(list(self.sessions), self.declared, shape, waste)
 
     def read(self, lines: np.ndarray, banned: Sequence[int]) -> tuple[np.ndarray, np.ndarray] | None:
         """Reader A's (lines, 3, height, canvas) batch: the winning class of every frame of the canvas and its

@@ -45,8 +45,7 @@ class Served(unittest.TestCase):
         threading.Thread(target=self.server.accept, args=(listener,), daemon=True).start()
 
     def serve(self):
-        self.server.ready.set()
-        threading.Thread(target=self.server.work, daemon=True).start()
+        self.server.start()
 
     def link(self):
         link = inference.Link(self.address)
@@ -89,9 +88,9 @@ class Served(unittest.TestCase):
         for worker in workers:
             worker.start()
         deadline = time.monotonic() + 5
-        while len(self.server.requests) < 3 and time.monotonic() < deadline:
+        while len(self.server.lanes[None].requests) < 3 and time.monotonic() < deadline:
             time.sleep(0.01)
-        threading.Thread(target=self.server.work, daemon=True).start()
+        self.server.start()
         for worker in workers:
             worker.join(5)
         self.assertEqual(self.server.merged, 2)
@@ -117,16 +116,16 @@ class Served(unittest.TestCase):
 
         first = threading.Thread(target=ask, args=(0.1,))
         first.start()
-        wait_for(lambda: len(self.server.requests) == 1)
+        wait_for(lambda: len(self.server.lanes[None].requests) == 1)
         # a second worker asks, and is killed before it is answered; its lines were to be read with the first one's
         assert gone.connection is not None
         gone.connection.send(("read", "rec", gone._segment(1 * 3 * 48 * 320 * 4).name, (1, 3, 48, 320), none))
-        wait_for(lambda: len(self.server.requests) == 2)
-        peer = self.server.requests[1].peer
+        wait_for(lambda: len(self.server.lanes[None].requests) == 2)
+        peer = self.server.lanes[None].requests[1].peer
         gone.connection.close()
-        wait_for(lambda: len(self.server.requests) == 3)  # the server has noticed
+        wait_for(lambda: len(self.server.lanes[None].requests) == 3)  # the server has noticed
         self.assertIsNotNone(peer.segment)  # still mapped: its request is waiting to be read
-        threading.Thread(target=self.server.work, daemon=True).start()
+        self.server.start()
         first.join(5)
         for value in (0.5, 0.9):
             ask(value)
@@ -134,6 +133,31 @@ class Served(unittest.TestCase):
             self.assertIsNotNone(answer)
             np.testing.assert_allclose(answer[1], value, rtol=1e-6)
         wait_for(lambda: peer.segment is None)  # closed once nothing reads it
+
+    def test_with_a_thread_for_each_session_a_long_run_holds_no_other_shape_up(self):
+        self.server.parallel, going = True, threading.Event()
+        self.addCleanup(going.set)
+
+        def slow(page):
+            going.wait(5)
+            return page[:, :1] * 2
+
+        self.server.gpu["det"] = shapes(Session(PAGE), [(1, 3, 64, 64)], lambda *_: Session(PAGE, slow))
+        self.serve()
+        pages, lines = self.link(), self.link()
+        pages.built(5)
+        lines.built(5)
+        answers: list[Any] = []
+        page = threading.Thread(target=lambda: answers.append(
+            pages.call("run", "det", np.ones((1, 3, 64, 64), np.float32))))
+        page.start()
+        read = lines.call("read", "rec", np.full((1, 3, 48, 320), 0.5, np.float32), np.zeros(0, np.int32))
+        assert read is not None
+        self.assertTrue((read[1] == 0.5).all())
+        self.assertEqual(answers, [])  # the page is still being run
+        going.set()
+        page.join(5)
+        self.assertEqual(float(answers[0][0].max()), 2.0)
 
     def test_a_run_that_fails_there_is_done_here(self):
         self.server.gpu = {"det": cast("Any", type("Broken", (), {

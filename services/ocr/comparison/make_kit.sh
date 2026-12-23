@@ -1,5 +1,6 @@
 #!/bin/bash
-# Packs what the test host needs into one file: a git bundle of main and this branch, and the test pages.
+# Packs what the test host needs into one file: a git bundle of main (origin's, when there is one) and this branch, and
+# the test pages.
 # The pages stay out of git. Commit first: the bundle holds commits only.
 # Usage: services/ocr/comparison/make_kit.sh PAGES_DIR OUT.tar      PAGES_DIR holds pages/ and pages80/
 set -euo pipefail
@@ -15,7 +16,12 @@ branch="$(git -C "$root" symbolic-ref --short HEAD)"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-git -C "$root" bundle create -q "$stage/repo.bundle" refs/heads/main "refs/heads/$branch"
+main=refs/remotes/origin/main
+git -C "$root" rev-parse -q --verify "$main" >/dev/null || main=refs/heads/main
+# through a repository of its own, where origin's main can have the name a clone looks for
+git init -q --bare "$stage/repo"
+git -C "$stage/repo" fetch -q "$root" "$main:refs/heads/main" "refs/heads/$branch:refs/heads/$branch"
+git -C "$stage/repo" bundle create -q "$stage/repo.bundle" refs/heads/main "refs/heads/$branch"
 # no AppleDouble files or extended attributes: the archive holds the pages and nothing about this Mac
 COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname "" --gname "" -czf "$stage/pages.tar.gz" \
   -C "$pages" --exclude .DS_Store pages pages80

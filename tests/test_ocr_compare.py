@@ -102,6 +102,7 @@ class Steps(unittest.TestCase):
                           ("timing", "cpu", 2)])
         self.assertEqual([s for s in steps if s[0] == "prepare"], [("prepare", "main-gpu", 0)])
         self.assertFalse([s for s in steps if s[0] == "flash"])
+        self.assertEqual([s for s in steps if s[0] == "soak"], [("soak", "main-gpu", 0)])
 
     def test_only_good_steps_are_kept(self):
         record = {"phase": "timing", "signature": {"a": 1}, "busy": [], "problems": []}
@@ -185,7 +186,7 @@ class Report(unittest.TestCase):
     def test_a_results_file_names_what_not_to_use(self):
         meta = {"written": "now", "host": {"chip": "c", "model": "m", "cores": 1, "performance_cores": 1,
                                            "ram_gb": 48, "macos": "27"},
-                "main": "a" * 40, "port": "b" * 40, "fast": 4, "fast_halved": 2, "dual": 2, "limit": None,
+                "main": "a" * 40, "port": "b" * 40, "fast": {"cpu": 4, "main-gpu": 2}, "dual": 2, "limit": None,
                 "installed_service": "port 8001: watched", "options": "-"}
         bench = [{"concurrency": c, "per_minute": 10.0 * c, "p50": 1.0, "p95": 2.0} for c in (1, 8)]
         steps = [{"phase": "timing", "setup": "cpu", "round": 1, "bench": bench, "busy": [], "problems": []},
@@ -196,13 +197,23 @@ class Report(unittest.TestCase):
         self.assertIn("timing cpu round 2: the Mac was busy", text)
         self.assertIn("| cpu (1 valid rounds) | 10.00 |", text)
         self.assertIn("2.0 x2", text)
+        self.assertIn("fast processes: cpu 4; dual 2", text)
         self.assertIn("7.0", text)
+
+    def test_a_soak_shows_whether_the_memory_still_grows(self):
+        curve = [{"minute": n, "pages": n, "total": 5e9 + n * 1e6, "inference": 4e9, "fast": 0, "dual": 0}
+                 for n in range(21)]
+        steps = [{"phase": "soak", "setup": "port-gpu-det", "round": 0, "curve": curve, "pages_read": 900}]
+        text = "\n".join(report.soak_table(steps, ["cpu", "port-gpu-det"]))
+        self.assertIn("| port-gpu-det total | 5.0 | 5.0 | 5.0 | 5.0 | 5.0 | +60 | 20 min, 900 pages |", text)
+        self.assertIn("| port-gpu-det inference | 4.0 | 4.0 | 4.0 | 4.0 | 4.0 | +0 |", text)
+        self.assertNotIn("fast", text)
 
     def test_the_flash_phase_has_a_section_of_its_own(self):
         # no Mac of the developers has the Flash weights, so this is the only run its report gets before the host
         meta = {"written": "now", "host": {"chip": "c", "model": "m", "cores": 1, "performance_cores": 1,
                                            "ram_gb": 48, "macos": "27"},
-                "main": "a" * 40, "port": "b" * 40, "fast": 4, "fast_halved": 2, "dual": 2, "limit": None,
+                "main": "a" * 40, "port": "b" * 40, "fast": {"cpu": 4, "main-gpu": 2}, "dual": 2, "limit": None,
                 "installed_service": "port 8001: watched", "options": "-"}
         cells = {"strings": {"pages clean": {"strings": 2, "found": 2, "errors": 0}}, "rows": {}}
         steps = [{"phase": "flash", "setup": name, "round": 0, "peak": 9_000_000_000, "per_minute": 30.0,

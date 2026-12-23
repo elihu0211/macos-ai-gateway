@@ -59,6 +59,7 @@ class _Peer:
     def __init__(self, connection: Connection) -> None:
         self.connection = connection
         self.segment: shared_memory.SharedMemory | None = None
+        self.lane: _Lane | None = None  # where its last request went
 
     def view(self, name: str, shape: Shape) -> np.ndarray:
         if self.segment is None or self.segment.name != name:
@@ -91,13 +92,22 @@ class _Peer:
             self.segment = None
 
 
-class _Server:
-    def __init__(self, gpu: dict[str, FixedShapes]) -> None:
-        self.gpu = gpu
+class _Lane:
+    """The requests one thread answers, in the order they came."""
+
+    def __init__(self) -> None:
         self.requests: collections.deque[_Request] = collections.deque()
         self.arrived = threading.Condition()
-        self.ready = threading.Event()
         self.busy_since: float | None = None
+
+
+class _Server:
+    """`parallel`: a thread for each session, so that runs of different shapes overlap; otherwise one for all."""
+
+    def __init__(self, gpu: dict[str, FixedShapes], parallel: bool = False) -> None:
+        self.gpu, self.parallel = gpu, parallel
+        self.lanes: dict[object, _Lane] = {None: _Lane()}  # None: the one that is always there
+        self.ready = threading.Event()
         self.reads = self.merged = 0
 
     def accept(self, listener: Listener) -> None:
@@ -121,26 +131,33 @@ class _Server:
         finally:  # a worker that was killed may have a request waiting: the thread that reads it closes the segment
             self.put(_Request("close", "", np.empty(0, np.float32), (), peer))
 
+    def lane(self, request: _Request) -> _Lane:
+        """A worker has one request here at a time, so what closes its segment only has to follow the last one."""
+        if request.op == "close":
+            return request.peer.lane or self.lanes[None]
+        return self.lanes.get((request.kind, self.bucket(request)), self.lanes[None])
+
     def put(self, request: _Request) -> None:
-        with self.arrived:
-            self.requests.append(request)
-            self.arrived.notify()
+        lane = request.peer.lane = self.lane(request)
+        with lane.arrived:
+            lane.requests.append(request)
+            lane.arrived.notify()
 
     def bucket(self, request: _Request) -> Shape | None:
         return self.gpu[request.kind].fit((1, *request.array.shape[1:]))
 
-    def take(self) -> list[_Request]:
+    def take(self, lane: _Lane) -> list[_Request]:
         """The next request, and for lines the waiting ones that the same shape reads."""
-        with self.arrived:
-            while not self.requests:
-                self.arrived.wait()
-            group = [self.requests.popleft()]
+        with lane.arrived:
+            while not lane.requests:
+                lane.arrived.wait()
+            group = [lane.requests.popleft()]
             if group[0].op == "read":
                 bucket, lines = self.bucket(group[0]), len(group[0].array)
-                for request in list(self.requests):
+                for request in list(lane.requests):
                     if (request.op == "read" and lines + len(request.array) <= MERGE_LINES
                             and self.bucket(request) == bucket):
-                        self.requests.remove(request)
+                        lane.requests.remove(request)
                         group.append(request)
                         lines += len(request.array)
             return group
@@ -166,27 +183,36 @@ class _Server:
         if before // 500 != self.reads // 500:
             print(f"inference: {self.reads} requests for lines, {self.merged} of them read with another", flush=True)
 
-    def work(self) -> None:
+    def start(self) -> None:
+        """Answer what arrives, from now on."""
+        if self.parallel:
+            self.lanes.update({(kind, shape): _Lane() for kind, gpu in self.gpu.items() for shape in gpu.sessions})
+        for lane in self.lanes.values():
+            threading.Thread(target=self.work, args=(lane,), daemon=True).start()
+        self.ready.set()
+
+    def work(self, lane: _Lane) -> None:
         while True:
-            group = self.take()
+            group = self.take(lane)
             kind = group[0].kind
-            self.busy_since = time.monotonic()
+            lane.busy_since = time.monotonic()
             try:
                 self.answer(group)
             except Exception as error:  # the workers read it on the CPU
                 print(f"inference: {kind} failed: {error}", flush=True)
                 for request in group:
                     request.peer.send(("error", str(error)))
-            self.busy_since = None
+            lane.busy_since = None
 
     def watch(self, limit: float) -> None:
         """A Core ML call that never returns would stop every worker: exit, and the service starts a new process."""
         while True:
             time.sleep(5)
-            started = self.busy_since
-            if started is not None and time.monotonic() - started > limit:
-                print(f"inference: a run has taken over {limit:.0f} s, giving up", flush=True)
-                os._exit(1)
+            for lane in list(self.lanes.values()):
+                started = lane.busy_since
+                if started is not None and time.monotonic() - started > limit:
+                    print(f"inference: a run has taken over {limit:.0f} s, giving up", flush=True)
+                    os._exit(1)
 
 
 def build(config: Config) -> dict[str, FixedShapes]:
@@ -214,14 +240,13 @@ def serve(address: str, config: Config) -> None:
     if parent is not None:  # it must not outlive a service that was killed
         threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
     Path(address).unlink(missing_ok=True)  # left by the process this one replaces
-    server = _Server({})
+    server = _Server({}, config.coreml.parallel)
     with Listener(address, family="AF_UNIX", backlog=64, authkey=key()) as listener:
         # workers may connect while the shapes are compiled; they are answered when that is done
         threading.Thread(target=server.accept, args=(listener,), daemon=True).start()
         server.gpu = build(config)
-        server.ready.set()
-        threading.Thread(target=server.watch, args=(REPLY_WAIT,), daemon=True).start()
-        server.work()
+        server.start()
+        server.watch(REPLY_WAIT)
 
 
 class InferenceProcess:

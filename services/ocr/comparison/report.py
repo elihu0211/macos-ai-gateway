@@ -1,6 +1,6 @@
 """The results file: Markdown tables to read, and every number behind them as JSON at the end.
 
-A step is one start of the service: {"phase": prepare | memory | timing | flash, "setup": name, ...}. The file holds
+A step is one start of the service: {"phase": prepare | memory | timing | flash | soak, "setup": name, ...}. The file holds
 numbers only, no text that was read from a page.
 """
 from __future__ import annotations
@@ -140,6 +140,31 @@ def accuracy_tables(steps: list[Step], phase: str, setups: list[str], readings: 
     return lines
 
 
+def soak_table(steps: list[Step], setups: list[str]) -> list[str]:
+    """The memory at five moments, and how fast it grew in the second half, when every shape has long been used."""
+    rows = []
+    for step in sorted((s for s in steps if s["phase"] == "soak" and s.get("curve")),
+                       key=lambda s: setups.index(s["setup"])):
+        curve = step["curve"]
+        at = [curve[round((len(curve) - 1) * part / 4)] for part in range(5)]
+        later = curve[len(curve) // 2:]
+        for role in ("total", "inference", "fast", "dual"):
+            if any(point[role] for point in curve):
+                rows.append([f"{step['setup']} {role}", *(gb(point[role]) for point in at), f"{slope(later, role):+.0f}",
+                             f"{curve[-1]['minute']:.0f} min, {step.get('pages_read', 0)} pages"])
+    return table(["GB", "start", "1/4", "1/2", "3/4", "end", "MB an hour, second half", "length"], rows) if rows else []
+
+
+def slope(points: list[Step], role: str) -> float:
+    """MB an hour, by least squares."""
+    if len(points) < 2:
+        return 0.0
+    xs, ys = [p["minute"] / 60 for p in points], [p[role] / 1e6 for p in points]
+    x, y = sum(xs) / len(xs), sum(ys) / len(ys)
+    spread = sum((a - x) ** 2 for a in xs)
+    return sum((a - x) * (b - y) for a, b in zip(xs, ys)) / spread if spread else 0.0
+
+
 def render(meta: dict[str, Any], steps: list[Step], setups: list[str],
            readings: dict[str, dict[str, Any]]) -> str:
     machine = meta["host"]
@@ -147,7 +172,9 @@ def render(meta: dict[str, Any], steps: list[Step], setups: list[str],
              f"- Mac: {machine['chip']}, {machine['model']}, {machine['cores']} cores "
              f"({machine['performance_cores']} performance), {machine['ram_gb']} GB, macOS {machine['macos']}",
              f"- Code: main {meta['main'][:12]}, ported branch {meta['port'][:12]}",
-             f"- Worker processes: fast {meta['fast']} (main-gpu {meta['fast_halved']}), dual {meta['dual']}",
+             "- fast processes: " + ", ".join(f"{name} {meta['fast'][name]}" for name in setups
+                                              if any(step["setup"] == name for step in steps))
+             + f"; dual {meta['dual']}",
              f"- Installed OCR service, {meta['installed_service']}",
              f"- Options: {meta['options']}", ""]
     if meta.get("limit"):
@@ -169,6 +196,8 @@ def render(meta: dict[str, Any], steps: list[Step], setups: list[str],
         lines += ["## With SikaDeer-Flash in the dual processes (hybrid-ocr)", "", *flash]
         if speeds:
             lines += table(["setup", "pages/min, 4 at a time", "idle"], speeds)
+    if part := soak_table(steps, setups):
+        lines += ["## Memory over time", "", "The test pages again and again, 8 at a time; summed footprints.", "", *part]
     lines += ["## Every number", "", "```json",
               json.dumps({"meta": meta, "steps": steps}, ensure_ascii=False, separators=(",", ":")), "```", ""]
     return "\n".join(lines)

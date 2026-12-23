@@ -11,6 +11,8 @@ Runs four setups on one Mac, beside the installed services, and writes one resul
 | `port-gpu-det` | this branch | one inference process, detector and recogniser on the GPU |
 | `port-cpu-det` | this branch | one inference process, recogniser on the GPU, detector on every worker's CPU |
 
+Three more run when `--setups` names them: `cpu-x2` (twice as many `fast` processes, for a Mac with cores to spare), and `port-gpu-det-threads` and `port-cpu-det-threads` (a thread for each session in the inference process, `coreml.parallel`).
+
 ## Run it on the test host
 
 1. On the development Mac, commit, then pack the code and the pages. `PAGES_DIR` holds `pages/` (with `gt.json`) and `pages80/` (with `truth.json`), which are generated, fictional paperwork and stay out of git.
@@ -50,6 +52,8 @@ Run the same command again to redo only the steps that failed or were busy. `--f
 nohup bash ~/ocr-compare/start.sh > ~/ocr-compare/run.log 2>&1 &
 ```
 
-When `models/sikadeer-flash-ocr` exists, a last phase loads Flash in the `dual` processes and reads every page with `hybrid-ocr`.
+When `models/sikadeer-flash-ocr` exists, the `flash` phase loads Flash in the `dual` processes and reads every page with `hybrid-ocr`.
+
+The `soak` phase then reads the pages over and over, for `--soak-minutes` (20) on every setup with CoreML, and shows whether the memory levels off.
 
 Afterwards `rm -rf ~/ocr-compare` removes all of it.

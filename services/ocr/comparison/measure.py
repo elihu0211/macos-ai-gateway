@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 # the local services are asked directly, whatever proxy the shell has set
+CURVE_EVERY = 10  # seconds between two points of the memory curve
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -221,20 +223,26 @@ class Sampler(threading.Thread):
         self.worst_pressure, self.min_free = 1, 100
         self.aborted: str | None = None
         self.watching = threading.Event()  # set while timed: the others' CPU is collected
+        self.follow = threading.Event()  # set while the curve is taken
+        self.curve: list[tuple[float, int, dict[int, int]]] = []  # when, pages read by then, pid -> bytes
+        self.pages = 0
         self.others: list[float] = []
         self.top: dict[str, float] = {}
 
     def sample(self) -> None:
         rows = processes()
         pids = tree(self.root, rows)
-        total = 0
+        total, taken = 0, {}
         for pid in pids:
             size = footprint_of(pid)
             if size is None:
                 continue
             total += size
+            taken[pid] = size
             self.each[pid] = max(self.each.get(pid, 0), size)
         self.peak = max(self.peak, total)
+        if self.follow.is_set() and (not self.curve or time.monotonic() - self.curve[-1][0] >= CURVE_EVERY):
+            self.curve.append((time.monotonic(), self.pages, taken))
         level, free = pressure(), free_percent()
         self.worst_pressure, self.min_free = max(self.worst_pressure, level), min(self.min_free, free)
         if reason := self.limits.reason(level, free, total):

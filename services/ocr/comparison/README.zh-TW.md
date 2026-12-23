@@ -11,6 +11,8 @@
 | `port-gpu-det` | 本分支 | 單一推論行程，偵測與辨識都在 GPU |
 | `port-cpu-det` | 本分支 | 單一推論行程，辨識在 GPU，偵測在各 worker 的 CPU |
 
+另外三種要用 `--setups` 指名才跑：`cpu-x2`（`fast` 行程加倍，給核心有餘的 Mac），以及 `port-gpu-det-threads`、`port-cpu-det-threads`（推論行程裡每個 session 一個執行緒，`coreml.parallel`）。
+
 ## 在測試主機執行
 
 1. 在開發機 commit 後，把程式與測試頁打包。`PAGES_DIR` 內有 `pages/`（含 `gt.json`）與 `pages80/`（含 `truth.json`），都是程式產生的虛構文件，不進 git。
@@ -50,6 +52,8 @@
 nohup bash ~/ocr-compare/start.sh > ~/ocr-compare/run.log 2>&1 &
 ```
 
-`models/sikadeer-flash-ocr` 存在時，最後會多一個階段：讓 `dual` 行程載入 Flash，用 `hybrid-ocr` 讀完所有頁面。
+`models/sikadeer-flash-ocr` 存在時，`flash` 階段讓 `dual` 行程載入 Flash，用 `hybrid-ocr` 讀完所有頁面。
+
+接著 `soak` 階段在每種開啟 CoreML 的配置上反覆讀所有頁面 `--soak-minutes` 分鐘（預設 20），看記憶體會不會停止成長。
 
 用完執行 `rm -rf ~/ocr-compare` 就全部移除。
