@@ -21,6 +21,7 @@ from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
 from pipeline.layout import reading_order
 from pipeline.orientation import Orientation
 from pipeline.preprocessor import PreparedPage, prepare
+from pipeline.reread import reread
 from recognizers.base import LineRead, ReadOptions
 from recognizers.ppocr_v6_reader import PPOCRv6Reader
 
@@ -90,7 +91,9 @@ class DualReadEngine:
 
     def _read_a(self, segmented: Segmented, banned: str = "") -> list[LineRead]:
         # PP-OCRv6 reads left to right only, so a column is turned on its side
-        return self.reader_a.read([np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)], banned)
+        crops = [np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)]
+        under_stamp = [at for at, part in enumerate(segmented.stamped) if part == "over"]
+        return reread(crops, self.reader_a.read(crops, banned), under_stamp, lambda again: self.reader_a.read(again, banned))
 
     @staticmethod
     def _place(segmented: Segmented, index: int, line: dict) -> dict:
