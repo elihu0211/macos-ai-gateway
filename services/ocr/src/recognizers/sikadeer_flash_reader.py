@@ -26,6 +26,10 @@ from recognizers.base import LineRead, banned_indices, frames_to_text, simplifie
 
 BACKENDS = ("onnx", "torch")
 MAX_SIDE, MIN_SIDE = 1280, 48  # the resize rule the model was trained with
+# Attention takes memory with the square of the pixels of a piece: 0.3 GB at 512 x 512, 1.3 GB at 768 x 768, 10 GB at
+# 1280 x 1280 (measured). Lines of text stay below both; what goes over is mostly a box around part of a picture.
+MAX_AREA = 768 * 768  # a larger piece is scaled down to this
+LARGE_AREA = 512 * 512  # pieces above this are read one at a time
 
 
 def read_json(folder: Path, name: str) -> Any:
@@ -34,14 +38,15 @@ def read_json(folder: Path, name: str) -> Any:
     return json.loads((folder / name).read_text(encoding="utf-8"))
 
 
-def fit(image: np.ndarray) -> np.ndarray:
-    """Bound the long side, lift tiny crops."""
+def fit(image: np.ndarray, area: float = math.inf) -> np.ndarray:
+    """Bound the long side and the area, lift tiny crops."""
     height, width = image.shape[:2]
     factor = 1.0
     if max(height, width) > MAX_SIDE:
         factor = MAX_SIDE / max(height, width)
     elif min(height, width) < MIN_SIDE:
         factor = min(MIN_SIDE / min(height, width), MAX_SIDE / max(height, width))
+    factor = min(factor, math.sqrt(area / (height * width)))
     if factor == 1.0:
         return image
     size = (max(8, round(width * factor)), max(8, round(height * factor)))
@@ -81,12 +86,12 @@ class SikaDeerFlashReader:
             self.model = load_torch(folder, len(self.table))
 
     def prepare(self, piece: np.ndarray, vertical: bool) -> np.ndarray:
-        """Optionally bring the short side to `height`, then apply the model's own size limits."""
+        """Optionally bring the short side to `height`, then apply the model's own size limits and MAX_AREA."""
         if self.height:
             factor = self.height / (piece.shape[1] if vertical else piece.shape[0])
             size = (max(8, round(piece.shape[1] * factor)), max(8, round(piece.shape[0] * factor)))
             piece = cv2.resize(piece, size, interpolation=cv2.INTER_AREA if factor < 1 else cv2.INTER_CUBIC)
-        return fit(piece)
+        return fit(piece, MAX_AREA)
 
     def pieces(self, lines: Sequence[np.ndarray], vertical: Sequence[bool]) -> list[tuple[int, np.ndarray, bool]]:
         out = []
@@ -114,7 +119,7 @@ class SikaDeerFlashReader:
         pieces = self.pieces(lines, vertical)
         never = self.classes(banned)
         if self.backend == "onnx":
-            read = list(self.lanes.map(self._run_onnx, ((p, v, never) for _, p, v in pieces)))
+            read = self._read_onnx([(p, v, never) for _, p, v in pieces])
         else:
             read = self._run_torch(pieces, never)
         out = [LineRead() for _ in lines]
@@ -128,6 +133,15 @@ class SikaDeerFlashReader:
             log_probs[:, never] = -np.inf
         best = log_probs.argmax(1)
         return frames_to_text(best.tolist(), np.exp(log_probs[np.arange(len(best)), best]).tolist(), self.table)
+
+    def _read_onnx(self, jobs: list[tuple[np.ndarray, bool, list[int]]]) -> list[LineRead]:
+        """Several at once, then the large ones alone and in this thread: a thread keeps the largest buffer it needed."""
+        large = {k for k, (piece, _, _) in enumerate(jobs) if piece.shape[0] * piece.shape[1] > LARGE_AREA}
+        small = [k for k in range(len(jobs)) if k not in large]
+        read = dict(zip(small, self.lanes.map(self._run_onnx, [jobs[k] for k in small])))
+        for k in sorted(large):
+            read[k] = self._run_onnx(jobs[k])
+        return [read[k] for k in range(len(jobs))]
 
     def _run_onnx(self, job: tuple[np.ndarray, bool, list[int]]) -> LineRead:
         piece, upright, never = job

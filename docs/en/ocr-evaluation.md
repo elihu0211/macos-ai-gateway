@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/ocr-evaluation.md)
 
-Character error rate (CER, lower is better) of each model by layout. Measured on an M4 Pro, checked 2026-12. The architectures that were compared are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據) (Traditional Chinese).
+Character error rate (CER, lower is better) of each model by layout. Measured on an M4 Pro, checked 2026-12. Except in [The third reading only confirms](#the-third-reading-only-confirms-pp-ocrv6), the `hybrid-ocr` figures were taken before the third-reading rule changed and have not been measured again with the new one. The architectures that were compared are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md#1-選定的架構與依據) (Traditional Chinese).
 
 ## Handwriting
 
@@ -20,6 +20,21 @@ The full model reads single lines best and drops filled-in values on forms; `hyb
 
 `hybrid-ocr` left 33 of 60 small handwriting images (lines, vertical, touching, low resolution) without any review mark, and 6 of those still held a wrong character. **No mark does not mean right.**
 
+## Low confidence
+
+`pp-ocr` reads once, so nothing shows when it is wrong; lines with a confidence below 0.5 are therefore marked for review. The limit was measured on 985 lines of the Traditional Chinese part of MDPBench (lines of 3 characters or more; a line counts as wrong when its text is not in the reference, 242 lines):
+
+| Limit | Lines marked | Of those, really wrong | Wrong lines found |
+| ---: | ---: | ---: | ---: |
+| 0.3 | 9% | 91% | 85 of 242 |
+| **0.5** | 13% | 84% | 108 of 242 |
+| 0.7 | 29% | 51% | 147 of 242 |
+| 0.9 | 44% | 41% | 177 of 242 |
+
+Above 0.5 most of the extra lines are right. It found 16 of the 18 wrong lines on handwritten pages, 43 of 60 in vertical text and only 38 of 153 in print. **More than half of the wrong lines have a higher confidence: no mark does not mean right.**
+
+`hybrid-ocr` uses the same limit on top of comparing its two readers; its effect there was not measured.
+
 ## Print
 
 | Images (count) | `pp-ocr` | `hybrid-ocr` |
@@ -34,9 +49,9 @@ For volumes of print `pp-ocr` is enough; what `hybrid-ocr` adds is handwriting a
 
 ## The third reading is for Chinese lines only
 
-Not every disputed line goes to the full model: only lines that are mostly Chinese, and a third reading that writes a number neither CTC reader saw is ignored. On codes and numbers the generative model turns `0` into `O` and drops digits. The table counts lines without a review mark that do not match the truth.
+Not every disputed line goes to the full model, only lines that are mostly Chinese: on codes and numbers the generative model turns `0` into `O` and drops digits. The table counts lines without a review mark that do not match the truth.
 
-| Images | All disputed lines sent | Current rule |
+| Images | All disputed lines sent | Chinese lines only |
 | :--- | ---: | ---: |
 | Synthetic documents, blurred | 10 | 3 |
 | Guideline, clean | 135 | 110 |
@@ -44,6 +59,34 @@ Not every disputed line goes to the full model: only lines that are mostly Chine
 | Guideline, blurred | 83 | 75 |
 
 The six handwriting groups have the same error rates under both rules.
+
+## The third reading only confirms PP-OCRv6
+
+A line is settled only when the third reading is the same as PP-OCRv6's. In every other case the line keeps the result and the marks of the dual read; the third text appears in `readings` for the person who checks, never in the result.
+
+This rests on a measurement of 2026-12-23 on the 38 Traditional Chinese pages of [MDPBench](https://huggingface.co/datasets/Delores-Lin/MDPBench): the three readings of every line were stored and compared with the truth. The table covers the 151 whole pages and photos of pages; brackets are 95% intervals, resampled by original page.
+
+| What the third reading said | Lines | Line wrong once adopted by the earlier rule |
+| :--- | ---: | ---: |
+| The same as PP-OCRv6 | 272 | **19%** [14, 25] |
+| The same as Flash only | 127 | 61% [49, 75] |
+| Part of each | 37 | 59% [44, 78] |
+| Neither | 1,001 | 90% [86, 94] |
+
+The earlier rule settled the first three without a mark, and in the fourth used the third text and kept a mark. The same readings under the current rule:
+
+| Images (count) | CER, earlier → current | `pp-ocr` | Wrong lines without a mark, earlier → current | Lines to review, earlier → current |
+| :--- | ---: | ---: | ---: | ---: |
+| Cropped blocks (376) | 4.5% → **3.1%** | 3.1% | 104 → **83** | 21.0% → 24.9% |
+| Whole pages (38) | 5.9% → **4.5%** | 4.3% | 256 → **230** | 17.3% → 19.4% |
+| Photos of pages (113) | 11.5% → **8.2%** | 6.6% | 528 → **454** | 31.2% → 34.0% |
+
+The price is 2 to 4 percentage points more lines to review.
+
+- **On these images the text of `hybrid-ocr` is no more accurate than that of `pp-ocr`**, and on photos it is 1.5 points worse [0.4, 3.5]. What it adds is the marks.
+- The rule was chosen on the same data, so the gain may be overstated.
+- The readings come from version `0f26037`, in which Flash could still write Simplified forms.
+- Lines that all three readers got more than half wrong cannot be matched to the truth and are left out.
 
 ## Tables and page direction (`markdown`)
 
@@ -68,7 +111,7 @@ The 74 handwriting images are composed from a public [Traditional Chinese handwr
 
 ## What these numbers do not say
 
-**They are not the accuracy on your documents**: composed characters have no joined strokes, synthetic layouts and sentences are simple, and the arbitration thresholds and the third-reading rule were chosen on images of this kind. Measure your own samples before relying on the output:
+**They are not the accuracy on your documents**: composed characters have no joined strokes, synthetic layouts and sentences are simple, and the arbitration thresholds were chosen on images of this kind. Measure your own samples before relying on the output:
 
 ```bash
 services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-page

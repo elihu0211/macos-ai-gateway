@@ -117,7 +117,8 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | [維運](docs/zh-TW/operations.md) | 操作指南 | 更新、調校、備份、還原、管帳號 |
 | [故障排除](docs/zh-TW/troubleshooting.md) | 操作指南 | 依看到的現象排除問題 |
 | [開發](docs/zh-TW/development.md) | 操作指南 | 修改、測試、新增服務、升級與發佈 |
-| [API](docs/zh-TW/api.md) | 參考 | 選端點、欄位、錯誤與範例；[OpenAPI](docs/openapi/ocr.yaml)、[Postman](docs/postman/) |
+| [API](docs/zh-TW/api.md) | 參考 | 選端點、欄位、錯誤與範例；[OpenAPI](docs/openapi/ocr.yaml) |
+| [用 Postman 呼叫](docs/zh-TW/postman.md) | 操作指南 | 匯入哪些檔案、設定、上傳圖片、取回表單欄位 |
 | [文件 API](docs/zh-TW/documents-api.md) | 操作指南 | 送整份 PDF，追進度、取結果；[OpenAPI](docs/openapi/documents.yaml) |
 | [設定](docs/zh-TW/configuration.md) | 參考 | 設定值、腳本、密鑰與檔案位置 |
 | [去識別化 API](docs/zh-TW/redact-api.md) | 參考 | 把影像與 PDF 上的個資擦掉：欄位、種類、結果與限制 |

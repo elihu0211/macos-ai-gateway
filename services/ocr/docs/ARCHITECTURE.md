@@ -20,7 +20,7 @@
 - 完整版讀整頁的平均錯誤率最低一檔，但純文字模式讀表單只對得上 7 個欄位值。
 - 逐行升級保留每一行的框與覆核標記。
 
-表中是離線比較的結果。採用的架構接成服務後量得 4.21 %、36／30、78 %（0 %），解碼器只看 352 行中的 66 行（19 %）。以上量測時爭議行全部送第三讀；現行只送中文為主的行，近期量測見 [OCR 實測](../../../docs/zh-TW/ocr-evaluation.md)。
+表中是離線比較的結果。採用的架構接成服務後量得 4.21 %、36／30、78 %（0 %），解碼器只看 352 行中的 66 行（19 %）。以上量測時爭議行全部送第三讀，附和任一讀法就定案；現行只送中文為主的行，與 PP-OCRv6 相同才定案，近期量測見 [OCR 實測](../../../docs/zh-TW/ocr-evaluation.md)。
 
 這些數字只能拿來排序架構，不能當成你的文件上的準確率，理由見〈限制〉。用自己的資料重量：
 
@@ -34,7 +34,8 @@ services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-p
 | --- | --- | --- |
 | 零 LLM | 兩個主讀取器零 LLM；爭議行交給完整版解碼器；`full.escalate: false` 可整個關閉 | 覆核行從 36 % 降到 23 %，且沒有多出錯讀 |
 | 移除 `markdown`／`json`／`kv` | 保留：`markdown`、`json` 用版面與表格模型組合辨識出的行，`kv` 走完整版整頁 | 版面與表格不需要語言模型，且完整版輸出的 Markdown 沒有表格結構（[實測](../../../docs/zh-TW/ocr-evaluation.md#表格與方向markdown)）；欄位抽取仍需要語言模型 |
-| 爭議行都第三讀 | 只送中文為主的行，不採用兩讀都沒有的數字 | 生成式模型在編號與數字上會改字，沒有標記的錯行因此變多（[實測](../../../docs/zh-TW/ocr-evaluation.md#第三讀只看中文行)） |
+| 爭議行都第三讀 | 只送中文為主的行 | 生成式模型在編號與數字上會改字，沒有標記的錯行因此變多（[實測](../../../docs/zh-TW/ocr-evaluation.md#第三讀只看中文行)） |
+| 第三讀附和任一讀法就定案，都不同時採用第三讀 | 只有與 PP-OCRv6 相同才定案，第三讀的文字不進結果 | 只附和 Flash 時六成的行有錯；都不同時，第三讀離標準答案比雙讀結果更遠（[實測](../../../docs/zh-TW/ocr-evaluation.md#第三讀只用來確認-pp-ocrv6)） |
 | 兩讀都用高度 48 px | PP-OCRv6 固定 48；Flash 保留裁切原高（`b_height: 0`） | 壓到 48 時出現免覆核卻讀錯的行 |
 | 自適應二值化與去噪 | 有實作，預設關閉 | 見下表 |
 
@@ -165,7 +166,7 @@ probs  [B, T, 18710]       18,708 個字元＋blank＋空格
 Reader B（SikaDeer-Flash）：
 
 ```
-image  [1, 3, H, W]        短邊 ≥ 48、長邊 ≤ 1280、白底補到 32 的倍數
+image  [1, 3, H, W]        短邊 ≥ 48、長邊 ≤ 1280、面積 ≤ 768×768、白底補到 32 的倍數
   └─▶ ConvNeXt stem（64/128/256）＋12 層 Transformer（768 維）
 feats  [1, H/16, W/16, 768]
   └─▶ CTC 頭：沿短軸平均 → [W/16, 768]
@@ -201,15 +202,14 @@ stateDiagram-v2
     Score --> Review: 分不出，或只有一邊讀到字
     Review --> Third: 中文行、有模型、佇列有位
     Review --> Marked: 否則
-    Third --> Resolved: 等於 A、B 或仲裁結果
-    Third --> Marked: 與三者都不同
-    Third --> Marked: 空白、迴圈、失控或新數字（保留雙讀標記）
+    Third --> Resolved: 等於 A（PP-OCRv6）
+    Third --> Marked: 其他（保留雙讀標記）
     Agreed --> [*]
     Resolved --> [*]
     Marked --> [*]
 ```
 
-只有「分得出勝負」或「第三讀附和某一邊」才不標記。
+只有「兩讀一致」、「分得出勝負」或「第三讀與 PP-OCRv6 相同」才不標記。
 
 | 規則 | 內容 |
 | --- | --- |
@@ -218,9 +218,9 @@ stateDiagram-v2
 | 比分 | 信心＋0.2 × 常用字占比；含簡體專用字再減 1.0 |
 | 常用字表 | `config/tw_common_chars.txt`：Big5 常用字區 5,401 字（源自教育部常用字，非 4,808 字標準表本身） |
 | 只有一邊讀到 | 一律爭議，沒有可比較的對象 |
-| 第三讀防護 | 長度超過兩讀 2 倍加 5 字視為失控 |
+| 第三讀 | 與 PP-OCRv6 相同才定案；含禁字，或只要繁體時含簡體字，不採計，也不回傳它的文字 |
 
-輸出標記：雙讀爭議是 `重量2⟦3|8⟧0公斤`（左 PP-OCRv6、右 Flash）；第三讀與雙讀都不同時，左是雙讀結果、右是解碼器。
+輸出標記：雙讀爭議是 `重量2⟦3|8⟧0公斤`（左 PP-OCRv6、右 Flash）。第三讀的文字只放在 `readings.sikadeer_decoder`。
 
 ## 5. 目錄結構與模組職責
 
@@ -297,7 +297,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 ```
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
-- `enable_cpu_mem_arena = False`：一張大圖用過的記憶體會歸還。
+- `enable_cpu_mem_arena = False`：ONNX Runtime 不留用過的記憶體。macOS 的 malloc 自己也會留，而且算在程序的用量裡，所以 `worker.py` 替工作程序設 `MallocLargeCache=0`。
 - Reader A 可改在 GPU 上跑（預設關閉，`OCR_COREML=true` 開啟；偵測要在 `det_shapes` 列出形狀才會上 GPU）：**一個推論行程**（`pipeline/inference.py`）持有全部 CoreML session，工作行程只做前後處理。偵測輸入與文字行經共享記憶體送過去，控制訊息走 Unix socket（金鑰是行程家族的 `authkey`）。文字行在推論端取每格的最大類別與機率才送回（原始機率太大）。已經在等同一寬度的辨識請求併進同幾次推論，不為了湊批而等待（上限 32 行）。`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用），建完才寫 `.complete`，被中斷的資料夾下次清掉重建。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，每批只補到這幾行需要的寬度），輸出再切回原大小。推論行程死掉由服務重啟（退避到 60 秒），單次推論超過 120 秒自行退出。沒有形狀容得下、session 建不起來、執行失敗、推論行程不在、`OCR_COREML=false` 都走工作行程自己的 CPU session。工作行程的共享記憶體由推論端讀它的那個執行緒在請求處理完後才關閉：numpy 陣列擋不住關閉，提早關會讓推論行程 segfault。
 - 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
@@ -310,11 +310,10 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 | 行程 | 峰值 |
 | --- | ---: |
 | full ×1 | CPU 6.4 GB，另一次 6.6 GB；GPU（`mps`）4.9 GB |
-| dual ×2 | 各 2.3–2.6 GB |
-| fast ×4 | 各約 1 GB；做過 `markdown`、`json` 後各多約 0.6 GB |
-| 合計（含 HTTP 行程） | 約 16 GB；`fast` 全部載入版面模型時約 19 GB |
+| dual | 各 2.4 GB；允許的最大頁面 2.9 GB |
+| fast（含 `markdown`） | 各 2.1 GB；允許的最大頁面 2.7 GB |
 
-開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字。合計以 `full` 在 CPU 上計算。48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
+開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字：`dual` 與 `fast` 量測於 48 GB 的 M5 Max，讀 152 張手機翻拍與掃描；`full` 與本段其餘數字量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心）。記憶體花在哪裡、全部加起來多少，見[架構](../../../docs/zh-TW/architecture.md#記憶體按峰值配)。
 
 | 工作 | 耗時 |
 | --- | --- |
@@ -326,7 +325,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 - **手寫樣本是合成的**：由公開字集的單字拼成，沒有真實連筆。最接近的「相連字」類，錯誤率仍有 27 %。Flash 官方也說明它不適合手寫照片。
 - **門檻是在同一批測試圖上選的**，換文件類型要重新驗證。
-- **第三讀會生成文字**：它可能寫出「應該是什麼」而不是「紙上是什麼」。附和某一個 CTC 讀法才免標記，但兩者同錯仍可能發生。
+- **第三讀會生成文字**：它可能寫出「應該是什麼」而不是「紙上是什麼」。所以它只用來確認 PP-OCRv6 的讀法，但兩者同錯仍可能發生：實測中這樣定案的行有 19 % 含錯字或錯標點。
 - **兩讀一致不代表正確**：免覆核行在測試圖上沒有錯讀，但只有約 80 行的樣本，真實錯誤率的上限約 4 %。
 - 公文、合約、醫療與法律文件仍需人工校對。
 

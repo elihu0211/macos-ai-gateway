@@ -124,6 +124,15 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 
 `text` 不帶標記，讀起來就是一般文字。爭議行的文字取仲裁選的讀法，該行 `review` 為 `true`，`review[]` 列出每個讀取器的整行讀法。
 
+`review[].reason` 說明為什麼要看：
+
+| `reason` | 意思 |
+| :--- | :--- |
+| `readers_disagree` | 讀取器的結果不同，`alternatives` 是各自的讀法 |
+| `low_confidence` | `pp-ocr` 或 `hybrid-ocr` 對這行的 `confidence` 低於 0.5，`alternatives` 是空的。[門檻怎麼來的](ocr-evaluation.md#低信心的行) |
+
+表單欄位的信心值低於 0.5 時，`fields[].review` 也是 `true`。`apple-vision` 的信心值是另一種刻度，不套用這個門檻。
+
 **這改變了沒把握的字怎麼被看到。** 現在的 `⟦甲|乙⟧` 留在文字裡，只讀 `text` 的呼叫端也看得到（[OCR 規格書](ocr-spec.md#需求) O2）；`document.v1` 要看 `review` 才知道。因此：
 
 - `review` 不是空的時，`text` 不能當成已確認的內容。

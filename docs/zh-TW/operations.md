@@ -105,19 +105,15 @@ scripts/update.sh --release
 git config gpg.format ssh && git config user.signingKey ~/.ssh/aigw_release
 ```
 
-PR 合併且 `main` 上的 CI 通過後，在 `main` 最新的提交上簽標籤並推送：
+PR 合併且 `main` 上的 CI 通過後，發布並立刻部署：
 
 ```bash
-git switch main && git pull --ff-only
+scripts/release.sh v1.0.0 <帳號>@<伺服器>
 ```
 
-```bash
-git tag -s v1.0.0 -m "v1.0.0"
-```
+它替 `main` 最新的提交簽標籤並推送，再經 SSH 啟動伺服器的 `update` 工作，等到結束印出結果。簽章就是上線的核准，過程只問簽署金鑰的密碼：工作由 launchd 在登入中的工作階段執行，讀得到鑰匙圈。CI 沒過、版本號沒有變大或沒有設定簽署金鑰時，它不會建立標籤。需要 GitHub CLI（`gh`）。
 
-```bash
-git push origin v1.0.0
-```
+不加伺服器就只發布，由伺服器在 04:30 部署。
 
 伺服器只看版本號最大的那個標籤；`v1.0.0-rc1`、`client-v0.1.0` 這類名稱不算。`v*` 標籤推上去後不能改也不能刪，弄錯就用下一個版本號重發。
 

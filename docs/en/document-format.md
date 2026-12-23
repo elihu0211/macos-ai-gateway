@@ -124,6 +124,15 @@ The response body is the object below; its fields are also given as a [JSON Sche
 
 `text` has no marks and reads as ordinary text. A disputed line takes the reading the arbiter chose, has `review` set to `true`, and `review[]` lists each reader's reading of the whole line.
 
+`review[].reason` says why a person should look:
+
+| `reason` | Meaning |
+| :--- | :--- |
+| `readers_disagree` | The readers differ; `alternatives` has the reading of each |
+| `low_confidence` | `pp-ocr` or `hybrid-ocr` read the line with a `confidence` below 0.5; `alternatives` is empty. [Where the limit comes from](ocr-evaluation.md#low-confidence) |
+
+A form field with a confidence below 0.5 has `fields[].review` set to `true` as well. The confidence of `apple-vision` has another scale, so the limit does not apply to it.
+
 **This changes how an unsure character shows.** Today's `⟦a|b⟧` stays in the text, so a caller that reads only `text` sees it (O2 in the [OCR specification](ocr-spec.md#requirements)); with `document.v1` it takes a look at `review`. So:
 
 - When `review` is not empty, `text` is not confirmed content.

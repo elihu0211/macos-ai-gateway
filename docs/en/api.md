@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/api.md)
 
-For client developers: which endpoint to call, what to send, what comes back and how to handle errors. Requests ready to import are in the [Postman collection](../postman/), and the machine-readable definitions in [OpenAPI](../openapi/).
+For client developers: which endpoint to call, what to send, what comes back and how to handle errors. Requests ready to import are in the [Postman collection](postman.md), and the machine-readable definitions in [OpenAPI](../openapi/).
 
 ## Choose an endpoint
 
@@ -30,24 +30,7 @@ The public address has a public certificate; programs need no extra setting. A r
 
 ### Try it in Postman
 
-| File | Use |
-| :--- | :--- |
-| [`macos-ai-gateway.postman_collection.json`](../postman/macos-ai-gateway.postman_collection.json) | Every endpoint: requests, explanations (in Chinese), checks and example answers |
-| [`local.postman_environment.json`](../postman/local.postman_environment.json) | On the server itself |
-| [`server.postman_environment.json`](../postman/server.postman_environment.json) | From another machine; change `gateway` to your address first |
-
-1. In Postman click **Use resources or import** (v11: **Import** in the sidebar), then **Import**, and drop the collection and one environment file in together. Without a copy of the repository, paste these two addresses instead, one at a time:
-
-   ```text
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/macos-ai-gateway.postman_collection.json
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/server.postman_environment.json
-   ```
-
-2. Select the imported environment at the top right. With `server`, change `gateway` to your address, without `/v1`.
-3. Put the key in `api_key`. A value stays in your own Postman by default: do not click **Share**, which syncs it to Postman's cloud. To keep it encrypted, click **Secure** and choose the Local Vault. The VS Code extension still has two columns: use Current value, not Initial value.
-4. Send the two requests of folder 0, which check the connection, then go to folder 1. Requests that upload need you to pick the file under `file` in **Body** first.
-
-Importing a newer collection leaves the address and the key in the environment alone. All sample data is invented.
+Importing the files, setting the key, uploading an image and getting the fields of a form: see [Call the API from Postman](postman.md).
 
 ## The OCR endpoint
 
@@ -170,14 +153,14 @@ Fields a person should look at are in `warnings`, where `field` is the path of t
 
 | `code` | Meaning |
 | :--- | :--- |
-| `annotation_review` | There is a value, but the readers disagree about it: a person has to check |
+| `annotation_review` | There is a value, but the readers disagree about it or its confidence is below 0.5: a person has to check |
 | `annotation_label` | The label on the page is not quite the one asked for; the one used is in `labels` |
 | `annotation_missing` | No such label on the page |
 | `annotation_ambiguous` | Several fields match and their content differs; they are in `labels` |
 | `annotation_type` | There is content, but not the number asked for or a value of the `enum` |
 | `annotation_repeated` | Without properties: a label came up again; every value is in `pages[].fields` |
 
-Use `hybrid-ocr`: two readers check each other, and only that gives `annotation_review`. `pp-ocr` is faster but reads once, so a misread value shows only as a low `fields[].confidence`, with no warning. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
+Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 gets that warning, and one misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
 
 ### With Mistral's SDK
 
@@ -272,7 +255,7 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
-`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and a decoder reading that differs from both is `⟦dual read|decoder⟧`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
+`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and the marks go when the decoder reads the same as PP-OCRv6. When it reads anything else they stay as they are, and its reading is in `readings.sikadeer_decoder`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
 
 ### Examples
 

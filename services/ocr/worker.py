@@ -16,6 +16,7 @@ wait for a free place instead of being rejected, so they never push a caller out
 import asyncio
 import base64
 import json
+import os
 import tempfile
 import time
 import uuid
@@ -63,13 +64,18 @@ QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "ful
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
 BATCH_LINES = settings.ocr_batch_lines
 JOB_TIMEOUT = settings.ocr_job_timeout
+# For the worker processes, which inherit it. malloc keeps large blocks that were freed for reuse, and macOS counts them as
+# used by the process: one that needs 0.7 GB between ordinary pages took up to 3.5 GB, and 6.4 GB after a page with a
+# large picture. Without that cache a page takes about 2 % more CPU time (measured on macOS 27.3).
+os.environ.setdefault("MallocLargeCache", "0")
 
 
 def memory_limits(chosen):
     """MB one process of each pool may take, its models included, before it is replaced; 0 is no limit.
 
-    At least twice the measured peak (docs/en/architecture.md, "Memory"). CoreML does not change it: the GPU sessions
-    are in the inference process, which builds fixed shapes only and has no limit."""
+    Above what the largest page allowed takes, 2.7 GB for fast and 2.9 GB for dual, and at least twice the peak of
+    full (docs/en/architecture.md, "Memory"). CoreML does not change it: the GPU sessions are in the inference process,
+    which builds fixed shapes only and has no limit."""
     fast, dual = chosen.ocr_fast_max_memory_mb, chosen.ocr_dual_max_memory_mb
     return {"fast": 4096 if fast is None else fast, "dual": 5120 if dual is None else dual,
             "full": chosen.ocr_full_max_memory_mb}

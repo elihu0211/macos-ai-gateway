@@ -128,6 +128,7 @@ See the [Documents API](documents-api.md).
 | `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine; warns, without failing, when FileVault is off, Time Machine would copy the documents, the Mac may sleep, or PostgreSQL asks no password |
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `scripts/update.sh --release` | Like `update.sh`, but deploys only the newest version tag, which needs a trusted signature; used by the `update` job |
+| `scripts/release.sh v1.2.3 [user@server]` | On a development machine: signs and [releases the newest commit of `main`](operations.md#release-a-version); with a server, deploys it at once and reports the result |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |

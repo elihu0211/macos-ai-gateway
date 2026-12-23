@@ -2,6 +2,7 @@
 import asyncio
 import dataclasses
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -11,11 +12,12 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src"), str(ROOT / "services" / "ocr")]
 
+import numpy as np  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 
 import worker  # noqa: E402
-from aigw.memory import MB  # noqa: E402
-from aigw.queueing import Bodies  # noqa: E402
+from aigw.memory import MB, footprint  # noqa: E402
+from aigw.queueing import Bodies, WorkerPool  # noqa: E402
 from aigw.settings import Ocr, load  # noqa: E402
 
 ASKED = json.dumps({"model": "no-such-model", "messages": []}).encode()
@@ -39,6 +41,14 @@ async def post(*messages, length: int | None = len(ASKED)):
     start, *rest = sent
     return (start["status"], {name.decode(): value.decode() for name, value in start["headers"]},
             json.loads(b"".join(message.get("body", b"") for message in rest)), left)
+
+
+def use_and_free(sizes):
+    """Fill and free one block of each size in MB, as the layers of a model do -> MB the process still takes for them."""
+    before = footprint(os.getpid())
+    for size in sizes:
+        np.ones(size * MB, np.uint8)
+    return (footprint(os.getpid()) - before) // MB
 
 
 def part(body, more=False):
@@ -100,6 +110,15 @@ class Pools(unittest.IsolatedAsyncioTestCase):
                 async with worker.lifespan(worker.app):
                     await asyncio.sleep(0)
         self.assertEqual(limits, [worker.MEMORY[name] * MB for name in ("fast", "dual", "full")])
+
+    async def test_a_worker_process_gives_freed_memory_back(self):
+        """What malloc keeps counts towards the limit, and grows from page to page."""
+        pool = WorkerPool(1)
+        try:
+            kept = await pool.run(use_and_free, [64, 96, 128, 160, 192])
+        finally:
+            await pool.close()
+        self.assertLess(kept, 32)
 
     def test_every_limit_has_a_default_and_a_setting_is_kept(self):
         self.assertEqual(worker.memory_limits(load(Ocr, {})), {"fast": 4096, "dual": 5120, "full": 14336})

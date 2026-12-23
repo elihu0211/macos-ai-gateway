@@ -195,18 +195,12 @@ class Attach(unittest.TestCase):
 
 
 class ThirdReading(unittest.TestCase):
-    def result(self):
-        a, b = ("\u51c0\u91cd", "\u6de8\u91cd")
+    def result(self, a="\u51c0\u91cd", b="\u6de8\u91cd"):
         return {"lines": [{"text": b, "marked": f"\u27e6{a}|{b}\u27e7", "status": "review",
-                           "verdict": None,
                            "readings": {"pp_ocrv6": {"text": a}, "sikadeer_flash": {"text": b}}}]}
 
     def run_it(self, third, banned="", traditional_only=False):
-        from pipeline.arbiter import Verdict
-        verdict = Verdict("\u6de8\u91cd", "\u27e6\u51c0\u91cd|\u6de8\u91cd\u27e7", "review", 0.5, 0.5, ())
-        result = self.result()
-        result["lines"][0]["verdict"] = verdict
-        return apply_third_readings(result, [third], banned, traditional_only)["lines"][0]
+        return apply_third_readings(self.result(), [third], banned, traditional_only)["lines"][0]
 
     def test_a_decoder_reading_with_a_banned_character_counts_for_nothing(self):
         line = self.run_it("\u51c0\u91cd", banned="\u51c0")
@@ -218,15 +212,16 @@ class ThirdReading(unittest.TestCase):
         line = self.run_it(third, traditional_only=True)
         self.assertEqual((line["text"], line["status"]), ("\u6de8\u91cd", "review"))
         self.assertEqual(line["readings"]["sikadeer_decoder"], {"text": "", "rejected": "simplified"})
-        self.assertEqual(self.run_it(third)["text"], third)  # the setting decides
+        self.assertEqual(self.run_it(third)["readings"]["sikadeer_decoder"], {"text": third})  # the setting decides
 
-    def test_a_decoder_that_changes_the_text_still_leaves_every_character_a_box(self):
-        line = self.run_it("\u6de8\u91cc")  # a reading neither reader saw: the line text changes
-        self.assertEqual(line["text"], "\u6de8\u91cc")
-        line["_place"] = ("\u51c0\u91cd", [0.9, 0.8], [(0.0, 0.5), (0.5, 1.0)],
+    def test_a_line_the_decoder_settles_still_has_a_box_for_every_character(self):
+        first = "\u6de8\u91cd"  # what PP-OCRv6 read; the line text was Flash's, one character longer
+        line = apply_third_readings(self.result(first, "\u6de8\u91cc\u91cc"), [first])["lines"][0]
+        self.assertEqual(line["text"], first)
+        line["_place"] = (first, [0.9, 0.8], [(0.0, 0.5), (0.5, 1.0)],
                           np.array([(0, 0), (100, 0), (100, 10), (0, 10)], np.float32), False, (200, 50))
         line = attach({"lines": [line]})["lines"][0]
-        self.assertEqual("".join(c["text"] for c in line["chars"]), "\u6de8\u91cc")
+        self.assertEqual("".join(c["text"] for c in line["chars"]), first)
 
 
 if __name__ == "__main__":

@@ -157,7 +157,7 @@ class DualReadEngine:
                 "text": verdict.text, "marked": verdict.marked, "status": verdict.status,
                 "confidence": round(verdict.confidence, 3), "agreement": round(verdict.agreement, 3),
                 "differences": [asdict(d) for d in verdict.differences], "readings": readings,
-                "verdict": verdict, "crop": segmented.crops[i]})
+                "crop": segmented.crops[i]})
             if options.char_boxes:
                 self._boxes(line, a)
             lines.append(line)

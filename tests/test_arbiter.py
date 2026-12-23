@@ -6,8 +6,7 @@ from typing import Any, cast
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
 
-from pipeline.arbiter import (AGREED, RESOLVED, REVIEW, Arbitrator, align, apply_third_readings, finalise,  # noqa: E402
-                              for_decoder, third_opinion)
+from pipeline.arbiter import (AGREED, RESOLVED, REVIEW, Arbitrator, align, apply_third_readings, for_decoder)  # noqa: E402
 from recognizers.base import LineRead, frames_to_text  # noqa: E402
 
 OPTIONS = SimpleNamespace(accept_confidence=0.9, margin=0.2, dictionary_weight=0.2)
@@ -60,45 +59,58 @@ class TwoReaders(unittest.TestCase):
 
 
 class ThirdReader(unittest.TestCase):
-    def setUp(self):
-        self.disputed = arbitrate(line("重量230公斤", p3=0.95), line("重量280公斤", p3=0.97))
+    """PP-OCRv6 reads 重量230公斤, Flash 重量280公斤, and the arbiter leans towards Flash without being sure."""
 
-    def settle(self, third):
-        return third_opinion(self.disputed, "重量230公斤", "重量280公斤", third)
-
-    def test_agreeing_with_either_reader_settles_the_line(self):
-        for text in ("重量230公斤", "重量280公斤"):
-            self.assertEqual((self.settle(text).status, self.settle(text).marked), (RESOLVED, text))
-
-    def test_a_third_different_reading_stays_marked(self):
-        verdict = third_opinion(self.disputed, "重量230公斤", "重量230公斤", "重量230公克")
+    def settle(self, third, first="重量230公斤", second="重量280公斤"):
+        verdict = arbitrate(line(first, 0.95), line(second, 0.97))
         self.assertEqual(verdict.status, REVIEW)
-        self.assertEqual(verdict.text, "重量230公克")
-        self.assertIn("|克⟧", verdict.marked)
+        self.before = {"text": verdict.text, "marked": verdict.marked, "status": REVIEW}
+        entry = self.before | {"readings": {"pp_ocrv6": {"text": first}, "sikadeer_flash": {"text": second}}}
+        result = apply_third_readings({"lines": [entry]}, [third])
+        self.assertEqual(result["lines"][0]["readings"]["sikadeer_decoder"], {"text": third})
+        return result
 
-    def test_a_number_neither_reader_saw_is_ignored(self):
-        self.assertIs(self.settle("重量260公斤"), self.disputed)
+    def assert_unchanged(self, result):
+        self.assertEqual({key: result["lines"][0][key] for key in self.before}, self.before)
+        self.assertEqual(result["review"], 1)
+
+    def test_agreeing_with_pp_ocrv6_settles_the_line(self):
+        for third in ("重量230公斤", "重量２３０ 公斤"):
+            result = self.settle(third)
+            self.assertEqual((result["text"], result["lines"][0]["status"], result["review"]), ("重量230公斤", RESOLVED, 0))
+
+    def test_agreeing_with_flash_alone_leaves_the_mark(self):
+        self.assert_unchanged(self.settle("重量280公斤"))
+
+    def test_agreeing_with_a_mix_of_the_two_leaves_the_mark(self):
+        self.assert_unchanged(self.settle("重量230公克", "重量230公斤", "重量280公克"))
+
+    def test_text_that_neither_reader_saw_never_reaches_the_result(self):
+        for third in ("重量230公克", "重量260公斤", "", "清運" * 40):
+            result = self.settle(third)
+            self.assert_unchanged(result)
+            self.assertEqual(result["text"], "重量2⟦3|8⟧0公斤")
+
+    def test_an_empty_reading_does_not_confirm_an_empty_reading(self):
+        self.assert_unchanged(self.settle("", "", "清運"))
+
+    def test_a_simplified_form_is_not_settled(self):
+        self.assert_unchanged(self.settle("车已清運", "车已清運", "车己清運"))
 
     def test_only_disputed_chinese_lines_go_to_the_decoder(self):
         lines = [{"status": REVIEW, "text": "重量230公斤"}, {"status": REVIEW, "text": "R-2074"},
                  {"status": REVIEW, "text": ""}, {"status": AGREED, "text": "清運"}]
         self.assertEqual([for_decoder(item) for item in lines], [True, False, False, False])
 
-    def test_nothing_or_a_runaway_decoder_changes_nothing(self):
-        for text in ("", "清運" * 40):
-            self.assertIs(self.settle(text), self.disputed)
-
     def test_readings_are_applied_to_the_disputed_lines_in_order(self):
-        def entry(a, b, verdict):
-            return {"text": verdict.text, "marked": verdict.marked, "status": verdict.status, "verdict": verdict,
+        def entry(a, b, status):
+            return {"text": b, "marked": b if status == AGREED else f"⟦{a}|{b}⟧", "status": status,
                     "readings": {"pp_ocrv6": {"text": a}, "sikadeer_flash": {"text": b}}}
 
-        agreed = arbitrate(line("車號"), line("車號"))
-        result = {"lines": [entry("車號", "車號", agreed), entry("重量230公斤", "重量280公斤", self.disputed)]}
-        result = finalise(apply_third_readings(result, ["重量280公斤"]))
-        self.assertEqual((result["text"], result["review"]), ("車號\n重量280公斤", 0))
-        self.assertEqual(result["lines"][1]["readings"]["sikadeer_decoder"], {"text": "重量280公斤"})
-        self.assertNotIn("verdict", result["lines"][0])
+        lines = [entry("車號", "車號", AGREED), entry("清運", "清連", REVIEW), entry("公斤", "公克", REVIEW)]
+        result = apply_third_readings({"lines": lines}, ["清連", "公斤"])
+        self.assertEqual((result["text"], result["review"]), ("車號\n⟦清運|清連⟧\n公斤", 1))
+        self.assertNotIn("sikadeer_decoder", result["lines"][0]["readings"])
 
 
 if __name__ == "__main__":

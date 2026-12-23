@@ -117,7 +117,8 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [Operations](docs/en/operations.md) | How-to | Update, tune, back up, restore, manage accounts |
 | [Troubleshooting](docs/en/troubleshooting.md) | How-to | Fix what you see |
 | [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |
-| [API](docs/en/api.md) | Reference | Which endpoint, fields, errors and examples; [OpenAPI](docs/openapi/ocr.yaml), [Postman](docs/postman/) |
+| [API](docs/en/api.md) | Reference | Which endpoint, fields, errors and examples; [OpenAPI](docs/openapi/ocr.yaml) |
+| [Call the API from Postman](docs/en/postman.md) | How-to | Which files to import, setup, uploading an image, form fields |
 | [Documents API](docs/en/documents-api.md) | How-to | Send whole PDFs, follow and fetch; [OpenAPI](docs/openapi/documents.yaml) |
 | [De-identification API](docs/en/redact-api.md) | Reference | Erase personal data from images and PDFs: fields, kinds, results and limits |
 | [De-identification specification](docs/en/redact-spec.md) | Explanation | The scope, requirements, threat model, design trade-offs and verification of `redact` |

@@ -36,7 +36,7 @@ flowchart TB
   read -->|"agree or settled"| LINES
   read -->|"disputed Chinese line"| T
   read -->|"disputed code or number"| MK
-  T -->|"backs a reader"| LINES
+  T -->|"same as PP-OCRv6"| LINES
   T -->|"otherwise"| MK
   MK --> LINES
   LINES -->|"text"| RES
@@ -299,7 +299,18 @@ The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core
 
 ### Memory: size for the peak
 
-Under concurrent load the `full` process peaked at 6.4 GB, each `dual` process at about 2.5 GB and each `fast` process at about 1 GB (about 1.6 GB once it has done `markdown` or `json`), about 16 to 19 GB in total; a 48 GB machine keeps about 29 GB for the system, gateway and database (measured on a 24 GB M4 Pro, checked 2026-12). These figures are with `coreml:` off and the full model on the CPU, where a later run peaked at 6.6 GB. On the GPU it peaked at 4.9 GB and takes 3.6 to 3.8 GB between jobs, because each job gives back the GPU buffers PyTorch would keep; without that it grew from 4.1 to 5.4 GB in three pages. A `redact` process peaked at 1.9 GB on a page of 50 megapixels. The [default limits](configuration.md#ocr-service) are at least twice these peaks. With `coreml:` on, each `fast` process takes about 2 GB more, so the default limits of `fast` and `dual` double; `dual` processes load the same reader and have not been measured with it on. Measure with `footprint`, because the resident size does not show GPU allocations. Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
+| Process | 152 phone photos and scans | The largest page allowed: 50 megapixels, square, dense | Default limit |
+| :--- | ---: | ---: | ---: |
+| `fast`, `markdown` included | 2.1 GB | 2.7 GB | 4 GB |
+| `dual` | 2.4 GB | 2.9 GB | 5 GB |
+
+Measured on an M5 Max with macOS 27.3 and `coreml:` off, checked 2026-12. With the default numbers of processes, all of them at their peak at once take about 16 GB on a machine with 6 performance cores and the full model on the GPU, and about 23 GB with 8 performance cores and the full model on the CPU. What a page takes, on top of the 0.3 to 1 GB between pages:
+
+- **Text detection**: 1.3 GB for a page of 2048 × 1536 pixels and up to 2 GB for a square one. A larger page is first scaled down to 2048 pixels a side.
+- **SikaDeer-Flash, by the area of the piece it reads**: attention grows with the square of the area. A line of text takes a few MB, a box of 768 × 768 pixels 1.3 GB and one of 1280 × 1280 10 GB. The detector sometimes draws such a box around part of a picture. So a piece of more than 768 × 768 pixels is scaled down to that area, and pieces of more than 512 × 512 are read one at a time.
+- **Freed memory that malloc keeps**: macOS counts it as used by the process. With it, `dual` processes took 3.5 GB on ordinary pages and stayed above 4 GB for several pages after a large picture. The service turns this cache off for its worker processes (`MallocLargeCache=0`), which costs about 2 % more CPU time.
+
+On the CPU the `full` process peaked at 6.6 GB (24 GB M4 Pro, checked 2026-12). On the GPU it peaked at 4.9 GB and takes 3.6 to 3.8 GB between jobs, because each job gives back the GPU buffers PyTorch would keep; without that it grew from 4.1 to 5.4 GB in three pages. A `redact` process peaked at 1.9 GB on a page of 50 megapixels. The [default limits](configuration.md#ocr-service) of `full` and `redact` are at least twice these peaks. With `coreml:` on, each `fast` process takes about 2 GB more, so the default limits of `fast` and `dual` double; `dual` processes load the same reader and have not been measured with it on. Measure with `footprint`, because the resident size does not show GPU allocations. Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
 ### Native, no containers
 

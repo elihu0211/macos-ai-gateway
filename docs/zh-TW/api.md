@@ -2,7 +2,7 @@
 
 [English](../en/api.md) · **繁體中文**
 
-給寫呼叫端程式的人：選哪個端點、送什麼、回什麼、錯誤怎麼處理。可以直接匯入的範例在 [Postman 集合](../postman/)，機器可讀的定義在 [OpenAPI](../openapi/)。
+給寫呼叫端程式的人：選哪個端點、送什麼、回什麼、錯誤怎麼處理。可以直接匯入的範例在 [Postman 集合](postman.md)，機器可讀的定義在 [OpenAPI](../openapi/)。
 
 ## 選哪個端點
 
@@ -30,24 +30,7 @@
 
 ### 用 Postman 試
 
-| 檔案 | 用途 |
-| :--- | :--- |
-| [`macos-ai-gateway.postman_collection.json`](../postman/macos-ai-gateway.postman_collection.json) | 每個端點的請求、說明、檢查與範例回應 |
-| [`local.postman_environment.json`](../postman/local.postman_environment.json) | 在伺服器本機用 |
-| [`server.postman_environment.json`](../postman/server.postman_environment.json) | 從其他機器用，先把 `gateway` 改成你的位址 |
-
-1. 在 Postman 按 **Use resources or import**（v11 是側欄的 **Import**）→ **Import**，把集合與一份環境檔一起拖進去。沒有下載倉庫時，改貼這兩個網址，一次一個：
-
-   ```text
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/macos-ai-gateway.postman_collection.json
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/server.postman_environment.json
-   ```
-
-2. 在右上角的環境選單選用剛匯入的環境。用 `server` 時把 `gateway` 改成你的位址，不加 `/v1`。
-3. 把金鑰填進 `api_key`。值預設只留在你的 Postman 裡：不要按 **Share**，按了會同步到 Postman 的雲端；想加密保存就按 **Secure** 放進 Local Vault。VS Code 擴充功能仍分成兩欄，填 Current value，不要填 Initial value。
-4. 先送「0. 確認連線」的兩個請求，再到「1. OCR」。上傳檔案的請求要先在 **Body** 的 `file` 選檔。
-
-重新匯入新版的集合不會動到環境裡的位址與金鑰。範例資料都是虛構的。
+匯入檔案、設定金鑰、上傳圖片與取回表單欄位的步驟，見[用 Postman 呼叫](postman.md)。
 
 ## OCR 端點
 
@@ -170,14 +153,14 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 
 | `code` | 意義 |
 | :--- | :--- |
-| `annotation_review` | 有值，但辨識器彼此不同意，要由人核對 |
+| `annotation_review` | 有值，但辨識器彼此不同意，或信心值低於 0.5，要由人核對 |
 | `annotation_label` | 頁面上的標籤和要求的不完全相同，實際用的在 `labels` |
 | `annotation_missing` | 頁面上沒有這個標籤 |
 | `annotation_ambiguous` | 有好幾個欄位都符合而且內容不同，列在 `labels` |
 | `annotation_type` | 有內容，但不是要求的數字或 `enum` 裡的值 |
 | `annotation_repeated` | 沒列屬性時，同一標籤又出現一次；全部的值在 `pages[].fields` |
 
-用 `hybrid-ocr`：兩個辨識器互相核對，才會有 `annotation_review`。`pp-ocr` 較快但只讀一次，讀錯時只有 `fields[].confidence` 偏低，不會有提示。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
+用 `hybrid-ocr`：兩個辨識器互相核對，不一致就有 `annotation_review`。`pp-ocr` 較快但只讀一次，只有信心值低於 0.5 的欄位會有提示，讀錯而信心值高的不會。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
 
 ### 用 Mistral 的 SDK
 
@@ -259,7 +242,7 @@ for page in reply.pages:
 | `model_versions` | 讀這一頁的模型與版本，見[模型版本](#模型版本) | 全部 |
 | `lines[].text`、`confidence`、`bbox` | 單行文字、信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
 | `lines[].polygon`、`vertical` | 四點多邊形、是否直書 | `pp-ocr`、`hybrid-ocr` |
-| `lines[].chars` | 有 `char_boxes` 時：該行每個字一筆 `{text, confidence, polygon}`，依閱讀順序，座標是原圖的。`chars` 與該行最終的 `text` 逐字對應，不論文字來自哪個讀取器。位置由 PP-OCRv6 讀法中各字的位置沿行的多邊形切出：仲裁或解碼器換掉的字取被換掉那個字的位置，PP-OCRv6 漏掉的字與相鄰的字平分那一段（其 `confidence` 是該行的） | `pp-ocr`、`hybrid-ocr` |
+| `lines[].chars` | 有 `char_boxes` 時：該行每個字一筆 `{text, confidence, polygon}`，依閱讀順序，座標是原圖的。`chars` 與該行最終的 `text` 逐字對應，不論文字來自哪個讀取器。位置由 PP-OCRv6 讀法中各字的位置沿行的多邊形切出：仲裁換掉的字取被換掉那個字的位置，PP-OCRv6 漏掉的字與相鄰的字平分那一段（其 `confidence` 是該行的） | `pp-ocr`、`hybrid-ocr` |
 | `lines[].marked`、`status`、`agreement` | 覆核標記、`agreed`／`resolved`／`review`、兩讀一致度 | `hybrid-ocr` |
 | `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），送第三讀的行另有 `sikadeer_decoder` | `hybrid-ocr` |
 | `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
@@ -272,7 +255,7 @@ for page in reply.pages:
 
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
-`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：雙讀爭議為 `⟦PP-OCRv6|Flash⟧`，解碼器與雙讀都不同時為 `⟦雙讀結果|解碼器⟧`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。
+`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：爭議寫成 `⟦PP-OCRv6|Flash⟧`。解碼器與 PP-OCRv6 讀得相同時該行定案、去掉標記；讀得不同時標記不變，它的讀法在 `readings.sikadeer_decoder`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。
 
 ### 範例
 
