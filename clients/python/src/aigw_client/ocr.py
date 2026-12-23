@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import random
-import socket
 import ssl
 import time
 import urllib.error
@@ -37,7 +36,8 @@ class RateLimited(GatewayError):
 
 
 class Unavailable(GatewayError):
-    """The gateway or its workers could not answer: 502, 503, 504, 524, no connection, or a timeout."""
+    """The gateway or its workers could not answer: 502, 503, 504, 524, no connection, a timeout, or an answer that
+    was cut off on its way."""
 
 
 class Untrusted(GatewayError):
@@ -337,7 +337,9 @@ class OcrClient:
         except urllib.error.HTTPError as error:
             with error:  # closes the connection, also for a redirect, whose body nobody reads
                 raise self._error(error) from error
-        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, ssl.SSLError) as error:
+        # Everything the network can do to a call, while it is sent and while the answer is read. urllib wraps only
+        # what happens before the answer begins: a body cut short or a status line that is not HTTP arrives as it is
+        except (OSError, http.client.HTTPException) as error:
             if refused_client_certificate(error):
                 raise Unauthorized(NO_CLIENT_CERTIFICATE) from error
             if isinstance(getattr(error, "reason", error), (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError)):
@@ -345,7 +347,9 @@ class OcrClient:
             reason = getattr(error, "reason", None)
             if isinstance(reason, ssl.SSLCertVerificationError):
                 raise Untrusted(f"the certificate of the gateway did not verify: {reason.verify_message}") from error
-            raise Unavailable(f"no answer from the gateway: {error}") from error
+            # http.client quotes what it received in its message: name the kind only
+            said = error if isinstance(error, OSError) else type(error).__name__
+            raise Unavailable(f"no answer from the gateway: {said}") from error
         except ValueError as error:
             raise InvalidResponse(f"the answer is not JSON: {error}") from error
 

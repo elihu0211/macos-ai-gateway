@@ -76,7 +76,7 @@ Over [WireGuard](../../docs/en/deploy-server.md#use-wireguard-instead) use the V
 | Class | Status | Retried |
 | :--- | :--- | :--- |
 | `RateLimited` | 429 | yes, after the `Retry-After` it gives |
-| `Unavailable` | 502, 503, 504, 524, no connection, timeout | yes |
+| `Unavailable` | 502, 503, 504, 524, no connection, timeout, an answer cut off on its way | yes |
 | `Untrusted` | the certificate did not verify; nothing was sent | no |
 | `Unauthorized` | 401, 403; or the client certificate was not accepted | no |
 | `Rejected` | other 4xx; a redirect (3xx) | no |
