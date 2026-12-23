@@ -83,7 +83,7 @@ flowchart TB
   style read fill:transparent,stroke:#3b82f6,stroke-width:1.5px
 ```
 
-整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；去噪與二值化有實作、預設關閉。有紅章壓在行上時，去掉章後再偵測一次，只換掉被壓到的行（[做法與實測](../../../docs/zh-TW/ocr-models.md#紅章壓到的字)）。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。
+整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；去噪與二值化有實作、預設關閉。有紅章壓在行上時，去掉章後再偵測一次，只換掉被壓到的行（[做法與實測](../../../docs/zh-TW/ocr-models.md#紅章壓到的字)）。行距窄到框縱橫黏成一片時，把頁面壓窄再偵測一次，只換掉那一片（[實測](../../../docs/zh-TW/ocr-evaluation.md#行距很窄的頁面)）。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。
 
 ### 服務行程
 
@@ -162,6 +162,8 @@ line   [B, 3, 48, W]       高固定 48、寬依長寬比、值域 [-1, 1]
 probs  [B, T, 18710]       18,708 個字元＋blank＋空格
   └─▶ greedy CTC：取 argmax → 合併重複 → 去掉 blank；每字取最高機率
 ```
+
+每行的輸入寬度只由自己決定：縮放後的寬度，不足 320 補到 320（官方前處理的寬度）；只有寬度相同的行才同批。補白的多寡會改變讀法，所以不補到同批最寬的一行；PaddleX 與舊版那樣做，同一行會因為同頁的其他行而讀出不同的字。
 
 Reader B（SikaDeer-Flash）：
 
@@ -302,7 +304,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
 - `enable_cpu_mem_arena = False`：ONNX Runtime 不留用過的記憶體。macOS 的 malloc 自己也會留，而且算在程序的用量裡，所以 `worker.py` 替工作程序設 `MallocLargeCache=0`。
-- Reader A 可改在 GPU 上跑（預設關閉，`OCR_COREML=true` 開啟；偵測要在 `det_shapes` 列出形狀才會上 GPU）：**一個推論行程**（`pipeline/inference.py`）持有全部 CoreML session，工作行程只做前後處理。偵測輸入與文字行經共享記憶體送過去，控制訊息走 Unix socket（金鑰是行程家族的 `authkey`）。文字行在推論端取每格的最大類別與機率才送回（原始機率太大）。已經在等同一寬度的辨識請求併進同幾次推論，不為了湊批而等待（上限 32 行）。`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用），建完才寫 `.complete`，被中斷的資料夾下次清掉重建。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，每批只補到這幾行需要的寬度），輸出再切回原大小。推論行程死掉由服務重啟（退避到 60 秒），單次推論超過 120 秒自行退出。沒有形狀容得下、session 建不起來、執行失敗、推論行程不在、`OCR_COREML=false` 都走工作行程自己的 CPU session。工作行程的共享記憶體由推論端讀它的那個執行緒在請求處理完後才關閉：numpy 陣列擋不住關閉，提早關會讓推論行程 segfault。
+- Reader A 可改在 GPU 上跑（預設關閉，`OCR_COREML=true` 開啟；偵測要在 `det_shapes` 列出形狀才會上 GPU）：**一個推論行程**（`pipeline/inference.py`）持有全部 CoreML session，工作行程只做前後處理。偵測輸入與文字行經共享記憶體送過去，控制訊息走 Unix socket（金鑰是行程家族的 `authkey`）。文字行在推論端取每格的最大類別與機率才送回（原始機率太大）。已經在等同一寬度的辨識請求併進同幾次推論，不為了湊批而等待（上限 32 行）。`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用），建完才寫 `.complete`，被中斷的資料夾下次清掉重建。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，只有落在同一個形狀的行才同批），輸出再切回原大小。推論行程死掉由服務重啟（退避到 60 秒），單次推論超過 120 秒自行退出。沒有形狀容得下、session 建不起來、執行失敗、推論行程不在、`OCR_COREML=false` 都走工作行程自己的 CPU session。工作行程的共享記憶體由推論端讀它的那個執行緒在請求處理完後才關閉：numpy 陣列擋不住關閉，提早關會讓推論行程 segfault。
 - 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
 - 完整版預設 `device: auto`：有 `mps` 時用 BF16，逐行 0.24 秒、整頁 1.9 秒；在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍），逐行 0.70 秒、整頁 5.2 秒。

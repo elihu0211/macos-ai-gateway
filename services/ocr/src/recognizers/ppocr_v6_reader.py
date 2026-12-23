@@ -16,6 +16,8 @@ from pipeline.inference import on_gpu
 from pipeline.versions import version_of
 from recognizers.base import LineRead, banned_indices, frames_to_text, simplified_indices
 
+NARROWEST = 320  # the width PP-OCRv6 pads a shorter line to
+
 
 class PPOCRv6Reader:
     name = "pp_ocrv6"
@@ -54,18 +56,26 @@ class PPOCRv6Reader:
             return read
         return best_frames(infer(self.session, {self.session.get_inputs()[0].name: tensor})[0], banned)
 
+    def canvas(self, width: int) -> int:
+        """How wide the input for a line of this width is: its own width, at least NARROWEST, and with the GPU the
+        width of the shape that holds it. The other lines have no say in it: padding changes what the model reads."""
+        own = max(NARROWEST, width)
+        bucket = self.gpu.fit((self.gpu_batch, 3, self.height, own)) if self.gpu else None
+        return bucket[3] if bucket else own
+
     def read(self, lines: Sequence[np.ndarray], banned: str = "") -> list[LineRead]:
-        """Horizontal RGB line images -> one reading each. Lines of similar width share a batch.
+        """Horizontal RGB line images -> one reading each, whatever other lines are read with it: only lines with
+        a canvas of the same width share a batch.
         banned: characters this call may not write, on top of the configured ones."""
         pieces = [(owner, piece) for owner, line in enumerate(lines) for piece in split_wide(line, self.max_ratio)]
         widths = [max(16, math.ceil(self.height * p.shape[1] / p.shape[0])) for _, p in pieces]
-        order = sorted(range(len(pieces)), key=widths.__getitem__)
+        by_canvas: dict[int, list[int]] = {}
+        for k, width in enumerate(widths):
+            by_canvas.setdefault(self.canvas(width), []).append(k)
         read: list[LineRead] = [LineRead()] * len(pieces)
-        # a line is padded to the widest of its batch, and padding lowers the confidence: the GPU's small batches pad less
         size = self.gpu_batch if self.gpu else self.batch
-        for start in range(0, len(order), size):
-            part = order[start:start + size]
-            canvas = max(320, max(widths[k] for k in part))
+        for canvas, part in ((canvas, same[start:start + size]) for canvas, same in sorted(by_canvas.items())
+                             for start in range(0, len(same), size)):
             tensor = np.zeros((len(part), 3, self.height, canvas), np.float32)
             for row, k in enumerate(part):
                 resized = cv2.resize(pieces[k][1][:, :, ::-1], (widths[k], self.height))  # the model expects BGR

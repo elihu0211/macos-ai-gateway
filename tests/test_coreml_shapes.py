@@ -224,6 +224,23 @@ class ReaderA(unittest.TestCase):
         self.assertEqual(widest, [320, 640, 960])  # 100 and 200, 500 and 600, 900 alone
         self.assertEqual([r.text for r in read], ["a"] * 5)
 
+    def test_a_line_gets_the_same_input_whatever_is_read_with_it(self):
+        given = []
+
+        def answer(tensor, banned):
+            given.extend(tensor)
+            frames = (len(tensor), tensor.shape[3] // 8)
+            return np.zeros(frames, np.int32), np.zeros(frames, np.float32)
+
+        line, others = np.full((48, 254, 3), 90, np.uint8), [np.full((48, w, 3), 200, np.uint8) for w in (60, 500, 1400)]
+        reader = self.reader(None)
+        with mock.patch.object(reader, "frames", answer):
+            reader.read([line])
+            alone = given.pop()
+            reader.read([others[0], line, *others[1:]])
+        self.assertEqual(sorted(tensor.shape[2] for tensor in given), [320, 320, 500, 1400])
+        self.assertTrue(any(np.array_equal(tensor, alone) for tensor in given))
+
     def test_what_the_gpu_does_not_read_goes_to_the_cpu(self):
         cpu = Session(FREE, lambda x: np.ones((len(x), 5, 3), np.float32))
         gpu = shapes(Session(FREE), [(2, 3, 48, 320)])
