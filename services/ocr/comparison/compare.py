@@ -5,10 +5,9 @@
     port-gpu-det  this branch: one inference process holds all GPU sessions, the detector's included
     port-cpu-det  this branch: the inference process reads the lines, every worker detects on its CPU
 
-Only when --setups names them:
+Only when --setups names it:
 
     cpu-x2        cpu with twice as many fast processes, what the GPU has to beat on a Mac with cores to spare
-    port-gpu-det-threads, port-cpu-det-threads   the same with a thread for each session in the inference process
 
 Each setup gets its own service on a loopback port of its own, its own CoreML cache and documents folder under
 --work, and reads the installed models without writing to them. The full SikaDeer-OCR is never loaded. Phases:
@@ -66,7 +65,6 @@ class Setup:
     inference: bool
     det_shapes: list[list[int]] | None = None  # None: what the tree ships with
     times: float = 1  # fast processes, times what the service decides; main's documentation says half for its GPU option
-    parallel: bool = False  # a thread for each session in the inference process
 
 
 SETUPS = {
@@ -75,8 +73,6 @@ SETUPS = {
     "port-gpu-det": Setup("port", True, True, PAGE_SHAPES),
     "port-cpu-det": Setup("port", True, True, []),
     "cpu-x2": Setup("main", False, False, times=2),
-    "port-gpu-det-threads": Setup("port", True, True, PAGE_SHAPES, parallel=True),
-    "port-cpu-det-threads": Setup("port", True, True, [], parallel=True),
 }
 STANDARD = ("cpu", "main-gpu", "port-gpu-det", "port-cpu-det")
 
@@ -308,8 +304,6 @@ class Run:
         overrides: dict[str, Any] = {"cache_dir": str(self.work / "cache" / name)}
         if setup.det_shapes is not None:
             overrides["det_shapes"] = setup.det_shapes
-        if setup.parallel:
-            overrides["parallel"] = True
         config = self.work / "config" / f"{name}.yaml"
         config.write_text(json.dumps({"coreml": overrides}))  # JSON is YAML
         tree = self.tree(setup)

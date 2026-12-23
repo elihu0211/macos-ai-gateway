@@ -60,7 +60,6 @@ class Coreml:
     rec_batch: int  # lines in one GPU call; recognizer.a_batch still sets how many the CPU takes
     # [height, width] of detection inputs for the GPU; one page sized shape alone takes about 2.7 GB
     det_shapes: list[list[int]]  # none: the detector stays on the CPU
-    parallel: bool  # the inference process has a thread for each session, not one for all
 
 
 @dataclass(frozen=True)

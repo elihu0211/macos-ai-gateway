@@ -11,7 +11,7 @@
 | `port-gpu-det` | 本分支 | 單一推論行程，偵測與辨識都在 GPU |
 | `port-cpu-det` | 本分支 | 單一推論行程，辨識在 GPU，偵測在各 worker 的 CPU |
 
-另外三種要用 `--setups` 指名才跑：`cpu-x2`（`fast` 行程加倍，給核心有餘的 Mac），以及 `port-gpu-det-threads`、`port-cpu-det-threads`（推論行程裡每個 session 一個執行緒，`coreml.parallel`）。
+`cpu-x2` 要用 `--setups` 指名才跑：`fast` 行程加倍的 `cpu`，給核心有餘的 Mac。
 
 ## 在測試主機執行
 

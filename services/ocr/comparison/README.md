@@ -11,7 +11,7 @@ Runs four setups on one Mac, beside the installed services, and writes one resul
 | `port-gpu-det` | this branch | one inference process, detector and recogniser on the GPU |
 | `port-cpu-det` | this branch | one inference process, recogniser on the GPU, detector on every worker's CPU |
 
-Three more run when `--setups` names them: `cpu-x2` (twice as many `fast` processes, for a Mac with cores to spare), and `port-gpu-det-threads` and `port-cpu-det-threads` (a thread for each session in the inference process, `coreml.parallel`).
+`cpu-x2` runs when `--setups` names it: `cpu` with twice as many `fast` processes, for a Mac with cores to spare.
 
 ## Run it on the test host
 

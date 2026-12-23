@@ -102,11 +102,12 @@ class _Lane:
 
 
 class _Server:
-    """`parallel`: a thread for each session, so that runs of different shapes overlap; otherwise one for all."""
+    """A thread for each session, so that runs of different shapes overlap: with one thread for all of them the same
+    pages take about 15 % longer (measured on an M5 Max)."""
 
-    def __init__(self, gpu: dict[str, FixedShapes], parallel: bool = False) -> None:
-        self.gpu, self.parallel = gpu, parallel
-        self.lanes: dict[object, _Lane] = {None: _Lane()}  # None: the one that is always there
+    def __init__(self, gpu: dict[str, FixedShapes]) -> None:
+        self.gpu = gpu
+        self.lanes: dict[object, _Lane] = {None: _Lane()}  # None: for what has no session
         self.ready = threading.Event()
         self.reads = self.merged = 0
 
@@ -185,8 +186,7 @@ class _Server:
 
     def start(self) -> None:
         """Answer what arrives, from now on."""
-        if self.parallel:
-            self.lanes.update({(kind, shape): _Lane() for kind, gpu in self.gpu.items() for shape in gpu.sessions})
+        self.lanes.update({(kind, shape): _Lane() for kind, gpu in self.gpu.items() for shape in gpu.sessions})
         for lane in self.lanes.values():
             threading.Thread(target=self.work, args=(lane,), daemon=True).start()
         self.ready.set()
@@ -240,7 +240,7 @@ def serve(address: str, config: Config) -> None:
     if parent is not None:  # it must not outlive a service that was killed
         threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
     Path(address).unlink(missing_ok=True)  # left by the process this one replaces
-    server = _Server({}, config.coreml.parallel)
+    server = _Server({})
     with Listener(address, family="AF_UNIX", backlog=64, authkey=key()) as listener:
         # workers may connect while the shapes are compiled; they are answered when that is done
         threading.Thread(target=server.accept, args=(listener,), daemon=True).start()

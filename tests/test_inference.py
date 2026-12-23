@@ -134,8 +134,8 @@ class Served(unittest.TestCase):
             np.testing.assert_allclose(answer[1], value, rtol=1e-6)
         wait_for(lambda: peer.segment is None)  # closed once nothing reads it
 
-    def test_with_a_thread_for_each_session_a_long_run_holds_no_other_shape_up(self):
-        self.server.parallel, going = True, threading.Event()
+    def test_a_long_run_holds_no_other_shape_up(self):
+        going = threading.Event()
         self.addCleanup(going.set)
 
         def slow(page):
