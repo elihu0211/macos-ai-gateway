@@ -126,6 +126,23 @@ With the same printed content and the rulings removed, the layout model finds on
 
 Page direction: on another six synthetic documents turned by 90, 180 and 270 degrees, character error rate with `pp-ocr` was about 90% at 90 and 180 degrees and 3.1% at 270 without correction, and 0.15% at all three with it. The full model reads next to nothing from a turned page (0 to 1 of 38 cells found) and 29 once it is upright.
 
+## Pages with their lines close together
+
+When the lines stand about as close as the characters in them, the detection model cannot tell rows from columns: its boxes grow together both ways and the paragraph comes out as nonsense. Where `pp-ocr` and `hybrid-ocr` find such a tangle, they look at the page again pressed to half its width (half its height, on a page that is mostly columns) and exchange that part only; what is still tangled gets one more look at 40% (`services/ocr/src/pipeline/detector.py`). Wrong characters with `pp-ocr` (2026-12-23):
+
+| Pictures | With a tangle | Characters | Wrong, before → after |
+| :--- | ---: | ---: | ---: |
+| The slide that showed the problem, in three qualities | all 3 | 1,011 | 593 → **44** |
+| 392 pages of 60 government PDFs in three qualities, 1,176 pictures | 24 | 13,297 | 1,089 → **459** |
+| Traditional Chinese part of MDPBench, 531 pictures | 32 | 17,004 | 8,673 → **8,187** |
+| Another 211 pages of the same PDFs, 633 pictures, tested after the method was fixed | 13 | 7,014 | 1,309 → **1,277** |
+
+- **Most of it is one slide deck**: 10 of the 24 government pictures are from it and went from 821 wrong characters to 207; the other 14 only from 268 to 252. Six MDPBench pictures got slightly worse, by 44 characters together. The press and the limits were chosen on the first three rows, so these figures are optimistic; the last row had no part in the choice.
+- **The last row hardly improves**: 1,206 of its 1,309 wrong characters are on one slide (three qualities), which is a case of "not solved" below and still has 1,191; the other 10 pictures went from 103 to 86.
+- **Other pages stay as they were**: without a tangle the detector does not run again, and boxes and text are the same as before.
+- **Time**: such a page takes one or two more detections, and detection then takes about 1.5 times as long (one more, 5 pictures) or 1.9 times (two more, 4 pictures). Old and new were timed in turns on a busy machine.
+- **Not solved**: rows whose characters stand clearly further apart than the lines. The model then gives whole columns, which look just like vertical writing, so they are still read as columns (the slide just mentioned, and one in MDPBench). Photos are harder too: the characters are distorted, and some paragraphs stay tangled.
+
 ## Method
 
 The 74 handwriting images are composed from a public [Traditional Chinese handwritten character set](https://github.com/AI-FREE-Team/Traditional-Chinese-Handwriting-Dataset) (CC BY-NC-SA 4.0, not included here) into lines, columns, forms and pages with known text. Photos are simulated with tilt, uneven light, blur, noise and JPEG compression. "Touching characters" overlap each other, the closest thing to joined-up writing in the set. The printed pages are synthetic documents and pages of a public government publication rendered to images, degraded the same way.
