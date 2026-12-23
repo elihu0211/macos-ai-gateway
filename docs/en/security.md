@@ -6,15 +6,15 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 | Question | State | In one line |
 | :--- | :--- | :--- |
-| [1. SSL inspection](#1-does-it-withstand-ssl-inspection-by-a-company-firewall) | No | The public address has a public certificate, and a computer that trusts the company's CA accepts the interception; ask their IT to exclude this host name |
-| [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS is the only layer; Cloudflare and the server both see the image |
+| [1. SSL inspection](#1-does-it-withstand-ssl-inspection-by-a-company-firewall) | Cloudflare Tunnel: no. WireGuard: yes | The tunnel has a public certificate, and a computer that trusts the company's CA accepts the interception: ask their IT to exclude this host name. WireGuard accepts only the public keys that were exchanged |
+| [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS or WireGuard is the only layer; the server sees the image, and so does Cloudflare when the call comes through its tunnel |
 | [3. A false public key](#3-how-do-callers-know-the-certificate-is-the-real-one) | Ordinary HTTPS checks | The system trust store verifies it; the issuer shows whether a company device inspects the connection |
 | [4. Written to the SSD](#4-are-files-written-to-the-ssd) | Yes | The documents API keeps the upload until the job ends and the result for 24 hours more |
 | [5. Proof of deletion](#5-can-you-prove-a-file-is-destroyed) | Partly | A signed deletion record; it proves neither that no other copy exists nor that the blocks of the SSD are cleared |
 | [6. Left after a crash](#6-does-a-crash-leave-files-behind) | Yes, cleared on restart | Clean-up code does not run when a process is killed; the next start does it |
 | [7. Keys](#7-where-are-the-keys-and-can-operators-export-them) | Partly | In the Keychain, but whoever can log in as the service account can export them |
 | [8. Recorded content](#8-does-litellm-record-files-or-results) | Mostly | Images and results reach neither the database nor the logs; error messages do |
-| [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the public entry has no rate limit |
+| [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the public entry has no rate limit; a WireGuard peer reaches the admin UI |
 | [10. Memory](#10-does-memory-run-out-when-many-people-upload-large-files) | Partly | Not with ordinary scans; it may when every limit is reached at once |
 | [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
 | [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Yes | Scripts never run; a PDF is parsed in a sandboxed process, and too much time or memory costs one job |
@@ -23,25 +23,27 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 ### 1. Does it withstand SSL inspection by a company firewall
 
-**No.** Other machines come in through Cloudflare, which presents a public certificate. On a computer that already trusts the company's own CA, the inspecting device can open the connection and see files, keys and results.
+**Not through Cloudflare Tunnel; through WireGuard it does.** The tunnel presents a public certificate. On a computer that already trusts the company's own CA, the inspecting device can open the connection and see files, keys and results. With the tunnel:
 
 - **TLS 1.3 alone does not stop it.** The inspecting device signs a certificate with the company's own CA. A computer that already trusts that CA accepts it, whatever the TLS version.
 - **Pinning the certificate is no way out.** Cloudflare replaces it regularly and [does not support pinning](https://developers.cloudflare.com/ssl/reference/certificate-pinning/).
 - **Ask the caller's IT to exclude this host name from decryption.** Who issued the certificate received tells whether the connection is inspected, see [question 3](#3-how-do-callers-know-the-certificate-is-the-real-one).
 
+[WireGuard](deploy-server.md#use-wireguard-instead) uses no certificate and does not care which CAs a computer trusts: each end accepts only the public key exchanged beforehand, and a device in between can let the traffic pass or stop it, nothing else. The way from the calling program to the peer's WireGuard is plain HTTP, though, and for the peer to protect.
+
 ### 2. Is the content still protected when HTTPS is broken
 
-**No.** Images travel as base64 in JSON and PDFs as they are. Once TLS is opened, files, virtual keys and results are plain text.
+**No.** Images travel as base64 in JSON and PDFs as they are. Once TLS or WireGuard is opened, files, virtual keys and results are plain text.
 
 - **"Zero knowledge" does not hold.** OCR has to read the image, so the server always sees plain text. Please do not claim otherwise.
 - **Web Crypto in the browser does not stop someone who can change the traffic**, because they can also change the page that does the encrypting. This project has no upload page of its own either.
-- **Do not send documents that no third party may see through Cloudflare Tunnel.** TLS ends at Cloudflare, which can read the content. Process them on the server, or call through the [SSH tunnel](deploy-server.md#8-issue-keys): the content is then opened only on this Mac.
+- **Do not send documents that no third party may see through Cloudflare Tunnel.** TLS ends at Cloudflare, which can read the content. Call through [WireGuard](deploy-server.md#use-wireguard-instead) or the [SSH tunnel](deploy-server.md#8-issue-keys), or process them on the server: the content is then opened only on this Mac.
 
 Not done: envelope encryption (HPKE) for the documents API, so that only the OCR service can open a file. It is worth doing only when documents must travel through Cloudflare without it seeing them, and the results have to be encrypted too.
 
 ### 3. How do callers know the certificate is the real one
 
-**The system trust store verifies it, as for any HTTPS site. Never turn verification off.** Cloudflare obtains the certificate; [Let's Encrypt, Google Trust Services or SSL.com issues it](https://developers.cloudflare.com/ssl/reference/certificate-authorities/), it is [valid for 90 days](https://developers.cloudflare.com/ssl/reference/certificate-validity-periods/) and replaced automatically, so do not compare fingerprints.
+**The system trust store verifies it, as for any HTTPS site. Never turn verification off.** (WireGuard has no certificate: take the public key from an administrator you really know.) Cloudflare obtains the certificate; [Let's Encrypt, Google Trust Services or SSL.com issues it](https://developers.cloudflare.com/ssl/reference/certificate-authorities/), it is [valid for 90 days](https://developers.cloudflare.com/ssl/reference/certificate-validity-periods/) and replaced automatically, so do not compare fingerprints.
 
 Look at the issuer on the caller's side; if it is the company's own CA, the connection is opened on the way:
 
@@ -102,6 +104,7 @@ Ask your legal department whether a contract requires it, how long records must 
 - **Separate accounts keep operators out:** run the services under a macOS account of their own, whose password operators do not have, and give them no `sudo`. For administration, [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account). The whole set-up with a dedicated account has not been tested.
 - **The Secure Enclave cannot hold the master key.** It only keeps P-256 keys it made itself, and LiteLLM needs the key in plain text to work.
 - **There is no private key for decryption**, because there is no encryption above TLS. What to guard for the public entry are the [two credentials](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/) in `~/.cloudflared/`: `cert.pem` manages every tunnel of the account, so delete it after the set-up; `<UUID>.json` runs this tunnel, and whoever has it could start a second connector and receive part of the requests (inferred, not tested).
+- **The private key of WireGuard is in the login Keychain too** (`WIREGUARD_PRIVATE_KEY`). It reaches wireproxy through the environment at the start and is not written to the configuration. Whoever has it can pose as this Mac towards the peers and receive the files and keys they send. If it leaks, [change it](deploy-server.md#what-to-know-when-using-it) and have the peers replace the public key.
 - **Make PostgreSQL ask for a password.** Homebrew's default asks for none, so other accounts on the same Mac can read and change the database. `healthcheck.sh` warns when it does; [step 4 of the deployment](deploy-server.md#4-install-the-tools) says how to change it.
 
 ### 8. Does LiteLLM record files or results
@@ -126,8 +129,10 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | OCR and de-identification services | `127.0.0.1` | Fixed, no setting changes it |
 | LiteLLM | `127.0.0.1` by default | `GATEWAY_HOST` can open it, but as plain HTTP, for tests only |
 | `cloudflared` | No inbound port; one metrics port on this machine | Connects out to Cloudflare and forwards only the calling paths; the admin UI is not published |
+| `wireproxy` (WireGuard) | TCP 4000 of the VPN address, which is on no network interface of this Mac; a random UDP port to connect out | Only peers whose public key was exchanged can connect; it forwards whole connections, whatever the path |
 
 - **The public entry has no rate limit.** Cloudflare Free has [one rate limiting rule, which counts by IP only](https://developers.cloudflare.com/waf/rate-limiting-rules/), and the deployment steps do not set it. LiteLLM limits each key instead: a new one gets 16 requests at a time and 600 a minute unless you [give it others](deploy-server.md#8-issue-keys). Keys made before this default have no limit until you set one. Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
+- **A WireGuard peer reaches the admin UI and the management API.** Unlike Cloudflare Tunnel it cannot let only the calling paths through, so the login and the keys are all that stand in between. Use a firewall or network policy on the peer's side to restrict who can connect, and never give a peer the master key.
 - **`127.0.0.1` does not tell accounts apart.** Any program on the same Mac can use the inference services without a key, though it cannot see other callers' documents.
 
 ## Memory, engines and hostile files
@@ -203,7 +208,8 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 
 **You can say:**
 
-- Traffic uses TLS. For calls from other machines TLS ends at Cloudflare, which passes them on through Cloudflare Tunnel; Cloudflare is a third party that can see the content.
+- Calls through Cloudflare Tunnel use TLS, which ends at Cloudflare before they are passed on to the server; Cloudflare is a third party that can see the content.
+- Calls through WireGuard are encrypted between the two ends, and no third party opens them on the way.
 - Files uploaded through the documents API are deleted when the job ends, and results 24 hours after completion or on request.
 - Images and results are not written to the gateway's database or logs. Usage records are kept for 90 days.
 - After a document is deleted, a deletion record signed by the server can be had.

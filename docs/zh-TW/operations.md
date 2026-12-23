@@ -250,6 +250,8 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 cloudflared service uninstall
 ```
 
+有用 WireGuard 時，在新機器照[改用 WireGuard](deploy-server.md#改用-wireguard)安裝並產生新的金鑰，`wireproxy.conf` 從舊機器複製。請對端把舊的公鑰換成新的，VPN 位址沿用，呼叫端不用改。
+
 ## 升級相依
 
 在開發端做，見[開發](development.md#升級-litellm)；推送後伺服器只執行 `scripts/update.sh`。

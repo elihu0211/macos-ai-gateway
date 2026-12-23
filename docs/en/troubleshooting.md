@@ -32,6 +32,10 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 403 with `error code: 1010` | Cloudflare's Browser Integrity Check refuses the caller's User-Agent, such as the default one of Python's `urllib` | [Turn it off for this hostname](deploy-server.md#settings-at-cloudflare), or have the program send a `User-Agent` of its own |
 | `cloudflared` keeps restarting and logs ``use `cloudflared tunnel run` to start tunnel`` | The service definition written by `cloudflared service install` lacks `tunnel run` | [Add the two arguments](deploy-server.md#run-it-as-a-service) |
 | 404 on `/ui` at the public address | The tunnel publishes only the calling paths | Use the [SSH tunnel](deploy-server.md#8-issue-keys) to port 4000 |
+| `wireguard` keeps restarting | The last line of `wireguard.log` says why: the configuration, the program or the key is missing, or the host name in `Endpoint` cannot be looked up | Correct what it names and check with `scripts/wireguard.sh --check` |
+| `wireguard` is `running` but the peer cannot connect, and `wireguard.log` repeats `Handshake did not complete` | The peer does not answer: a wrong public key or `Endpoint`, or a firewall stops UDP | Compare the public keys and the port on both ends; the peer's firewall has to let that UDP port in, and the network of this Mac has to let UDP out |
+| `Received handshake response` is there, but the peer cannot reach the VPN address | The VPN addresses of the two ends do not match | The `Address` of one end has to be in the `AllowedIPs` of the other |
+| A call through WireGuard gets no answer until it times out | The gateway is down | Look at `gateway` in `scripts/service.sh status`; [why it does not fail at once](deploy-server.md#what-to-know-when-using-it) |
 | 524 through Cloudflare | No answer within 125 seconds | Use the [Documents API](documents-api.md), send smaller pages, or lower concurrency |
 
 ## Status codes

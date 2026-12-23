@@ -33,6 +33,9 @@ Its certificate is public and checked against the system's trust store; a certif
 `Untrusted` before the key or the page is sent. For a gateway behind a proxy of your own, `ca_file` names the only root
 to trust, and `client_cert` and `client_key` are the certificate to show.
 
+Over [WireGuard](../../docs/en/deploy-server.md#use-wireguard-instead) use the VPN address of the server, such as
+`http://192.0.2.1:4000`: the VPN encrypts the call, so there is no certificate.
+
 ## Errors
 
 | Class | Status | Retried |

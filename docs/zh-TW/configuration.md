@@ -6,7 +6,7 @@
 
 ## settings.env
 
-本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `LOG_DIR` 或改 `AUTO_UPDATE` 則執行 `install`。
+本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `LOG_DIR`，或改 `AUTO_UPDATE`、`WIREGUARD`，則執行 `install`。
 
 所有設定與預設值都在 [`config/defaults.env`](../../config/defaults.env)，它也是範例檔，要改哪一行就複製哪一行。腳本與 Python 服務讀的是同一份，預設值不寫在別處。每個設定依序取第一個有值的來源：
 
@@ -30,6 +30,7 @@
 | `KEY_RPM_LIMIT` | 600 | 同上，每分鐘的請求數 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
 | `AUTO_UPDATE` | 未設 | `true` 時每天 04:30 部署最新的已簽署版本標籤，見[自動更新](operations.md#自動更新) |
+| `WIREGUARD` | 未設 | `true` 時多一個 `wireguard` 工作，讓其他機器經 WireGuard 連入，見[改用 WireGuard](deploy-server.md#改用-wireguard) |
 | `TRUST_LOCAL_PROXY` | 未設 | 用 Cloudflare Tunnel（`cloudflared`）轉進閘道時設 `true`，閘道才採用轉送來的來源位址 |
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
@@ -114,6 +115,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、錯誤文字不入庫、用量留 90 天 |
 | `services/<name>/service.env` | 服務的本機埠取自哪個設定 |
 | `deploy/cloudflared.example.yml` | Cloudflare Tunnel 的 ingress 規則範本 |
+| `deploy/wireproxy.example.conf` | WireGuard 的設定檔範本 |
 
 ## 腳本
 
@@ -130,6 +132,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `scripts/release.sh v1.2.3 [帳號@伺服器]` | 在開發機簽章並[發布 `main` 最新的提交](operations.md#發布版本)；指定伺服器就立刻部署並回報結果 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
+| `scripts/wireguard.sh` | 前景執行 WireGuard；加 `--check` 只檢查設定檔 |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
 | `services/redact/evaluate.py` | 量去識別化的[召回率](redact-spec.md#召回率)：`generate` 產生虛構個資的頁面，`score` 逐類計分 |
@@ -157,6 +160,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `LITELLM_UI_PASSWORD` | `setup.sh` | 初始帳號密碼 |
 | `LITELLM_DATABASE_URL` | `setup.sh` | 資料庫連線字串 |
 | `HF_TOKEN` | 你自己 | 只有下載權重時用 |
+| `WIREGUARD_PRIVATE_KEY` | 你自己 | 這台 Mac 的 WireGuard 私鑰，只有用 WireGuard 時才有 |
 
 ## 檔案位置
 
@@ -168,5 +172,6 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`、`backups/`、`documents/`（文件工作，不備份） |
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | 誰能簽[自動更新](operations.md#自動更新)的版本；你自己建立 |
+| `~/Library/Application Support/macos-ai-gateway/wireproxy.conf` | WireGuard 的對端與位址，不含私鑰；你自己建立 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
 | `~/.cloudflared/` | Tunnel 的 `config.yml` 與執行憑證 `<UUID>.json`；服務定義是 `~/Library/LaunchAgents/com.cloudflare.cloudflared.plist` |
