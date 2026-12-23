@@ -47,8 +47,8 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | Name | Default | Effect |
 | :--- | :--- | :--- |
 | `OCR_PORT` | 8001 | Loopback port of the service; the gateway and the redact service follow it |
-| `OCR_FAST_WORKERS` | Half the performance cores, 1 to 8 | Apple Vision and PP-OCRv6 processes |
-| `OCR_DUAL_WORKERS` | Performance cores ÷ 4 | Dual-read processes |
+| `OCR_FAST_WORKERS` | One per 2 cores, efficiency cores not counted, as far as the [memory](architecture.md#memory-size-for-the-peak) goes | Apple Vision and PP-OCRv6 processes; they [share the cores](architecture.md#two-pools-share-the-cores) with the dual-read processes |
+| `OCR_DUAL_WORKERS` | One per 4 cores, likewise | Dual-read processes |
 | `OCR_QUEUE_FAST`, `OCR_QUEUE_DUAL`, `OCR_QUEUE_FULL` | 64, 32, 16 | Jobs that may wait for each pool |
 | `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
@@ -58,7 +58,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120; twice that with `OCR_COREML` on | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | The same for the full model, whether it runs on the CPU or the GPU |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
-| `OCR_COREML` | `coreml.enabled`, off | `true` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
+| `OCR_COREML` | `coreml.enabled`, off | `true` runs reader A on the GPU; each `fast` process takes about 2 GB more, so the default number of processes counts 6 GB for each instead of 3; halve `OCR_FAST_WORKERS` if you set it. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, `pp-ocr` and `hybrid-ocr` (`text`, `markdown`, `json`) write no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used. A file of your own needs only the keys that differ |
@@ -70,7 +70,7 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | Name | Default | Effect |
 | :--- | :--- | :--- |
 | `REDACT_PORT` | 8002 | Loopback port of the service; the gateway follows it |
-| `REDACT_WORKERS` | Half the performance cores, 1 to 4 | Worker processes; each holds a page while the OCR service reads it |
+| `REDACT_WORKERS` | One per 2 cores, efficiency cores not counted, 1 to 4 | Worker processes; each holds a page while the OCR service reads it |
 | `REDACT_QUEUE` | 32 | Jobs that may wait |
 | `REDACT_JOB_TIMEOUT` | 900 | Seconds before a hung worker is replaced |
 | `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | The OCR service that reads the pages |

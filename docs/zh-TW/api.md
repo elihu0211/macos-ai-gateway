@@ -383,6 +383,7 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
  "lanes": {"fast": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "dual": {"slots": 2, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "full": {"slots": 1, "queue": 16, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+ "cores": {"total": 8, "used": 0},
  "bodies": {"budget_mb": 2048, "used_mb": 0, "requests": 0, "rejected": 0},
  "merged_jobs": 0}
 ```
@@ -393,6 +394,7 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
 | `slots`、`queue` | 工作程序數與可等待的位置 |
 | `pending`、`done`、`rejected` | 目前在服務內的數量；啟動以來完成與退回的數量 |
 | `seconds` | 單一工作的移動平均耗時 |
+| `cores` | `fast` 與 `dual` 共用的核心數，以及目前的工作算占用幾個；每一組隨時都能跑一件，所以 `used` 可能大於 `total` |
 | `bodies` | 為請求內文預留的記憶體、占用它的請求數，以及啟動以來退回的數量 |
 | `merged_jobs` | 爭議行併進同一次解碼的請求數 |
 

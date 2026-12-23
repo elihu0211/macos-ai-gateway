@@ -2,6 +2,7 @@
 
 `Bodies` decides whether there is memory for the body of a request, before it is read.
 `Lane` decides whether a request may come in.
+`Cores` shares the processor cores between pools, so that each pool may have processes for all of them.
 `WorkerPool` feeds worker processes from one queue, merges compatible jobs, and replaces a process
 that hangs, dies, takes too much memory or cannot load what it needs without disturbing the others.
 """
@@ -198,6 +199,59 @@ class Bodies:
                 "rejected": self.rejected}
 
 
+class _Turn:
+    """A process waiting for cores."""
+
+    def __init__(self, pool: str, cores: int) -> None:
+        self.pool, self.cores = pool, cores
+        self.granted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+
+class Cores:
+    """The processor cores that several pools share. They are counted, not bound: macOS places the threads.
+
+    A pool may always run one job, so quick work never waits for the slow work of another pool to end. Beyond that one
+    a job starts when its cores are free, first come, first served. So a pool alone gets the whole machine, and pools
+    that are busy together do not start more threads than there are cores to run them.
+    """
+
+    def __init__(self, total: int) -> None:
+        self.total, self.used = total, 0
+        self.running: collections.Counter[str] = collections.Counter()
+        self.waiting: collections.deque[_Turn] = collections.deque()
+
+    @contextlib.asynccontextmanager
+    async def hold(self, pool: str, cores: int) -> AsyncGenerator[None]:
+        turn = _Turn(pool, cores)
+        self.waiting.append(turn)
+        self._grant()
+        try:
+            await turn.granted
+            yield
+        finally:
+            if turn in self.waiting:  # cancelled before its turn came
+                self.waiting.remove(turn)
+            else:
+                self.used -= cores
+                self.running[pool] -= 1
+            self._grant()
+
+    def _grant(self) -> None:
+        full = False  # once somebody has to wait for cores, nobody behind may take them
+        for turn in list(self.waiting):
+            if self.running[turn.pool] and (full or self.used + turn.cores > self.total):
+                full = True
+                continue
+            self.waiting.remove(turn)
+            self.used += turn.cores
+            self.running[turn.pool] += 1
+            if not turn.granted.done():
+                turn.granted.set_result(None)
+
+    def stats(self) -> dict[str, int]:
+        return {"total": self.total, "used": self.used}
+
+
 def _die_with_parent() -> None:
     """A worker of a service that was killed must go too: nothing tells it, and it would keep its models
     in memory beside those of the restarted service."""
@@ -279,11 +333,16 @@ class WorkerPool:
     RELOAD_AFTER says. Till then it leaves the jobs to processes that are not "failed"; when there is none it runs
     them itself, and one that succeeds makes it "ready" but does not call the new start off: not every job uses what
     could not load. After the last try it takes jobs like any other.
+
+    With `share` a job starts only when `hold` of `Cores` lets it: the cores, the name of this pool and what one job
+    takes of them.
     """
 
     def __init__(self, size: int, preload: Callable[[], object] | None = None, batch_limit: int = 0,
-                 timeout: float = 300, record: Callable[[float], None] | None = None, memory_limit: int = 0) -> None:
+                 timeout: float = 300, record: Callable[[float], None] | None = None, memory_limit: int = 0,
+                 share: tuple[Cores, str, int] | None = None) -> None:
         self.preload, self.batch_limit, self.timeout, self.memory_limit = preload, batch_limit, timeout, memory_limit
+        self.share = share
         self.record = record  # called with the duration of the call, once per job, waiting time excluded
         self.working = [asyncio.Lock() for _ in range(size)]  # held while the process in that place runs a job
         self.reloading = asyncio.Lock()
@@ -333,19 +392,19 @@ class WorkerPool:
         return (process.retried and process.state == "failed"
                 and any(other.state != "failed" for other in self.processes))
 
-    async def _next(self, index: int) -> _Job:
+    async def _waiting(self, index: int) -> None:
+        """Until there is a job for the process in this place."""
         while not self.jobs or self._leaves_jobs(index):
             if self.jobs:
                 await asyncio.sleep(WATCH_EVERY)  # look again: there may be another process in this place by then
             else:
                 self.arrived.clear()
                 await self.arrived.wait()
-        return self.jobs.popleft()
 
-    async def _take(self, index: int) -> list[_Job]:
-        """The next job for the process in this place, plus the neighbours that can share its call."""
-        batch = [await self._next(index)]
-        first = batch[0]
+    async def _take(self) -> list[_Job]:
+        """The next job, plus the neighbours that can share its call."""
+        first = self.jobs.popleft()
+        batch = [first]
         if first.batch and self.batch_limit:
             size = len(first.payload)
             while (self.jobs and self.jobs[0].batch and self.jobs[0].function == first.function
@@ -414,10 +473,18 @@ class WorkerPool:
 
     async def _serve(self, index: int) -> None:
         while True:
-            jobs = await self._take(index)
-            if jobs:
-                async with self.working[index]:
-                    await self._call(index, jobs)
+            await self._waiting(index)
+            async with self._cores():
+                # another process may have taken the job while this one waited for cores
+                if self.jobs and not self._leaves_jobs(index) and (jobs := await self._take()):
+                    async with self.working[index]:
+                        await self._call(index, jobs)
+
+    def _cores(self) -> contextlib.AbstractAsyncContextManager[None]:
+        if not self.share:
+            return contextlib.nullcontext()
+        cores, name, one = self.share
+        return cores.hold(name, one)
 
     async def _call(self, index: int, jobs: list[_Job]) -> None:
         """Run the jobs as one call in the process of this place, and give each its answer."""

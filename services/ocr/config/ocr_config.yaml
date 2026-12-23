@@ -13,8 +13,8 @@ models:
   structure: models/structure                   # layout/ and table/, fetched by services/ocr/fetch.sh
 
 cpu:
-  fast_workers: 0        # processes for apple-vision and pp-ocr; 0 = half the performance cores, at most 8
-  dual_workers: 0        # processes for hybrid-ocr; 0 = performance cores / reader threads
+  fast_workers: 0        # processes for apple-vision and pp-ocr; 0 = one per 2 cores, as far as the memory goes
+  dual_workers: 0        # processes for hybrid-ocr; 0 = one per 4 cores, as far as the memory goes
   det_threads: 4
   reader_a_threads: 4    # the two readers run at the same time, each with its own threads
   reader_b_threads: 4

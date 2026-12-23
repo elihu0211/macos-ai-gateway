@@ -34,6 +34,16 @@ class Values(unittest.TestCase):
         self.assertEqual(sorted(NAMES), sorted(resolve({})))
         self.assertEqual(len(NAMES), len(set(NAMES)))
 
+    def test_every_core_counts_but_the_efficiency_cores(self):
+        for chip, levels, cores in (("M4 Pro", ["Performance", 8, "Efficiency", 4], 8),
+                                    ("M5 Max", ["Super", 6, "Performance", 12], 18),
+                                    ("no levels", [], os.cpu_count())):
+            answers = [[str(len(levels) // 2)], *([levels[at], str(levels[at + 1])] for at in range(0, len(levels), 2))]
+            with self.subTest(chip), unittest.mock.patch.object(settings, "_sysctl", side_effect=answers):
+                self.assertEqual(settings.performance_cores(), cores)
+        with unittest.mock.patch.object(settings, "_sysctl", side_effect=subprocess.CalledProcessError(1, "sysctl")):
+            self.assertEqual(settings.performance_cores(), os.cpu_count())
+
     def test_the_defaults_can_be_used(self):
         for group in settings.GROUPS:
             load(group, {})

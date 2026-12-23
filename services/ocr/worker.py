@@ -34,8 +34,9 @@ import mistral
 from aigw import document, errors, upload
 from aigw.images import media_type
 from aigw.memory import MB
-from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
-from aigw.settings import Ocr, load, performance_cores
+from aigw.queueing import (
+    Abandoned, Bodies, Cores, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool)
+from aigw.settings import Ocr, load, memory_gb, performance_cores
 from annotation import Annotation
 from documents import api as documents_api
 from documents.identity import Gateway
@@ -51,12 +52,27 @@ from recognizers.base import ReadOptions
 
 settings = load(Ocr)
 config = jobs.config
-CORES = performance_cores()
 MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr")
+CORES = performance_cores()
+# Cores one job counts for. Each of these pools has processes for the whole machine and shares it with the other.
+COST = {"fast": 2, "dual": 4}
+
+
+def processes(pool, cores, memory, coreml):
+    """As many processes as it takes to fill the cores, or fewer: 8 GB of memory are for the full model and the other
+    programs, and a page may take 3 GB, or 6 GB with CoreML on (docs/en/architecture.md, "Memory")."""
+    return max(1, min(cores // COST[pool], (memory - 8) // (6 if coreml else 3)))
+
+
+def cost(pool, workers, cores):
+    """Less than COST where the settings ask for more processes than that lets work at the same time."""
+    return max(1, min(COST[pool], cores // workers))
+
+
 # processes per pool, and jobs that may wait for each
 WORKERS = {
-    "fast": config.cpu.fast_workers or min(8, max(1, CORES // 2)),
-    "dual": config.cpu.dual_workers or max(1, CORES // 4),
+    "fast": config.cpu.fast_workers or processes("fast", CORES, memory_gb(), config.coreml.enabled),
+    "dual": config.cpu.dual_workers or processes("dual", CORES, memory_gb(), config.coreml.enabled),
     "full": 1,  # one copy of the large model; line crops of waiting requests are merged into its calls
 }
 QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "full": settings.ocr_queue_full}
@@ -369,9 +385,11 @@ async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
 async def lifespan(application: FastAPI):
     state["lanes"] = {name: Lane(WORKERS[name], QUEUES[name]) for name in WORKERS}
     warm = {"fast": jobs.warm_fast, "dual": jobs.warm_dual, "full": jobs.warm_full if jobs.present("full") else None}
+    cores = state["cores"] = Cores(CORES)
     state["pools"] = {
         name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
-                         record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB)
+                         record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB,
+                         share=(cores, name, cost(name, WORKERS[name], CORES)) if name in COST else None)
         for name in WORKERS
     }
     store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600,
@@ -448,6 +466,7 @@ async def health():
     failed = "failed" in pools.values()
     body = {"status": "failed" if failed else "ok", **pools,
             "lanes": {name: lane.stats() for name, lane in state["lanes"].items()},
+            "cores": state["cores"].stats(),
             "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
             "documents": {"unfinished": app.state.documents.store.active()}}
