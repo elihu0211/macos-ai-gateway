@@ -22,7 +22,7 @@ Same shape as OCR: `POST /v1/chat/completions` with exactly one image or PDF as 
 | `entities` | A list from the [table below](#entities); default: all of them; `[]`: none | The kinds of text to find |
 | `visual` | A list of `seal`, `image`, `red_seal`, `faces`, `barcodes`; default none | What is not text, to paint as well |
 | `ocr_model` | `pp-ocr` (default), `hybrid-ocr`, `apple-vision` | Who reads the page. `apple-vision` has no character boxes, so it paints the whole line; it cannot find seals or pictures. A request with neither `entities` nor `visual` is refused |
-| `mask_review` | `true` or `false` (default) | `hybrid-ocr` only: also paint every line it left marked for review |
+| `mask_review` | `true` or `false` (default) | `hybrid-ocr` only: also paint every line it left marked for review, lines under a red stamp included |
 | `pad` | 0 to 64, default 4 | Pixels added around every box |
 | `fill` | `black` (default), `#RRGGBB` or `background` | How a box is erased. `#RRGGBB` paints one colour of your choice, such as `#FFFFFF`; in a colour close to the paper or the text, a reviewer cannot tell where. `background` samples the paper around the box so that the field looks never filled in. See [fill](#fill) |
 | `dry_run` | `true` or `false` (default) | Find only: `image` and `pdf` are `null` |
@@ -116,7 +116,7 @@ A standard `chat.completion`. `choices[0].message.content` is a JSON string:
 | `pages` | PDF only, otherwise `null`: for each page its `page` number, `width` and `height` in pixels at `dpi`, `review` and `truncated` |
 | `dpi` | PDF only: the resolution the pages were rendered at |
 | `fill` | The fill that was used: `black`, `#RRGGBB` or `background` |
-| `review` | Lines `hybrid-ocr` left marked for review: they may be misread exactly where the data is. For a PDF, the total |
+| `review` | Lines `hybrid-ocr` left marked for review and, with either engine, lines [under a red stamp](ocr-models.md#writing-under-a-red-stamp): they may be misread exactly where the data is. For a PDF, the total |
 | `truncated` | The reading ran too long, so lines may be missing. For a PDF, true when any page did |
 
 For a PDF the same keys come back with `image` `null`, `pdf` set and the extras above:

@@ -30,6 +30,11 @@ def _text(lines: Sequence[dict[str, Any]]) -> str:
     return "".join(line.get("plain", line["text"]) for line in lines).strip()
 
 
+def _written(lines: Sequence[dict[str, Any]]) -> Sequence[dict[str, Any]]:
+    """The lines without the characters of a stamp that lies over other writing, which nobody wrote into the form."""
+    return [line for line in lines if line.get("stamp") != "text"]
+
+
 def _field(key: str, value: str, lines: Sequence[dict[str, Any]], bbox: Sequence[float]) -> dict[str, Any]:
     """`bbox` is where the value goes when nothing is written there."""
     if lines:
@@ -60,7 +65,8 @@ def of_table(cells: Sequence[Place]) -> list[dict[str, Any]]:
     """Label cells, each with its value in the next cell of the row."""
     rows: dict[int, list[Place]] = {}
     for cell in cells:
-        rows.setdefault(cell.row, []).append(cell)
+        # a red label that touches a stamp may pass for its text: a cell with nothing else in it keeps it
+        rows.setdefault(cell.row, []).append(cell._replace(lines=_written(cell.lines) or cell.lines))
     within: list[dict[str, Any]] = []  # label and value in one cell
     pairs: list[tuple[str, str, Place]] = []  # (group, label, value cell)
     groups: list[tuple[int, str]] = []  # (the last row it covers, its label)
@@ -106,6 +112,6 @@ def of_lines(lines: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     fields: list[dict[str, Any]] = []
     for line in lines:
         for key, value in _split(_text([line])):
-            source = [line] if value else _beside(line, lines)
+            source = [line] if value else _beside(line, _written(lines))
             fields.append(_field(key, value or _text(source), source, line["bbox"]))
     return fields

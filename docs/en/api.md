@@ -153,14 +153,14 @@ Fields a person should look at are in `warnings`, where `field` is the path of t
 
 | `code` | Meaning |
 | :--- | :--- |
-| `annotation_review` | There is a value, but the readers disagree about it or its confidence is below 0.5: a person has to check |
+| `annotation_review` | There is a value, but the readers disagree about it, its confidence is below 0.5, or [a red stamp lies over it](ocr-models.md#writing-under-a-red-stamp): a person has to check |
 | `annotation_label` | The label on the page is not quite the one asked for; the one used is in `labels` |
 | `annotation_missing` | No such label on the page |
 | `annotation_ambiguous` | Several fields match and their content differs; they are in `labels` |
 | `annotation_type` | There is content, but not the number asked for or a value of the `enum` |
 | `annotation_repeated` | Without properties: a label came up again; every value is in `pages[].fields` |
 
-Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 gets that warning, and one misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
+Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 or under a red stamp gets that warning, and any other misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
 
 ### With Mistral's SDK
 
@@ -243,10 +243,11 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
 | `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
 | `lines[].chars` | With `char_boxes`: one `{text, confidence, polygon}` per character of the line, in reading order, in the coordinates of the original image. `chars` joins to the line's final `text`, one entry per character, whichever reader the text came from. The places come from PP-OCRv6's reading, cut across the line's polygon: a character another reader put in place of one of PP-OCRv6's takes its place, and a character PP-OCRv6 missed shares the stretch of its neighbours (its `confidence` is the line's) | `pp-ocr`, `hybrid-ocr` |
-| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr` |
+| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr`; in `pp-ocr` only a line under a red stamp has `marked` and `status: review` |
+| `lines[].stamp` | `over`: [a red stamp lies over this line](ocr-models.md#writing-under-a-red-stamp), and its `status` is always `review`; `text`: the line is that stamp's own text. Other lines do not have it | `pp-ocr`, `hybrid-ocr` |
 | `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on lines sent to the decoder | `hybrid-ocr` |
 | `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
-| `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr` |
+| `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr`; `pp-ocr` has `review` only |
 | `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
 | `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
 | `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image` and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
@@ -255,7 +256,7 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
-`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and the marks go when the decoder reads the same as PP-OCRv6. When it reads anything else they stay as they are, and its reading is in `readings.sikadeer_decoder`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
+`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and the marks go when the decoder reads the same as PP-OCRv6. When it reads anything else they stay as they are, and its reading is in `readings.sikadeer_decoder`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks. A line under a red stamp may have none in the text either: look at `lines[].status`.
 
 ### Examples
 

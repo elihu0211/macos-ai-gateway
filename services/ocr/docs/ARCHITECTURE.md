@@ -61,7 +61,7 @@ flowchart TB
   IMG["影像"]
   subgraph prep["前處理"]
     direction LR
-    O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> D["detector.py<br/>找行框、透視拉正"]
+    O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>解析度、傾斜校正"] --> D["detector.py<br/>找行框、透視拉正"] --> S["stamps.py<br/>去掉壓在字上的紅章"]
   end
   subgraph read["逐行雙讀：CTC、不生成文字"]
     direction LR
@@ -83,7 +83,7 @@ flowchart TB
   style read fill:transparent,stroke:#3b82f6,stroke-width:1.5px
 ```
 
-整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；去噪與二值化有實作、預設關閉。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。
+整頁方向只有 0／90／180／270 四種，偵測到的文字框不足 3 個就不轉；去噪與二值化有實作、預設關閉。有紅章壓在行上時，去掉章後再偵測一次，只換掉被壓到的行（[做法與實測](../../../docs/zh-TW/ocr-models.md#紅章壓到的字)）。每一行都先由兩個不生成文字的辨識器讀過，語言模型只碰中文爭議行與欄位抽取，Markdown 與 JSON 的每個字都來自辨識出的行。
 
 ### 服務行程
 
@@ -236,6 +236,7 @@ services/ocr/
 │   │   ├── orientation.py       整頁方向
 │   │   ├── preprocessor.py      轉正、解析度、去噪、傾斜、二值化；座標可換回原圖
 │   │   ├── detector.py          偵測、透視拉正、空白過濾、超寬切段
+│   │   ├── stamps.py            找出壓在深色字上的紅章、去掉它的墨、換掉被壓到的行
 │   │   ├── layout.py            閱讀順序
 │   │   ├── structure.py         版面區塊、表格格子、Markdown
 │   │   ├── form_fields.py       表單欄位：表格的標籤與右邊那格、「標籤：內容」的行

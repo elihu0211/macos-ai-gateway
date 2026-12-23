@@ -113,7 +113,11 @@ def apply_third_readings(result: dict, readings: list[str], banned: str = "", tr
 
 
 def finalise(result: dict) -> dict:
-    """Page text and review count from the lines."""
+    """Page text and review count from the lines. A line under a stamp is for a person to check whatever the readers made
+    of it: strokes may be hidden."""
+    for line in result["lines"]:
+        if line.get("stamp") == "over":
+            line["status"] = REVIEW
     result["text"] = "\n".join(line["marked"] for line in result["lines"])
     result["review"] = sum(line["status"] == REVIEW for line in result["lines"])
     return result

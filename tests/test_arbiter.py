@@ -6,7 +6,8 @@ from typing import Any, cast
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
 
-from pipeline.arbiter import (AGREED, RESOLVED, REVIEW, Arbitrator, align, apply_third_readings, for_decoder)  # noqa: E402
+from pipeline.arbiter import (AGREED, RESOLVED, REVIEW, Arbitrator, align, apply_third_readings, finalise,  # noqa: E402
+                              for_decoder)
 from recognizers.base import LineRead, frames_to_text  # noqa: E402
 
 OPTIONS = SimpleNamespace(accept_confidence=0.9, margin=0.2, dictionary_weight=0.2)
@@ -111,6 +112,12 @@ class ThirdReader(unittest.TestCase):
         result = apply_third_readings({"lines": lines}, ["清連", "公斤"])
         self.assertEqual((result["text"], result["review"]), ("車號\n⟦清運|清連⟧\n公斤", 1))
         self.assertNotIn("sikadeer_decoder", result["lines"][0]["readings"])
+
+    def test_a_line_under_a_stamp_stays_for_a_person(self):
+        """Two readers that agree may both have missed what the stamp hides."""
+        lines = [{"text": "王小明", "marked": "王小明", "status": AGREED, "stamp": stamp} for stamp in ("over", "text", None)]
+        result = finalise({"lines": lines})
+        self.assertEqual(([line["status"] for line in result["lines"]], result["review"]), ([REVIEW, AGREED, AGREED], 1))
 
 
 if __name__ == "__main__":

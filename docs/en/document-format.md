@@ -130,6 +130,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | :--- | :--- |
 | `readers_disagree` | The readers differ; `alternatives` has the reading of each |
 | `low_confidence` | `pp-ocr` or `hybrid-ocr` read the line with a `confidence` below 0.5; `alternatives` is empty. [Where the limit comes from](ocr-evaluation.md#low-confidence) |
+| `under_stamp` | [A red stamp lies over the line](ocr-models.md#writing-under-a-red-stamp), however sure the reader is. With `hybrid-ocr`, `alternatives` has the reading of each reader, which may be the same; with `pp-ocr` it is empty |
 
 A form field with a confidence below 0.5 has `fields[].review` set to `true` as well. The confidence of `apple-vision` has another scale, so the limit does not apply to it.
 

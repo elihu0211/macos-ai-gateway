@@ -72,7 +72,7 @@ class Line:
     bbox: tuple[int, int, int, int]
     polygon: tuple[tuple[int, int], ...]
     vertical: bool
-    status: str | None  # hybrid-ocr: agreed | resolved | review
+    status: str | None  # hybrid-ocr: agreed | resolved | review; pp-ocr: review for a line under a red stamp
     marked: str | None  # hybrid-ocr: the text with ⟦…⟧ where a person should look
     chars: tuple[Char, ...] | None  # one per character of `text` when the reading asked for char_boxes, else None
 
@@ -93,7 +93,7 @@ class Reading:
     height: int
     engine: str
     seconds: float
-    review: int  # lines still to review (hybrid-ocr)
+    review: int  # lines still to review
     decoder: str | None  # what happened to the disputed lines (hybrid-ocr)
     truncated: bool  # the model's output ran too long: review the page
     regions: tuple[Region, ...] = ()  # layout regions in reading order: the markdown and json tasks, else empty

@@ -56,6 +56,12 @@ class Format(unittest.TestCase):
         out = document.ocr([READ], "image/png", b"x", "text")
         check(out, SCHEMA)
         self.assertEqual(out["pages"][0]["blocks"][0]["line_ids"], ["p1-l1"])
+        self.assertEqual([entry["reason"] for entry in out["review"]], ["readers_disagree"])
+
+    def test_a_line_under_a_stamp_says_so(self):
+        out = document.ocr([{**READ, "lines": [{**READ["lines"][0], "stamp": "over"}]}], "image/png", b"x", "text")
+        check(out, SCHEMA)
+        self.assertEqual(out["review"], [{"page": 1, "line_id": "p1-l1", "reason": "under_stamp", "alternatives": []}])
 
     def test_a_line_read_with_low_confidence_is_for_a_person(self):
         def flags(engine: str, confidence: float | None) -> tuple[bool, bool, list[str]]:
