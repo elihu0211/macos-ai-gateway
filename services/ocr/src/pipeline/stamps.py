@@ -210,6 +210,8 @@ class _Line:
         """Pixels of ink in the line, and how many of them `elsewhere` holds too."""
         red = page[..., 0][self.at].astype(np.int16)
         ink = (red < np.median(red[self.mask]) - 40) & self.mask
+        # the box of a line in a narrow table cell takes in the lines of the cell, which no new line has
+        ink = _without_rulings(ink.astype(np.uint8), max(8, round(0.9 * self.square ** 0.5))) > 0
         return int(np.count_nonzero(ink)), int(np.count_nonzero(ink & elsewhere[self.at]))
 
 

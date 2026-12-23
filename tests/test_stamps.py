@@ -82,6 +82,14 @@ class Separate(unittest.TestCase):
         self.assertEqual((parts, len(asked)), ([None, "over"], 1))
         self.assertIs(asked[0], lifted)
 
+    def test_the_lines_of_a_narrow_cell_are_not_writing_that_was_missed(self):
+        page = write(blank(), NAME)
+        cv2.rectangle(page, (292, 292), (700, 348), BLACK, 3)
+        inner = box(296, 297, 520, 343)
+        found, parts = self.separate(stamp(page), [NAME], [inner])[1:3]
+        self.assertLines(found, [inner])
+        self.assertEqual(parts, ["over"])
+
     def test_the_ink_goes_and_the_writing_stays(self):
         for name, paper, solid in (("ring", (250, 250, 248), False), ("seal", (250, 250, 248), True),
                                    ("pink paper", (246, 205, 214), False)):

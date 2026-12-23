@@ -29,7 +29,7 @@ PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling l
 
 ## Writing under a red stamp
 
-`pp-ocr` and `hybrid-ocr` first take a red stamp off the dark writing it lies over, then look for the lines under it again: dark ink stays dark in the red channel. This goes by colour and shape, with no model. In [our measurements](ocr-evaluation.md#writing-under-a-red-stamp) the fields read correctly went from 3% to 94%.
+`pp-ocr` and `hybrid-ocr` first take a red stamp off the dark writing it lies over, then look for the lines under it again: dark ink stays dark in the red channel. This goes by colour and shape, with no model. In [our measurements](ocr-evaluation.md#writing-under-a-red-stamp) the fields read correctly went from 3% to 95%.
 
 - **A line under a stamp is always for a person to check** (its `status` is `review`), however sure the reader is: the stamp may hide a stroke.
 - Every other line stays as it was: a stamp on empty paper, red pen and red print are read from the original image, and boxes keep their coordinates.
