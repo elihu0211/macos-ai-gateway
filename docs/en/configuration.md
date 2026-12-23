@@ -150,6 +150,7 @@ See the [Documents API](documents-api.md).
 | 8001 | OCR service | Always `127.0.0.1` |
 | 8002 | Redact service | Always `127.0.0.1` |
 | 5432 | PostgreSQL | As configured in PostgreSQL |
+| A free one at each start | State of the WireGuard tunnel, read by `scripts/wireguard_watch.py` | Always `127.0.0.1` |
 
 ## Keychain items
 

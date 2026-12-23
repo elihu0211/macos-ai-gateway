@@ -150,6 +150,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
 | 5432 | PostgreSQL | 依 PostgreSQL 設定 |
+| 每次啟動挑一個沒人用的 | WireGuard 通道的狀態，給 `scripts/wireguard_watch.py` 讀 | 固定 `127.0.0.1` |
 
 ## Keychain 項目
 

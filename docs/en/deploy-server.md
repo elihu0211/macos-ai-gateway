@@ -405,12 +405,29 @@ curl -s -o /dev/null -w '%{http_code}\n' http://192.0.2.1:4000/v1/models
 
 Callers use `http://<VPN address of this Mac>:4000/v1`. That there is no `https://` is as it should be: WireGuard encrypts everything between the two ends. The way from the calling program to the peer's WireGuard is for the peer to protect.
 
+#### Check that it recovers by itself
+
+Do this before callers depend on it. Nobody may have to step in; try the `curl` above from the peer each time:
+
+| Do | Passes when |
+| :--- | :--- |
+| End the program: `pkill -x wireproxy` | It answers again within a minute |
+| Take this Mac off the network for ten minutes, then connect it again | It answers within 7 minutes of that |
+| Restart this Mac and log in | It answers within 7 minutes of the gateway being up |
+| Have the peer set up its WireGuard anew, with the same keys | It answers within 7 minutes of that |
+| With several peers, have one stop | The others keep getting answers |
+| Leave it alone for 24 hours | The command below prints nothing from that time |
+
+```bash
+grep "starting again" ~/Library/Logs/macos-ai-gateway/wireguard.log
+```
+
 #### What to know when using it
 
 - **A peer reaches the whole gateway, `/ui` and the management API included**, with only the login and the keys in between. Restrict on the peer's side who may connect to port 4000, and hand out virtual keys only. No other port can be reached.
 - **The gateway sees `127.0.0.1` as the address of every call.** Tell callers apart in the usage records by their keys. When somebody keeps failing to sign in at `/ui`, administrators who come through the SSH tunnel are blocked for a while too. With `TRUST_LOCAL_PROXY=true` it is the other way round, and a peer can claim any address: do not set it unless you use Cloudflare Tunnel.
 - **While the gateway is down, a call waits until the caller's own timeout** instead of failing at once: wireproxy 1.1.3 does not close the connection when it cannot reach the gateway, which is [fixed but not released](https://github.com/windtf/wireproxy/pull/223) (checked 2026-12). On an install or a restart `wireguard` starts only after the gateway, so this mostly happens when the gateway itself crashes. Callers need a timeout.
-- **A host name in `Endpoint` is looked up only at the start.** Restart it when the peer has moved to another address.
+- **It starts again by itself when the tunnel is dead**: when no peer has answered for 5 minutes, or when one that no longer answers has a host name in `Endpoint` that now leads to another address. That takes the tunnels of all peers down for some seconds and breaks the calls under way, so callers should retry. One peer that is merely off is no reason, and leaves the others alone.
 
 After a change to `wireproxy.conf`, such as one more peer, or to the key, restart this job alone:
 

@@ -129,7 +129,7 @@ LiteLLM 有兩個環境變數會讓內容開始被記錄，所以 `settings.env`
 | OCR、去識別化服務 | `127.0.0.1` | 寫死，不能用設定改 |
 | LiteLLM | 預設 `127.0.0.1` | `GATEWAY_HOST` 可以打開，但那是明文 HTTP，只適合測試 |
 | `cloudflared` | 不開對內的埠；本機有一個指標埠 | 往外連到 Cloudflare，只轉呼叫路徑，管理介面不公開 |
-| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000，不在這台 Mac 的網路介面上；往外連用一個隨機的 UDP 埠 | 只有交換過公鑰的對端連得到；它轉的是整個連線，不分路徑 |
+| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000，不在這台 Mac 的網路介面上；往外連用一個隨機的 UDP 埠；本機有一個狀態埠 | 只有交換過公鑰的對端連得到；它轉的是整個連線，不分路徑。這台 Mac 上的任何程式都能從狀態埠看到對端的公鑰、位址與流量，看不到私鑰 |
 
 - **對外入口沒有限流。** Cloudflare Free 只有[一條速率限制規則，而且只能依 IP 計數](https://developers.cloudflare.com/waf/rate-limiting-rules/)，部署步驟沒有設定它。改由 LiteLLM 限制每把金鑰：新金鑰預設同時 16 件、每分鐘 600 件，可以[另外指定](deploy-server.md#8-發金鑰)。在這個預設之前建的金鑰沒有上限，要自己補設。文件上傳不受閘道的速率限制，只有件數上限。
 - **WireGuard 的對端連得到管理介面與管理 API。** 它不像 Cloudflare Tunnel 能只放行呼叫路徑，只剩登入與金鑰擋著。在對端用防火牆或網路政策限制誰能連，並且不要把主金鑰交給對端。

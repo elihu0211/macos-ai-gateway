@@ -1,25 +1,34 @@
-"""scripts/wireguard.sh, its LaunchAgent and the template of its configuration.
+"""scripts/wireguard.sh, scripts/wireguard_watch.py, their LaunchAgent and the template of the configuration.
 
 `wireproxy`, `launchctl`, `security` and `curl` are stubs: no key is made, no tunnel is opened, and nothing on this Mac
 is loaded or unloaded.
 """
 import base64
 import configparser
+import importlib.util
 import ipaddress
 import os
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "deploy" / "wireproxy.example.conf"
 PREFIX = "local.macos-ai-gateway."
 KEY = base64.b64encode(bytes(range(32))).decode()  # the shape of a key, and nobody's
+
+spec = importlib.util.spec_from_file_location("wireguard_watch", ROOT / "scripts" / "wireguard_watch.py")
+assert spec and spec.loader
+watch = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(watch)
 
 LAUNCHCTL = """#!/bin/bash
 [ "$1" != print ] || exit 113
@@ -47,7 +56,7 @@ class WireGuard(unittest.TestCase):
                     "SETTINGS_FILE": str(self.settings), "LOG_DIR": str(self.tmp / "logs"), "CALLS": str(self.calls),
                     "GIVEN": str(self.given)}
         for name in ("scripts/env.sh", "scripts/service.sh", "scripts/wireguard.sh", "config/defaults.env",
-                     "lib/aigw/__init__.py", "lib/aigw/settings.py"):
+                     "scripts/wireguard_watch.py", "lib/aigw/__init__.py", "lib/aigw/settings.py"):
             self.write(self.root / name, (ROOT / name).read_text())
         self.write(self.root / "services/demo/service.env", "PORT=1\n")
         # env.sh puts this folder first in PATH
@@ -80,7 +89,9 @@ class WireGuard(unittest.TestCase):
 
     def test_it_starts_once_the_gateway_answers_and_the_key_stays_out_of_the_arguments(self):
         output = self.run_script("wireguard.sh")
-        self.assertEqual(self.called(), ["curl"] * 3 + [f"wireproxy -c {self.config}"])
+        *waited, started = self.called()
+        self.assertEqual(waited, ["curl"] * 3)
+        self.assertRegex(started, rf"^wireproxy -i 127\.0\.0\.1:\d+ -c {re.escape(str(self.config))}$")
         self.assertEqual(self.given.read_text(), KEY)
         self.assertNotIn(KEY, output)
 
@@ -144,6 +155,155 @@ class WireGuard(unittest.TestCase):
                 for language in ("en", "zh-TW")]
         self.assertEqual(len(pins[0]), 2)
         self.assertEqual(pins[0], pins[1])
+
+
+NOW = 1_800_000_000
+A, B = ("192.0.2.2", 51820), ("192.0.2.3", 51820)
+
+
+def metrics(*peers):
+    """What wireproxy 1.1.3 answers on /metrics."""
+    return "private_key=REDACTED\nlisten_port=50000\n" + "".join(
+        f"public_key={'0' * 64}\npreshared_key=REDACTED\nprotocol_version=1\nendpoint={endpoint}\n"
+        f"last_handshake_time_sec={handshake}\nlast_handshake_time_nsec=5\ntx_bytes=1\nrx_bytes=1\n"
+        f"persistent_keepalive_interval=25\nallowed_ip=192.0.2.9/32\n" for endpoint, handshake in peers)
+
+
+class Watch(unittest.TestCase):
+    """When a restart is of use. It takes every peer down for a moment, so it has to be."""
+
+    def why(self, *peers, since=NOW - 3600, at: tuple | None = (A, B)):
+        with mock.patch.object(watch, "addresses", return_value=at):
+            return watch.why_restart([watch.Peer(*peer) for peer in peers], since, NOW, "wireproxy.conf")
+
+    def test_it_reads_the_address_and_the_last_handshake_of_every_peer(self):
+        self.assertEqual(watch.read(metrics(("192.0.2.2:51820", 7), ("[2001:db8::2]:51820", 0))),
+                         [watch.Peer(A, 7), watch.Peer(("2001:db8::2", 51820), 0)])
+        self.assertEqual(watch.read(metrics(("[::ffff:192.0.2.2]:51820", 7))), [watch.Peer(A, 7)])  # the same address
+
+    def test_a_tunnel_that_works_is_left_alone(self):
+        self.assertIsNone(self.why((A, NOW - 130)))
+        self.assertIsNone(self.why((A, NOW - watch.SILENT)))
+
+    def test_it_restarts_when_no_peer_answers_any_more(self):
+        self.assertIn("no peer", self.why((A, NOW - watch.SILENT - 1)))
+        self.assertIn("no peer", self.why((A, NOW - 900), (B, 0)))
+
+    def test_a_new_start_gets_the_same_time_to_connect(self):
+        self.assertIsNone(self.why((A, 0), since=NOW - 60))
+        self.assertIn("no peer", self.why((A, 0), since=NOW - watch.SILENT - 1))
+
+    def test_one_silent_peer_does_not_take_the_others_down(self):
+        self.assertIsNone(self.why((A, NOW - 60), (B, 0)))
+        self.assertIsNone(self.why((A, NOW - 60), (B, NOW - 9000)))
+
+    def test_a_peer_that_moved_to_another_address_is_worth_a_restart(self):
+        moved = ("192.0.2.4", 51820)
+        self.assertIn("another address", self.why((A, NOW - 60), (B, NOW - 900), at=(A, moved)))
+        self.assertIsNone(self.why((A, NOW - 60), (B, NOW - 60), at=(A, moved)))  # it answers where it was
+        self.assertIsNone(self.why((A, NOW - 60), (B, NOW - 900), at=None))  # nobody knows where it is
+        self.assertIsNone(self.why((A, NOW - 60), (None, 0)))
+
+    def test_no_answer_from_wireproxy_itself_counts_as_silence(self):
+        self.assertIsNone(self.why(since=NOW - 60))
+        self.assertIn("no peer", self.why())
+
+    def test_the_addresses_of_the_peers_come_from_the_configuration(self):
+        text = "[Peer]\nEndpoint = peer.example:51820\n[Peer]\n# Endpoint = 192.0.2.8:1\nendpoint=[2001:db8::2]:7 # b\n"
+        found = {"peer.example": [A[0], "2001:db8::9"], "2001:db8::2": ["2001:db8::2"]}
+
+        def look_up(host, port, **_):
+            return [(0, 0, 0, "", (ip, int(port))) for ip in found[host]]
+
+        with tempfile.NamedTemporaryFile("w") as file:
+            file.write(text)
+            file.flush()
+            with mock.patch.object(watch.socket, "getaddrinfo", look_up):
+                self.assertEqual(watch.addresses(file.name), {A, ("2001:db8::9", 51820), ("2001:db8::2", 7)})
+            with mock.patch.object(watch.socket, "getaddrinfo", side_effect=OSError):
+                self.assertIsNone(watch.addresses(file.name))
+        self.assertIsNone(watch.addresses(file.name))  # the file is gone
+
+
+# answers /metrics with the file next to it; `-n` is the check of the configuration
+SERVER = """#!{python}
+import http.server, os, pathlib, sys
+here = pathlib.Path(__file__).parent
+if sys.argv[1] == "-n":
+    sys.exit(int((here / "check").read_text()))
+class Metrics(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/metrics" else 404)
+        self.end_headers()
+        self.wfile.write((here / "metrics").read_bytes())
+    def log_message(self, *arguments):
+        pass
+host, port = sys.argv[sys.argv.index("-i") + 1].split(":")
+(here / "pid").write_text(str(os.getpid()))
+http.server.HTTPServer((host, int(port)), Metrics).serve_forever()
+"""
+
+
+class Running(unittest.TestCase):
+    """The watch around a stub of wireproxy that serves metrics."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / "wireproxy").write_text(SERVER.format(python=sys.executable))
+        (self.tmp / "wireproxy").chmod(0o755)
+        (self.tmp / "check").write_text("0")
+        self.config = self.tmp / "wireproxy.conf"
+        self.config.write_text("[Peer]\nEndpoint = 192.0.2.2:51820\n")
+
+    def start(self, handshake, silent=1):
+        """The watch with a short patience, as a process of its own, the way launchd runs it."""
+        (self.tmp / "metrics").write_text(metrics(("192.0.2.2:51820", handshake)))
+        code = ("import sys, runpy; watch = runpy.run_path(sys.argv[1]); watch['run'].__globals__.update("
+                f"EVERY=0.2, SILENT={silent}); sys.exit(watch['run'](sys.argv[2]))")
+        process = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "scripts/wireguard_watch.py"), str(self.config)],
+                                   env={**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}"},
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 20
+        while not (self.tmp / "pid").exists() or not (self.tmp / "pid").read_text():
+            self.assertLess(time.monotonic(), deadline, "the stub did not start")
+            time.sleep(0.05)
+        return process, int((self.tmp / "pid").read_text())
+
+    def gone(self, pid):
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_a_dead_tunnel_ends_it_and_says_why(self):
+        process, pid = self.start(handshake=0)
+        output, _ = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 1)
+        self.assertIn("no peer", output)
+        self.assertNotIn("192.0.2.2", output)
+        self.gone(pid)
+
+    def test_it_stays_while_the_configuration_would_not_start(self):
+        (self.tmp / "check").write_text("1")  # such as a name that cannot be looked up while the network is away
+        process, _ = self.start(handshake=0)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process.wait(timeout=3)
+        (self.tmp / "check").write_text("0")
+        process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 1)
+
+    def test_it_ends_with_wireproxy(self):
+        process, pid = self.start(handshake=int(time.time()), silent=600)
+        os.kill(pid, signal.SIGKILL)
+        process.communicate(timeout=20)
+        self.assertNotEqual(process.returncode, 0)
+
+    def test_stopping_it_stops_wireproxy(self):
+        process, pid = self.start(handshake=int(time.time()), silent=600)
+        process.terminate()
+        output, _ = process.communicate(timeout=20)
+        self.assertEqual(output, "")
+        self.gone(pid)
 
 
 if __name__ == "__main__":

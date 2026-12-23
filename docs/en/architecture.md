@@ -343,6 +343,8 @@ Cloudflare [recommends managing a tunnel in its dashboard for most uses](https:/
 
 WireGuard runs in wireproxy rather than in the WireGuard app of macOS or `wg-quick`: it creates no network interface, so it needs no administrator rights and lets no peer reach another port of this Mac. The price is that it forwards TCP connections and cannot restrict paths.
 
+launchd only starts a program again when it has ended, and wireproxy keeps running with a dead tunnel: it looks up a host name in `Endpoint` once. `scripts/wireguard_watch.py` therefore runs it, looks at the last handshakes once a minute and ends when a new start can help. All peers share one process. One process for each would keep a restart from touching the others, at the price of a configuration and a job for every peer; instead a peer that is merely off is no reason to restart. Nor does it restart while wireproxy would refuse to start, such as with a name that cannot be looked up: the tunnels that still work would be lost.
+
 ### Dependency problems already handled
 
 | Problem | Cause | What this repository does |

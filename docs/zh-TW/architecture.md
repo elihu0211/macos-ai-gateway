@@ -344,6 +344,8 @@ Cloudflare [對多數情境建議在 Dashboard 管理 Tunnel](https://developers
 
 WireGuard 用 wireproxy，不用 macOS 的 WireGuard App 或 `wg-quick`：它不建網路介面，所以不需要管理員權限，也不會讓對端連到這台 Mac 的其他埠。代價是它轉的是 TCP 連線，不能限制路徑。
 
+launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在執行：`Endpoint` 的主機名它只查一次。所以由 `scripts/wireguard_watch.py` 執行它，每分鐘看一次各對端最後的握手時間，重啟有用時才結束。所有對端共用一個行程。每個對端一個行程可以讓重啟不影響別人，代價是每個對端都要一份設定檔與一個工作；這裡改成只有一個對端停著時不重啟。wireproxy 會拒絕啟動時（例如有主機名查不到）也不重啟，否則還通的通道會一起斷。
+
 ### 已處理掉的相依問題
 
 | 問題 | 原因 | 本倉庫的做法 |

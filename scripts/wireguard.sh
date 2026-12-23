@@ -27,4 +27,5 @@ export WIREGUARD_PRIVATE_KEY
 # wireproxy 1.1.3 keeps a call open without an answer when nothing listens on the gateway's port. So it starts after the
 # gateway, and service.sh restarts it after the gateway too.
 until curl -s -m 5 -o /dev/null "$GATEWAY_URL/health/liveliness"; do sleep 2; done
-exec wireproxy -c "$config"
+# It runs wireproxy, and ends with it when the tunnel is dead: launchd starts this script again.
+exec "$ROOT/gateway/.venv/bin/python" "$ROOT/scripts/wireguard_watch.py" "$config"
