@@ -2,7 +2,7 @@
 
 [English](../en/api.md) · **繁體中文**
 
-給寫呼叫端程式的人：選哪個端點、送什麼、回什麼、錯誤怎麼處理。可以直接匯入的範例在 [Postman 集合](../postman/)，機器可讀的定義在 [OpenAPI](../openapi/)。
+給寫呼叫端程式的人：選哪個端點、送什麼、回什麼、錯誤怎麼處理。可以直接匯入的範例在 [Postman 集合](postman.md)，機器可讀的定義在 [OpenAPI](../openapi/)。
 
 ## 選哪個端點
 
@@ -30,24 +30,7 @@
 
 ### 用 Postman 試
 
-| 檔案 | 用途 |
-| :--- | :--- |
-| [`macos-ai-gateway.postman_collection.json`](../postman/macos-ai-gateway.postman_collection.json) | 每個端點的請求、說明、檢查與範例回應 |
-| [`local.postman_environment.json`](../postman/local.postman_environment.json) | 在伺服器本機用 |
-| [`server.postman_environment.json`](../postman/server.postman_environment.json) | 從其他機器用，先把 `gateway` 改成你的位址 |
-
-1. 在 Postman 按 **Use resources or import**（v11 是側欄的 **Import**）→ **Import**，把集合與一份環境檔一起拖進去。沒有下載倉庫時，改貼這兩個網址，一次一個：
-
-   ```text
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/macos-ai-gateway.postman_collection.json
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/server.postman_environment.json
-   ```
-
-2. 在右上角的環境選單選用剛匯入的環境。用 `server` 時把 `gateway` 改成你的位址，不加 `/v1`。
-3. 把金鑰填進 `api_key`。值預設只留在你的 Postman 裡：不要按 **Share**，按了會同步到 Postman 的雲端；想加密保存就按 **Secure** 放進 Local Vault。VS Code 擴充功能仍分成兩欄，填 Current value，不要填 Initial value。
-4. 先送「0. 確認連線」的兩個請求，再到「1. OCR」。上傳檔案的請求要先在 **Body** 的 `file` 選檔。
-
-重新匯入新版的集合不會動到環境裡的位址與金鑰。範例資料都是虛構的。
+匯入檔案、設定金鑰、上傳圖片與取回表單欄位的步驟，見[用 Postman 呼叫](postman.md)。
 
 ## OCR 端點
 
