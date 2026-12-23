@@ -12,6 +12,9 @@ from aigw import pdf
 from aigw.images import FORMATS
 from aigw.queueing import Rejected
 
+# characters of a list of pages, or numbers in it: taking apart one as long as a request may be takes gigabytes
+MAX_SELECTION = 1000
+
 
 class PageRef(NamedTuple):
     """One page of a stored upload; small enough to hand to a worker process."""

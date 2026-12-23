@@ -55,7 +55,7 @@ Either a file upload (`multipart/form-data`) or JSON:
 | `model` | Required | Required | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
 | `file` | Required | | PNG, JPEG, TIFF, WebP, BMP or PDF, recognised by content |
 | `document` | | Required | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`, or `image_url` for an image. No `http(s)` addresses |
-| `pages` | Optional | Optional | Pages to read, **counted from 0**: `0-2,4` or `[0, 1]`; all of them if omitted |
+| `pages` | Optional | Optional | Pages to read, **counted from 0**: `0-2,4` or `[0, 1]`, up to 1,000 characters or numbers; all of them if omitted |
 | `extra_body` | Optional, a JSON string | Optional, an object | The options below |
 
 Options inside `extra_body`:

@@ -191,7 +191,8 @@ components:
             type: array
           - type: 'null'
           default: null
-          description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`. Omitted: all'
+          description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, up to 1000 numbers or characters.
+            Omitted: all'
           title: Pages
         extra_body:
           $ref: '#/components/schemas/ExtraBody'
@@ -221,7 +222,8 @@ components:
             type: array
           - type: 'null'
           default: null
-          description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`. Omitted: all'
+          description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, up to 1000 numbers or characters.
+            Omitted: all'
           title: Pages
         extra_body:
           $ref: '#/components/schemas/ExtraBody'

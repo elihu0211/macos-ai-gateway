@@ -24,7 +24,7 @@ import mistral  # noqa: E402
 import worker  # noqa: E402
 from aigw import document  # noqa: E402
 from aigw.queueing import Rejected  # noqa: E402
-from documents.render import PageRef  # noqa: E402
+from documents.render import MAX_SELECTION, PageRef  # noqa: E402
 
 rendered: list[str] = []  # the temporary files the pages were rendered from
 
@@ -111,6 +111,33 @@ class Upload(Served):
                 await post(*body)
             self.assertEqual(raised.exception.status_code, status)
 
+    async def test_what_is_not_base64_is_refused(self):
+        for payload in ("AAA", "A*A=", "\u00e9"):  # Python has another exception for text that is not ASCII
+            with self.assertRaises(HTTPException) as raised:
+                await post(json.dumps({"file": f"data:image/png;base64,{payload}"}).encode(), "application/json")
+            self.assertEqual(raised.exception.status_code, 400, payload)
+
+    async def test_a_long_page_list_is_refused_before_it_is_read(self):
+        """Millions of numbers fit in a request; taking them apart held up the service and took gigabytes."""
+        uri = "data:image/png;base64," + base64.b64encode(file_of("PNG")).decode()
+        inline = {"file": uri}
+        source = {"document": {"type": "image_url", "image_url": uri}, "task": "text"}
+        longest = "1," * (MAX_SELECTION // 2 - 1) + "1"
+        await post(json.dumps({**inline, "pages": longest}).encode(), "application/json")
+        await post(json.dumps({**source, "pages": [0] * MAX_SELECTION}).encode(), "application/json")
+        bodies = ({**inline, "pages": longest + ",1"}, {**source, "pages": [0] * (MAX_SELECTION + 1)},
+                  {**source, "pages": "0," * (MAX_SELECTION // 2) + "0"})
+        with mock.patch.object(worker, "select_pages") as select, mock.patch.object(mistral, "one_based") as convert:
+            for body in bodies:
+                with self.assertRaises(HTTPException) as raised:
+                    await post(json.dumps(body).encode(), "application/json")
+                self.assertEqual(raised.exception.status_code, 422)
+                self.assertTrue(raised.exception.detail.startswith("pages: up to 1000 "), raised.exception.detail)
+            with self.assertRaises(HTTPException):
+                await post(*multipart(file_of("PNG"), pages=longest + ",1"))
+            select.assert_not_called()
+            convert.assert_not_called()
+
 
 class MistralFormat(Served):
     """What the gateway's /v1/ocr sends and needs back."""
@@ -138,7 +165,7 @@ class MistralFormat(Served):
         self.assertEqual([page["index"] for page in out["pages"]], [3])
         out = await self.ask(file_of("PDF", 4), task="text", pages="1-2, 3")
         self.assertEqual([page["index"] for page in out["pages"]], [1, 2, 3])
-        for wrong in ([-1], "a", "", [], "1-", "9" * 5000):
+        for wrong in ([-1], "a", "", [], "1-", "9" * MAX_SELECTION):
             with self.assertRaises((HTTPException, Rejected), msg=wrong) as raised:
                 await self.ask(file_of("PDF", 4), task="text", pages=wrong)
             error = raised.exception

@@ -42,6 +42,12 @@ class ImageFormats(unittest.TestCase):
             self.assertEqual(caught.exception.status, 400)
             self.assertIn("PNG, JPEG, TIFF, WebP or BMP", caught.exception.message)
 
+    def test_what_is_not_base64_is_refused(self):
+        for payload in ("AAA", "A*A=", "\u00e9"):  # Python has another exception for text that is not ASCII
+            with self.assertRaises(Rejected, msg=payload) as caught, vision.open_image(f"data:image/png;base64,{payload}"):
+                pass
+            self.assertEqual(caught.exception.status, 400)
+
     def test_a_stored_document_is_not_opened_as_another_format_either(self):
         with tempfile.NamedTemporaryFile() as file:
             file.write(saved("GIF"))

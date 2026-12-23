@@ -4,7 +4,6 @@ Vision serialises its work inside a process, so throughput comes from running se
 four recognise about three times as many pages as one.
 """
 import base64
-import binascii
 import contextlib
 import importlib
 import io
@@ -38,13 +37,17 @@ def open_image(url: str):
     if not (head.startswith("data:") and head.endswith(";base64")):
         raise Rejected(400, "image_url must be an inline data:...;base64, URI")
     try:
-        image = Image.open(io.BytesIO(base64.b64decode(payload, validate=True)), formats=FORMATS)
+        raw = base64.b64decode(payload, validate=True)
+    except ValueError as error:  # binascii.Error is one; text that is not ASCII raises another
+        raise Rejected(400, f"cannot decode image: {error}") from error
+    try:
+        image = Image.open(io.BytesIO(raw), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         yield image
     except UnidentifiedImageError as error:
         raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
-    except (binascii.Error, Image.DecompressionBombError, OSError) as error:
+    except (Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
 
 

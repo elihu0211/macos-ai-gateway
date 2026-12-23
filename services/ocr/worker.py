@@ -20,12 +20,13 @@ import tempfile
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic_core import PydanticCustomError
 
 import jobs
 import mistral
@@ -37,7 +38,7 @@ from aigw.settings import Ocr, load, performance_cores
 from documents import api as documents_api
 from documents.identity import Gateway
 from documents.records import Signer
-from documents.render import PageRef, select_pages
+from documents.render import MAX_SELECTION, PageRef, select_pages
 from documents.results import to_check
 from documents.scheduler import Scheduler
 from documents.store import Store
@@ -244,6 +245,14 @@ class ChatRequest(BaseModel):
     char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
+def _short(pages: object) -> object:
+    """Before pydantic tries a list as each of the types it may be, which takes gigabytes for a very long one."""
+    if isinstance(pages, str | list) and len(pages) > MAX_SELECTION:
+        raise PydanticCustomError("too_long", 'up to {limit} characters, or numbers in a list; a range such as "0-99" '
+                                              "is shorter", {"limit": MAX_SELECTION})
+    return pages
+
+
 class OcrRequest(BaseModel):
     """POST /v1/ocr: the fields of a chat request, with the image, PDF or TIFF as `file`, or as `document` the way
     Mistral's OCR API and the gateway's /v1/ocr send it (mistral.py)."""
@@ -253,8 +262,9 @@ class OcrRequest(BaseModel):
     document: mistral.Source | None = None
     dpi: int = Field(default=200, ge=72, le=300, description="Resolution PDF pages are rendered at")
     # with `file` these are numbers from 1 instead, such as "1-3,5"
-    pages: str | int | list[int] | None = Field(default=None, description=(
-        'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`. Omitted: all'))
+    pages: Annotated[str | int | list[int] | None, BeforeValidator(_short)] = Field(default=None, description=(
+        'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, '
+        f"up to {MAX_SELECTION} numbers or characters. Omitted: all"))
     model: str = "pp-ocr"
     # omitted: text, and with `document` the Markdown its callers expect, from the models that write it
     task: Literal["text", "markdown", "json", "kv"] | None = Field(default=None, description=(

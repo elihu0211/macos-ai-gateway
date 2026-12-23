@@ -55,7 +55,7 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 | `model` | 必填 | 必填 | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` |
 | `file` | 必填 | | PNG、JPEG、TIFF、WebP、BMP 或 PDF，依內容辨認 |
 | `document` | | 必填 | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`，影像用 `image_url`。不收 `http(s)` 網址 |
-| `pages` | 選填 | 選填 | 要讀哪幾頁，**從 0 起算**：`0-2,4` 或 `[0, 1]`；不給是全部 |
+| `pages` | 選填 | 選填 | 要讀哪幾頁，**從 0 起算**：`0-2,4` 或 `[0, 1]`，最多 1,000 個字元或 1,000 個數字；不給是全部 |
 | `extra_body` | 選填，內容是 JSON 字串 | 選填，物件 | 下表的選項 |
 
 `extra_body` 裡的選項：

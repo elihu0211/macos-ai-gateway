@@ -1,7 +1,6 @@
 """The work of one request, in a worker process: read the page through the OCR service, find the personal data,
 paint it out. Nothing here is written to disk or logged: the page and what is on it stay in memory."""
 import base64
-import binascii
 import importlib
 import io
 import time
@@ -86,7 +85,7 @@ def open_uri(url: str) -> tuple[bytes, str]:
         raise Rejected(400, "image_url must be an inline data:...;base64, URI")
     try:
         return base64.b64decode(payload, validate=True), head[len("data:"):-len(";base64")] or "image/png"
-    except binascii.Error as error:
+    except ValueError as error:  # binascii.Error is one; text that is not ASCII raises another
         raise Rejected(400, f"cannot decode image: {error}") from error
 
 
