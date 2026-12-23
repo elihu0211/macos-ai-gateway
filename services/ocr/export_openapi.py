@@ -73,7 +73,11 @@ def ocr_spec(worker) -> dict:
         return {"type": "object", **({"required": list(required)} if required else {}), "properties": properties, **more}
 
     model = {"type": "string", "enum": list(worker.MODELS)}
-    shared = {"pages": fields["pages"], "extra_body": {"$ref": "#/components/schemas/ExtraBody"}}
+    wanted = thing({"type": {"const": "json_schema"}, "json_schema": thing({"name": text, "schema": {"type": "object"}},
+                                                                             "schema")},
+                   "type", "json_schema", description=fields["document_annotation_format"]["description"])
+    shared = {"pages": fields["pages"], "document_annotation_format": wanted,
+              "extra_body": {"$ref": "#/components/schemas/ExtraBody"}}
     corners = {name: whole for name in ("top_left_x", "top_left_y", "bottom_right_x", "bottom_right_y")}
     page = thing({
         "index": {**whole, "description": "Counted from 0; `page` counts from 1"},
@@ -95,6 +99,8 @@ def ocr_spec(worker) -> dict:
         "DocumentV1": {name: value for name, value in result.items() if name != "$schema"},
         "OcrAnswer": {"allOf": [{"$ref": "#/components/schemas/DocumentV1"}, thing({
             "pages": {"type": "array", "items": page},
+            "document_annotation": {"anyOf": [text, {"type": "null"}], "description": (
+                "The object that `document_annotation_format` asked for, as a JSON string; a field not found is null")},
             "usage_info": thing({"pages_processed": whole, "doc_size_bytes": whole})}, "usage_info")]},
         "GatewayError": thing({"error": thing({
             "message": {**text, "description": "Carries the service's own error, with its stable code, as text"},
@@ -112,7 +118,8 @@ def ocr_spec(worker) -> dict:
                                  "example": {"model": "pp-ocr", "document": uri, "pages": [0, 1],
                                              "extra_body": {"task": "markdown"}}},
             "multipart/form-data": {"schema": {"$ref": "#/components/schemas/OcrUpload"},
-                                    "encoding": {"extra_body": {"contentType": "application/json"}}}}},
+                                    "encoding": {name: {"contentType": "application/json"}
+                                                 for name in ("document_annotation_format", "extra_body")}}}},
         "responses": {"200": {"description": "What was read", "content": {
             "application/json": {"schema": {"$ref": "#/components/schemas/OcrAnswer"}}}}, **failures}}
     spec = {

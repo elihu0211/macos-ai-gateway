@@ -94,7 +94,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `review` | Places a person should look at |
 | `redactions` | What was painted out, see [de-identification](#de-identification) |
 | `output` | A produced file: `{media_type, data}`, `data` being a data URI; de-identification only |
-| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy`, or `ignored_<option>` for an option that had no effect |
+| `warnings` | `{page, code}`, for example `truncated` or `decoder_busy`, or `ignored_<option>` for an option that had no effect. `annotation_…` also has `field` and `labels`, see [Fields of a form](api.md#fields-of-a-form); `fields_unreadable` means the output of `task=kv` could not be parsed |
 
 ### Page
 
@@ -106,7 +106,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `markdown` | Only with `task=markdown`, otherwise `null`; `/v1/ocr` through the gateway always has a value, plain text for the other tasks |
 | `lines` | Per line `id`, `text`, `confidence`, `review`, `bbox`, `polygon`, `writing`; also `chars` when `char_boxes` is asked for |
 | `blocks` | Layout regions: `id`, `type`, `bbox`, `line_ids`, and `html` for a table. Only with `task` `markdown` or `json` |
-| `fields` | The fields of `task=kv`: `key`, `value`, `bbox`, `review` |
+| `fields` | Form fields: `key`, `value`, `confidence`, `bbox`, `review`. With `task` `markdown` or `json` they come from tables and "label: value" lines; with `kv` the full model finds them, without a confidence |
 | `model_versions` | See [Model versions](api.md#model-versions) |
 
 ## Rules

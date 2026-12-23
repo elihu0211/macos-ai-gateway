@@ -238,6 +238,7 @@ services/ocr/
 │   │   ├── detector.py          偵測、透視拉正、空白過濾、超寬切段
 │   │   ├── layout.py            閱讀順序
 │   │   ├── structure.py         版面區塊、表格格子、Markdown
+│   │   ├── form_fields.py       表單欄位：表格的標籤與右邊那格、「標籤：內容」的行
 │   │   ├── arbiter.py           對齊、比分、第三讀（只用標準函式庫）
 │   │   └── dual_read_engine.py  主控管線
 │   ├── recognizers/
@@ -248,6 +249,8 @@ services/ocr/
 │   ├── trainer_ctc.py           CTC 微調
 │   └── evaluate.py              用自己的資料比較架構
 ├── worker.py                    HTTP 介面與行程池
+├── mistral.py                   /v1/ocr 的請求與回應，格式同 Mistral OCR API
+├── annotation.py                照呼叫端的 JSON Schema 把欄位填成一個物件
 ├── jobs.py                      各行程池執行的工作
 ├── vision.py                    影像解碼與 Apple Vision（綁 CPU）
 ├── fetch.sh                     下載固定版本的模型並核對雜湊

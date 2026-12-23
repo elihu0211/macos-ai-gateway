@@ -12,7 +12,7 @@ scripts/service.sh status
 
 服務健康狀態裡 `pending` 長時間貼近 `slots + queue`，或 `rejected` 一直增加，代表處理不完。日誌在 `~/Library/Logs/macos-ai-gateway/`。
 
-這裡沒有任何告警。用外部監控盯 `/health/readiness`，並不時確認有新的備份檔。
+這裡沒有任何告警。用外部監控盯公開的 `/health/liveliness`；它不含資料庫，資料庫的狀態看伺服器本機的 `/health/readiness`。並不時確認有新的備份檔。
 
 ## 更新
 

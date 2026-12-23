@@ -113,7 +113,7 @@ Limits of one request and one file:
 | A handwriting flag (Azure `isHandwritten`, Textract `TextType`, Document AI `styleInfo`) | None | Gap |
 | Page selection (the `pages` kind of parameter in Vision, Document AI, Azure, Mistral) | `pages` in `/v1/ocr` and the Documents API | Adopted |
 | Image quality scores (Document AI) | None | Gap; for now the confidence of each line and the review list |
-| Fields extracted by a prompt or schema (Mistral `document_annotation`) | `task=kv`, no schema of your own | Not adopted: a language model writes that content, and it does not point back to a place on the page |
+| Fields extracted by a prompt or schema (Mistral `document_annotation`) | `document_annotation_format` of `/v1/ocr` | The schema is adopted, but no language model writes the values: labels are matched with fields read on the page, so every value points back to its place. Prompts are not adopted |
 | Choosing a version (Azure `api-version`, Document AI processor version, Vision `model`) | Path `/v1`, model versions fixed by the deployment | No choosing; results carry `model_versions`, which tells what read them |
 
 ## Limits and failures

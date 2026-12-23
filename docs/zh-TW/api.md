@@ -10,7 +10,7 @@
 
 | 要做什麼 | 端點 | 輸入 | 結果 |
 | :--- | :--- | :--- | :--- |
-| 讀影像或短文件，要座標、版面或 Markdown | [`POST /v1/ocr`](#ocr-端點) | 選檔上傳或 base64；影像、PDF、多頁 TIFF，預設最多 5 頁 | 當下回 [`document.v1`](document-format.md) |
+| 讀影像或短文件，要座標、版面、[表單欄位](#取回表單欄位)或 Markdown | [`POST /v1/ocr`](#ocr-端點) | 選檔上傳或 base64；影像、PDF、多頁 TIFF，預設最多 5 頁 | 當下回 [`document.v1`](document-format.md) |
 | 程式已經用 OpenAI SDK，一次一張影像 | [`POST /v1/chat/completions`](#chat-completions) | base64，一張影像 | 當下回文字，或每行一筆的 JSON |
 | 讀長文件，不想掛著連線 | [`/v1/documents`](documents-api.md) | 選檔上傳；整份 PDF 或多頁 TIFF | 先回工作 ID，再輪詢或收事件 |
 | 把影像或 PDF 上的個資塗掉 | [`POST /v1/chat/completions`，`model` 是 `redact`](redact-api.md) | base64，一張影像或 20 頁內的 PDF | 塗好的檔案與位置 |
@@ -36,7 +36,18 @@
 | [`local.postman_environment.json`](../postman/local.postman_environment.json) | 在伺服器本機用 |
 | [`server.postman_environment.json`](../postman/server.postman_environment.json) | 從其他機器用，先把 `gateway` 改成你的位址 |
 
-匯入集合與一份環境檔，在右上角選用該環境，把金鑰填進 `api_key` 的**目前值**（填初始值會跟著匯出），再從「0. 確認連線」開始送。上傳檔案的請求要先自己選檔。範例資料都是虛構的。
+1. 在 Postman 按 **Use resources or import**（v11 是側欄的 **Import**）→ **Import**，把集合與一份環境檔一起拖進去。沒有下載倉庫時，改貼這兩個網址，一次一個：
+
+   ```text
+   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/macos-ai-gateway.postman_collection.json
+   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/server.postman_environment.json
+   ```
+
+2. 在右上角的環境選單選用剛匯入的環境。用 `server` 時把 `gateway` 改成你的位址，不加 `/v1`。
+3. 把金鑰填進 `api_key`。值預設只留在你的 Postman 裡：不要按 **Share**，按了會同步到 Postman 的雲端；想加密保存就按 **Secure** 放進 Local Vault。VS Code 擴充功能仍分成兩欄，填 Current value，不要填 Initial value。
+4. 先送「0. 確認連線」的兩個請求，再到「1. OCR」。上傳檔案的請求要先在 **Body** 的 `file` 選檔。
+
+重新匯入新版的集合不會動到環境裡的位址與金鑰。範例資料都是虛構的。
 
 ## OCR 端點
 
@@ -56,6 +67,7 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 | `file` | 必填 | | PNG、JPEG、TIFF、WebP、BMP 或 PDF，依內容辨認 |
 | `document` | | 必填 | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`，影像用 `image_url`。不收 `http(s)` 網址 |
 | `pages` | 選填 | 選填 | 要讀哪幾頁，**從 0 起算**：`0-2,4` 或 `[0, 1]`，最多 1,000 個字元或 1,000 個數字；不給是全部 |
+| `document_annotation_format` | 選填，內容是 JSON 字串 | 選填，物件 | 要取回的表單欄位，見[取回表單欄位](#取回表單欄位) |
 | `extra_body` | 選填，內容是 JSON 字串 | 選填，物件 | 下表的選項 |
 
 `extra_body` 裡的選項：
@@ -112,7 +124,60 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 | `pages[].images` | 固定是空陣列，不回傳裁切的圖 |
 | `blocks[].top_left_x` 等四個座標、`content`、`image_id` | 同一個 `bbox` 與內容的另一種寫法 |
 | `usage_info` | 讀了幾頁、檔案大小 |
-| `document_annotation` | 固定是 `null` |
+| `document_annotation` | 要求欄位時是一個 JSON 物件的字串，見下節；否則是 `null` |
+
+### 取回表單欄位
+
+`document_annotation_format` 收一份 JSON Schema，把表單欄位填成一個 JSON 物件，回在 `document_annotation`。寫法與 [Mistral OCR 的 document annotation](https://docs.mistral.ai/studio/document-processing/annotations) 相同，所以回來的是**字串**，要再解析一次。
+
+```bash
+cat > format.json <<'EOF'
+{"type": "json_schema", "json_schema": {"name": "waste_form", "schema": {
+  "type": "object",
+  "properties": {
+    "name": {"type": "string", "title": "姓名"},
+    "weight_kg": {"type": "number", "title": "重量"},
+    "plate": {"type": "string", "title": "車號"}
+  }
+}}}
+EOF
+curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=hybrid-ocr -F file=@samples/form.png -F 'document_annotation_format=<format.json' | jq -c '(.document_annotation | fromjson), .warnings'
+```
+
+```json
+{"name": "王小明", "weight_kg": 230, "plate": null}
+[{"page": 1, "code": "annotation_missing", "field": "plate"}]
+```
+
+不知道表單上有哪些欄位時，schema 不列屬性就會取回全部，鍵是表單上的標籤：
+
+```json
+{"type": "json_schema", "json_schema": {"name": "form", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}}
+```
+
+和 Mistral 不同的是值怎麼來：那裡由語言模型寫，這裡只取頁面上讀到的欄位（`pages[].fields`），用標籤對應，不推論也不改寫。
+
+| 規則 | 內容 |
+| :--- | :--- |
+| 欄位從哪裡來 | 表格裡標籤右邊那一格，以及「標籤：內容」這樣的行。標籤在上、內容在下的表格，以及品項清單，都不會變成欄位 |
+| 怎麼對應 | 拿屬性名稱、`title`、`description` 去比標籤：先找相同的，再找一方包含另一方的，最後找差一兩個字的。後兩種會列出 `annotation_label` |
+| 同一標籤出現在兩組 | 鍵前面加上那一組的標題，例如 `產出單位／名稱` |
+| 支援的 schema | `string`、`number`、`integer`、`enum`、巢狀的 `object`、可為 `null`（含 SDK 產生的 `anyOf`）、`$ref`；最多 200 個屬性、5 層。陣列與布林值回 400。`format`、`pattern` 等其他關鍵字不檢查 |
+| 數字 | 取內容裡唯一的數字，`230 公斤` 是 `230`；有好幾個數字（例如日期）就是 `null` |
+| 找不到、或有兩種答案 | `null`，schema 寫必填也一樣 |
+
+要人注意的欄位列在 `warnings`，`field` 是屬性的路徑：
+
+| `code` | 意義 |
+| :--- | :--- |
+| `annotation_review` | 有值，但辨識器彼此不同意，要由人核對 |
+| `annotation_label` | 頁面上的標籤和要求的不完全相同，實際用的在 `labels` |
+| `annotation_missing` | 頁面上沒有這個標籤 |
+| `annotation_ambiguous` | 有好幾個欄位都符合而且內容不同，列在 `labels` |
+| `annotation_type` | 有內容，但不是要求的數字或 `enum` 裡的值 |
+| `annotation_repeated` | 沒列屬性時，同一標籤又出現一次；全部的值在 `pages[].fields` |
+
+用 `hybrid-ocr`：兩個辨識器互相核對，才會有 `annotation_review`。`pp-ocr` 較快但只讀一次，讀錯時只有 `fields[].confidence` 偏低，不會有提示。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
 
 ### 用 Mistral 的 SDK
 
@@ -137,7 +202,8 @@ for page in reply.pages:
 
 | 選項 | 行為 |
 | :--- | :--- |
-| `document_annotation_format`、`bbox_annotation_format` | 回 400。要欄位值用 `task=kv` |
+| `bbox_annotation_format` | 回 400，不描述圖片 |
+| `document_annotation_prompt` | 沒有作用，會列在 `warnings`；要哪個欄位用 `title` 或 `description` 說明 |
 | `include_image_base64`、`table_format`、`confidence_scores_granularity` 等 | 照常讀，並在 `warnings` 列出 `ignored_<選項>` |
 | `include_blocks` | 不需要，有版面時一定回 `blocks` |
 
@@ -201,7 +267,8 @@ for page in reply.pages:
 | `decoder` | 爭議行怎麼處理：`used`、`not-needed`（沒有要送第三讀的行）、`off`、`absent`、`busy`（完整版佇列滿，爭議行保留標記）、`failed` | `hybrid-ocr` |
 | `skew_degrees`、`rotation` | 前處理校正的傾斜角度；整頁轉正時逆時針轉了幾度（0、90、180、270）；`kv` 的 `bbox` 相對於轉正後的頁面 | `rotation`：`apple-vision` 以外全部 |
 | `regions` | 版面區塊，依閱讀順序：`type`（`doc_title`、`paragraph_title`、`text`、`table`、`seal`、`image` 等）、`bbox`、`text`，表格另有 `html` | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
-| `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與 `kv` |
+| `fields` | 表單欄位：`key`、`value`、`confidence`、`bbox`、`review`，規則見[取回表單欄位](#取回表單欄位) | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
+| `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`repaired` 代表拿掉了不完整的欄位，`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與 `kv` |
 
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
@@ -318,7 +385,7 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
 | | `/v1/documents` | 要 | 整份 PDF 的非同步辨識，見[文件 API](documents-api.md) |
 | | `GET /v1/models` | 要 | 這把金鑰可用的模型 |
 | | `/ui` | 帳密 | 管理介面 |
-| | `GET /health/readiness` | 否 | 含資料庫狀態 |
+| | `GET /health/readiness` | 否 | 含資料庫狀態；經 Tunnel 不公開 |
 | | `GET /health/liveliness` | 否 | 行程是否活著 |
 | OCR 服務 `127.0.0.1:8001` | `GET /health` | 否 | 工作程序與佇列；有一組啟動失敗回 503 |
 | | `POST /v1/ocr`、`/v1/chat/completions` | 否 | 給閘道與本機除錯；[直連時的差別](document-format.md#怎麼要求) |

@@ -10,7 +10,7 @@ All on the gateway, with one key:
 
 | To do this | Endpoint | Input | Result |
 | :--- | :--- | :--- | :--- |
-| Read an image or a short document, with positions, layout or Markdown | [`POST /v1/ocr`](#the-ocr-endpoint) | A file upload or base64; an image, PDF or multi-page TIFF, up to 5 pages by default | [`document.v1`](document-format.md), at once |
+| Read an image or a short document, with positions, layout, [form fields](#fields-of-a-form) or Markdown | [`POST /v1/ocr`](#the-ocr-endpoint) | A file upload or base64; an image, PDF or multi-page TIFF, up to 5 pages by default | [`document.v1`](document-format.md), at once |
 | Read one image at a time from a program that already uses an OpenAI SDK | [`POST /v1/chat/completions`](#chat-completions) | Base64, one image | Text, or JSON with an entry per line, at once |
 | Read a long document without holding a connection open | [`/v1/documents`](documents-api.md) | A file upload; a whole PDF or multi-page TIFF | A job ID first, then poll or receive events |
 | Paint out the personal data in an image or PDF | [`POST /v1/chat/completions` with `model` `redact`](redact-api.md) | Base64, one image or a PDF of up to 20 pages | The painted file and the positions |
@@ -36,7 +36,18 @@ The public address has a public certificate; programs need no extra setting. A r
 | [`local.postman_environment.json`](../postman/local.postman_environment.json) | On the server itself |
 | [`server.postman_environment.json`](../postman/server.postman_environment.json) | From another machine; change `gateway` to your address first |
 
-Import the collection and one environment, select that environment at the top right, and put the key in the **current value** of `api_key` (an initial value is exported with the file). Start with folder 0, which checks the connection. Requests that upload need you to pick the file. All sample data is invented.
+1. In Postman click **Use resources or import** (v11: **Import** in the sidebar), then **Import**, and drop the collection and one environment file in together. Without a copy of the repository, paste these two addresses instead, one at a time:
+
+   ```text
+   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/macos-ai-gateway.postman_collection.json
+   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/server.postman_environment.json
+   ```
+
+2. Select the imported environment at the top right. With `server`, change `gateway` to your address, without `/v1`.
+3. Put the key in `api_key`. A value stays in your own Postman by default: do not click **Share**, which syncs it to Postman's cloud. To keep it encrypted, click **Secure** and choose the Local Vault. The VS Code extension still has two columns: use Current value, not Initial value.
+4. Send the two requests of folder 0, which check the connection, then go to folder 1. Requests that upload need you to pick the file under `file` in **Body** first.
+
+Importing a newer collection leaves the address and the key in the environment alone. All sample data is invented.
 
 ## The OCR endpoint
 
@@ -56,6 +67,7 @@ Either a file upload (`multipart/form-data`) or JSON:
 | `file` | Required | | PNG, JPEG, TIFF, WebP, BMP or PDF, recognised by content |
 | `document` | | Required | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`, or `image_url` for an image. No `http(s)` addresses |
 | `pages` | Optional | Optional | Pages to read, **counted from 0**: `0-2,4` or `[0, 1]`, up to 1,000 characters or numbers; all of them if omitted |
+| `document_annotation_format` | Optional, a JSON string | Optional, an object | The form fields wanted, see [Fields of a form](#fields-of-a-form) |
 | `extra_body` | Optional, a JSON string | Optional, an object | The options below |
 
 Options inside `extra_body`:
@@ -112,7 +124,60 @@ Added to `document.v1`, in Mistral's format:
 | `pages[].images` | Always an empty list: cropped pictures are not returned |
 | `blocks[].top_left_x` and the other three coordinates, `content`, `image_id` | The same `bbox` and content written another way |
 | `usage_info` | Pages read and size of the file |
-| `document_annotation` | Always `null` |
+| `document_annotation` | One JSON object as a string when fields were asked for, see the next section; otherwise `null` |
+
+### Fields of a form
+
+`document_annotation_format` takes a JSON Schema and fills one JSON object with the fields of the form, returned in `document_annotation`. It is written as for [document annotation in Mistral OCR](https://docs.mistral.ai/studio/document-processing/annotations), so what comes back is a **string** to parse once more.
+
+```bash
+cat > format.json <<'EOF'
+{"type": "json_schema", "json_schema": {"name": "waste_form", "schema": {
+  "type": "object",
+  "properties": {
+    "name": {"type": "string", "title": "姓名"},
+    "weight_kg": {"type": "number", "title": "重量"},
+    "plate": {"type": "string", "title": "車號"}
+  }
+}}}
+EOF
+curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=hybrid-ocr -F file=@samples/form.png -F 'document_annotation_format=<format.json' | jq -c '(.document_annotation | fromjson), .warnings'
+```
+
+```json
+{"name": "王小明", "weight_kg": 230, "plate": null}
+[{"page": 1, "code": "annotation_missing", "field": "plate"}]
+```
+
+When you do not know which fields a form has, a schema without properties returns all of them, under the labels on the form:
+
+```json
+{"type": "json_schema", "json_schema": {"name": "form", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}}
+```
+
+The difference from Mistral is where a value comes from: there a language model writes it, here it is a field that was read on the page (`pages[].fields`), found by its label. Nothing is inferred or reworded.
+
+| Rule | Content |
+| :--- | :--- |
+| Where fields come from | The cell to the right of a label in a table, and lines such as "label: value". Tables with the label above the value, and lists of items, give no fields |
+| How a label is found | The property name, `title` and `description` are compared with the labels: first equal, then one containing the other, last differing in a character or two. The last two are named as `annotation_label` |
+| The same label in two groups | The heading of the group goes in front of the key, as in `產出單位／名稱` |
+| Schemas supported | `string`, `number`, `integer`, `enum`, nested `object`, nullable values (also the `anyOf` the SDKs write), `$ref`; up to 200 properties, 5 levels deep. Arrays and booleans get 400. Other keywords, such as `format` and `pattern`, are not checked |
+| Numbers | The only number in the content: `230 公斤` is `230`. With several, as in a date, it is `null` |
+| Not found, or two answers | `null`, also for a property the schema requires |
+
+Fields a person should look at are in `warnings`, where `field` is the path of the property:
+
+| `code` | Meaning |
+| :--- | :--- |
+| `annotation_review` | There is a value, but the readers disagree about it: a person has to check |
+| `annotation_label` | The label on the page is not quite the one asked for; the one used is in `labels` |
+| `annotation_missing` | No such label on the page |
+| `annotation_ambiguous` | Several fields match and their content differs; they are in `labels` |
+| `annotation_type` | There is content, but not the number asked for or a value of the `enum` |
+| `annotation_repeated` | Without properties: a label came up again; every value is in `pages[].fields` |
+
+Use `hybrid-ocr`: two readers check each other, and only that gives `annotation_review`. `pp-ocr` is faster but reads once, so a misread value shows only as a low `fields[].confidence`, with no warning. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
 
 ### With Mistral's SDK
 
@@ -137,7 +202,8 @@ Options of that API which this one does not have:
 
 | Option | What happens |
 | :--- | :--- |
-| `document_annotation_format`, `bbox_annotation_format` | 400. For the fields of a form use `task=kv` |
+| `bbox_annotation_format` | 400: pictures are not described |
+| `document_annotation_prompt` | No effect, named in `warnings`; say which field you mean with `title` or `description` |
 | `include_image_base64`, `table_format`, `confidence_scores_granularity` and others | The file is read as usual, and `warnings` lists `ignored_<option>` |
 | `include_blocks` | Not needed: `blocks` are always there when there is a layout |
 
@@ -201,7 +267,8 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
 | `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
 | `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image` and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
-| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and `kv` |
+| `fields` | Form fields: `key`, `value`, `confidence`, `bbox`, `review`; the rules are in [Fields of a form](#fields-of-a-form) | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `repaired` means incomplete fields were left out, `invalid` that structured output does not match the schema | `sikadeer-ocr` and `kv` |
 
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
@@ -318,7 +385,7 @@ Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
 | | `/v1/documents` | Yes | Whole PDFs, asynchronously: the [Documents API](documents-api.md) |
 | | `GET /v1/models` | Yes | Models this key may use |
 | | `/ui` | Password | Admin UI |
-| | `GET /health/readiness` | No | Includes database status |
+| | `GET /health/readiness` | No | Includes database status; not public through the Tunnel |
 | | `GET /health/liveliness` | No | Whether the process is alive |
 | OCR service `127.0.0.1:8001` | `GET /health` | No | Workers and queues; 503 if a worker pool failed to start |
 | | `POST /v1/ocr`, `/v1/chat/completions` | No | For the gateway and local debugging; [how a direct call differs](document-format.md#how-to-ask-for-it) |

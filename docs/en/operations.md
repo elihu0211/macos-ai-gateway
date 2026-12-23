@@ -12,7 +12,7 @@ scripts/service.sh status
 
 In a service's health, `pending` staying near `slots + queue` or a growing `rejected` means the server cannot keep up. Logs are in `~/Library/Logs/macos-ai-gateway/`.
 
-Nothing here sends alerts. Point an uptime monitor at `/health/readiness`, and check now and then that new backups appear.
+Nothing here sends alerts. Point an uptime monitor at the public `/health/liveliness`; it does not cover the database, whose state is in `/health/readiness`, open on the server itself only. Check now and then that new backups appear.
 
 ## Update
 

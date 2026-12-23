@@ -7,13 +7,17 @@ reading unless one of them agrees. Page-level reading is for layout and field ex
 from __future__ import annotations
 
 import contextlib
+import json
+import re
+import unicodedata
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import torch
 from sikadeer_ocr import load, read
-from sikadeer_ocr.infer import llm_read
+from sikadeer_ocr.infer import llm_read, read_page_lines
+from sikadeer_ocr.tasks import SCHEMA_VERSION, parse_structured
 
 from pipeline.versions import version_of
 
@@ -65,7 +69,30 @@ class SikaDeerFullReader:
                 text, info = cast("list[tuple[str, dict[str, Any]]]", llm_read(self.model, [image], "text"))[0]
                 return {"text": text, "stop": info["stop"]}
             result = read(self.model, self.charset, image, task=task)
+            if task == "kv" and result.get("status") == "invalid":
+                result = self._keep_whole_fields(result, image)
         output = {"text": result.get("marked") or result["text"], "stop": result["stop"]}
         if "status" in result:
             output["status"] = result["status"]
         return output
+
+    def _keep_whole_fields(self, result: dict, image: np.ndarray) -> dict:
+        """The model also lists lines that have no value, and the package then refuses every field with them, before it
+        has checked any. Leave those lines out, and mark the values that the page read line by line does not have."""
+        try:
+            listed = [field for field in json.loads(result["text"])["fields"] if "value" in field]
+        except (ValueError, KeyError, TypeError):
+            return result
+        found, _ = parse_structured("kv", json.dumps({"schema_version": SCHEMA_VERSION, "fields": listed}))
+        if not found or not found["fields"]:
+            return result
+        written = _bare(str(read_page_lines(self.model, image, self.charset)["text"]))
+        for field in found["fields"]:
+            field["source"] = "unknown"  # as the package does: its handwritten or printed is not reliable
+            if _bare(field["value"]) not in written:
+                field["value"] = f"⟦{field['value']}|?⟧"
+        return {**result, "text": json.dumps(found, ensure_ascii=False), "status": "repaired"}
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", text))
