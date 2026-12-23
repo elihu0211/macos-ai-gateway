@@ -122,9 +122,9 @@ class Switch(unittest.TestCase):
 
     def test_the_defaults_and_the_environment(self):
         options = load_config().coreml
-        self.assertFalse(options.enabled)  # a process takes about 21 GB with it on
+        self.assertFalse(options.enabled)  # it takes several GB, which a small Mac may not have
         self.assertEqual((options.rec_widths, options.rec_batch), ([320, 480, 640, 960, 1280, 1920], 2))
-        self.assertEqual(options.det_shapes, [])  # each shape costs memory in every process
+        self.assertEqual(options.det_shapes, [[1024, 1024], [2048, 1536], [1536, 2048]])  # each one costs memory
         for value, enabled in (("", False), ("false", False), ("true", True)):
             with mock.patch.dict("os.environ", {"OCR_COREML": value}):
                 self.assertEqual(load_config().coreml.enabled, enabled, value)
