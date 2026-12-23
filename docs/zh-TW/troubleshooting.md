@@ -32,6 +32,11 @@
 | 403，內容是 `error code: 1010` | Cloudflare 的 Browser Integrity Check 擋下呼叫端的 User-Agent，例如 Python `urllib` 的預設值 | [對這個主機名關閉它](deploy-server.md#cloudflare-的設定)，或讓程式送自己的 `User-Agent` |
 | `cloudflared` 一直重啟，紀錄是 ``use `cloudflared tunnel run` to start tunnel`` | `cloudflared service install` 產生的服務定義少了 `tunnel run` | [補上兩個參數](deploy-server.md#設成常駐服務) |
 | 從對外位址開 `/ui` 得到 404 | Tunnel 只公開呼叫路徑 | 用 [SSH tunnel](deploy-server.md#8-發金鑰) 連 4000 埠 |
+| `wireguard` 一直重啟 | `wireguard.log` 最後一行會寫原因：缺設定檔、程式或金鑰，或 `Endpoint` 的主機名查不到 | 照訊息修正，用 `scripts/wireguard.sh --check` 確認 |
+| `wireguard` 是 `running`，但從對端連不到；`wireguard.log` 一直出現 `Handshake did not complete` | 對端沒有回應：公鑰或 `Endpoint` 不對，或 UDP 被防火牆擋下 | 核對兩端的公鑰與埠，確認對端防火牆放行該 UDP 埠、這台 Mac 的網路放行往外的 UDP |
+| `wireguard.log` 每隔幾分鐘出現一行 `starting again` | 沒有任何對端回應，所以重啟再試 | 同上一列。對端是刻意停著時不用處理 |
+| 有 `Received handshake response`，但從對端連不到 VPN 位址 | 兩端的 VPN 位址對不上 | 一端的 `Address` 要列在另一端的 `AllowedIPs` |
+| 經 WireGuard 的呼叫沒有回應，直到逾時 | 閘道停著 | `scripts/service.sh status` 看 `gateway`；[為什麼不是立刻失敗](deploy-server.md#使用時要知道) |
 | 經 Cloudflare 得到 524 | 125 秒內沒有回應 | 改用[文件 API](documents-api.md)、送小一點的頁面，或降併發 |
 
 ## 呼叫時的狀態碼

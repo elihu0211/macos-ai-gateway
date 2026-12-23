@@ -51,7 +51,7 @@ flowchart TB
   style read fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
-Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration and no review marks. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
+Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration, and only lines under a red stamp are marked for review. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
 
 ## Components
 
@@ -63,7 +63,7 @@ config:
 flowchart TB
   C["Caller<br/>OpenAI SDK, uploader"]
   A["Admin browser"]
-  E["Cloudflare Tunnel<br/>optional, TLS"]
+  E["Cloudflare Tunnel or WireGuard<br/>optional, encrypted"]
   subgraph gw["Gateway: LiteLLM Proxy, port 4000"]
     direction LR
     L["Check key and model access<br/>record usage"] ~~~ U["Admin UI"]
@@ -135,6 +135,7 @@ Direct dependencies and system components. Exact versions are in each service's 
 | python-stdnum | de-identification | Luhn check of card numbers | LGPL-2.1-or-later |
 | PostgreSQL 18, uv, Node.js | system (Homebrew) | the gateway's database, Python environments, Prisma | PostgreSQL License, MIT or Apache-2.0, MIT |
 | cloudflared | system (optional) | entry for other machines (Cloudflare Tunnel) | Apache-2.0 |
+| wireproxy | system (optional) | entry for other machines (WireGuard, run in user space) | ISC |
 
 `clients/python` uses the standard library only.
 
@@ -154,6 +155,7 @@ flowchart TB
   subgraph srv["Mac server, user logged in"]
     subgraph ld["launchd LaunchAgents"]
       P["cloudflared, optional<br/>Cloudflare Tunnel"]
+      V["wireguard, optional<br/>wireproxy"]
       G["gateway"]
       S["one per service<br/>ocr, redact"]
       B["backup<br/>daily 03:30"]
@@ -166,7 +168,9 @@ flowchart TB
   end
   R -->|"update.sh pulls: run by you or the update job"| srv
   C -->|"HTTPS, through Cloudflare"| P
+  C -->|"WireGuard"| V
   P --> G
+  V --> G
   A -->|"port 4000 /ui"| G
   G --> S
   G --> DB
@@ -308,7 +312,7 @@ Measured on an M5 Max with macOS 27.3 and `coreml:` off, checked 2026-12. With t
 
 - **Text detection**: 1.3 GB for a page of 2048 × 1536 pixels and up to 2 GB for a square one. A larger page is first scaled down to 2048 pixels a side.
 - **SikaDeer-Flash, by the area of the piece it reads**: attention grows with the square of the area. A line of text takes a few MB, a box of 768 × 768 pixels 1.3 GB and one of 1280 × 1280 10 GB. The detector sometimes draws such a box around part of a picture. So a piece of more than 768 × 768 pixels is scaled down to that area, and pieces of more than 512 × 512 are read one at a time.
-- **Freed memory that malloc keeps**: macOS counts it as used by the process. With it, `dual` processes took 3.5 GB on ordinary pages and stayed above 4 GB for several pages after a large picture. The service turns this cache off for its worker processes (`MallocLargeCache=0`), which costs about 2 % more CPU time.
+- **Freed memory that malloc keeps**: macOS counts it as used by the process. With it, `dual` processes took 3.5 GB on ordinary pages and stayed above 4 GB for several pages after a large picture. The service turns this cache off for its worker processes (`MallocLargeCache=0`), which costs about 2 to 3 % more CPU time for a page and about 5 % for a small image of a few lines.
 
 On the CPU the `full` process peaked at 6.6 GB (24 GB M4 Pro, checked 2026-12). On the GPU it peaked at 4.9 GB and takes 3.6 to 3.8 GB between jobs, because each job gives back the GPU buffers PyTorch would keep; without that it grew from 4.1 to 5.4 GB in three pages. A `redact` process peaked at 1.9 GB on a page of 50 megapixels. The [default limits](configuration.md#ocr-service) of `full` and `redact` are at least twice these peaks. With `coreml:` on, each `fast` process takes about 2 GB more, so the default limits of `fast` and `dual` double; `dual` processes load the same reader and have not been measured with it on. Measure with `footprint`, because the resident size does not show GPU allocations. Process and thread counts are in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml).
 
@@ -333,9 +337,13 @@ Code, configuration, lockfiles and service definitions are in git; machine diffe
 
 ### TLS is a separate piece
 
-The gateway listens on loopback, and other machines come in through the Cloudflare Tunnel in front of it, see [Let other machines in](deploy-server.md#10-let-other-machines-in). Without it the gateway still serves this machine.
+The gateway listens on loopback, and other machines come in through the Cloudflare Tunnel or WireGuard in front of it, see [Let other machines in](deploy-server.md#10-let-other-machines-in). Without either the gateway still serves this machine.
 
 Cloudflare [recommends managing a tunnel in its dashboard for most uses](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/), because the configuration can then be changed from any machine. This project uses a file on the server, because which paths are public is a security boundary: the template is in version control, and a test checks which paths it lets through and refuses.
+
+WireGuard runs in wireproxy rather than in the WireGuard app of macOS or `wg-quick`: it creates no network interface, so it needs no administrator rights and lets no peer reach another port of this Mac. The price is that it forwards TCP connections and cannot restrict paths.
+
+launchd only starts a program again when it has ended, and wireproxy keeps running with a dead tunnel: it looks up a host name in `Endpoint` once. `scripts/wireguard_watch.py` therefore runs it, looks at the last handshakes once a minute and ends when a new start can help. All peers share one process. One process for each would keep a restart from touching the others, at the price of a configuration and a job for every peer; instead a peer that is merely off is no reason to restart. Nor does it restart while wireproxy would refuse to start, such as with a name that cannot be looked up: the tunnels that still work would be lost.
 
 ### Dependency problems already handled
 
@@ -349,9 +357,9 @@ Cloudflare [recommends managing a tunnel in its dashboard for most uses](https:/
 
 | Boundary | Measure |
 | :--- | :--- |
-| Network | Gateway and services listen on `127.0.0.1`; Cloudflare provides the TLS for other machines, and `cloudflared` only connects outwards |
-| Who sees plain text | Called on the server or over an SSH tunnel, only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
-| Admin surface | The tunnel publishes only the calling paths; the UI and management routes are reached over an SSH tunnel; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
+| Network | Gateway and services listen on `127.0.0.1`; the TLS of Cloudflare or WireGuard encrypts calls from other machines, and `cloudflared` and `wireproxy` only connect outwards |
+| Who sees plain text | Called on the server, over an SSH tunnel or through WireGuard, only the two ends; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides that of the transport: OCR has to see the page |
+| Admin surface | The tunnel publishes only the calling paths; the UI and management routes are reached over an SSH tunnel; a WireGuard peer reaches them too, held back by the login and the network rules on its side; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |

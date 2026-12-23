@@ -61,7 +61,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
     "text": "清運重量 230 公斤",
     "markdown": "清運重量 230 公斤",
     "lines": [{
-      "id": "p1-l1", "text": "清運重量 230 公斤", "confidence": 0.93, "review": true,
+      "id": "p1-l1", "text": "清運重量 230 公斤", "confidence": 0.93, "status": "review", "review": true,
       "bbox": [37, 142, 544, 199],
       "polygon": [[37, 142], [544, 142], [544, 199], [37, 199]],
       "writing": null
@@ -104,7 +104,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `width`, `height`, `rotation` | Size in pixels of the original image; degrees counterclockwise the page was turned upright |
 | `text` | Plain text in [reading order](api.md#reading-order), without `⟦…⟧` marks |
 | `markdown` | Only with `task=markdown`, otherwise `null`; `/v1/ocr` through the gateway always has a value, plain text for the other tasks |
-| `lines` | Per line `id`, `text`, `confidence`, `review`, `bbox`, `polygon`, `writing`; also `chars` when `char_boxes` is asked for |
+| `lines` | Per line `id`, `text`, `confidence`, [`status`](#the-status-of-a-line), `review`, `bbox`, `polygon`, `writing`; also `chars` when `char_boxes` is asked for |
 | `blocks` | Layout regions: `id`, `type`, `bbox`, `line_ids`, and `html` for a table. Only with `task` `markdown` or `json` |
 | `fields` | Form fields: `key`, `value`, `confidence`, `bbox`, `review`. With `task` `markdown` or `json` they come from tables and "label: value" lines; with `kv` the full model finds them, without a confidence |
 | `model_versions` | See [Model versions](api.md#model-versions) |
@@ -130,6 +130,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | :--- | :--- |
 | `readers_disagree` | The readers differ; `alternatives` has the reading of each |
 | `low_confidence` | `pp-ocr` or `hybrid-ocr` read the line with a `confidence` below 0.5; `alternatives` is empty. [Where the limit comes from](ocr-evaluation.md#low-confidence) |
+| `under_stamp` | [A red stamp lies over the line](ocr-models.md#writing-under-a-red-stamp), however sure the reader is. With `hybrid-ocr`, `alternatives` has the reading of each reader, which may be the same; with `pp-ocr` it is empty |
 
 A form field with a confidence below 0.5 has `fields[].review` set to `true` as well. The confidence of `apple-vision` has another scale, so the limit does not apply to it.
 
@@ -137,6 +138,20 @@ A form field with a confidence below 0.5 has `fields[].review` set to `true` as 
 
 - When `review` is not empty, `text` is not confirmed content.
 - A dispute without a line (`kv`, a page whose reading did not end normally) has `line_id: null`.
+
+### The `status` of a line
+
+`lines[].status` says how the two readers compare on the line, with the values of [`lines[].status`](api.md#response) in Chat Completions. Only `hybrid-ocr` has two readers; with any other engine it is always `null`, also for a line of `pp-ocr` under a red stamp (`review` in Chat Completions).
+
+| `status` | Meaning |
+| :--- | :--- |
+| `agreed` | The two readers read the same; spacing and full or half width forms do not count as a difference |
+| `resolved` | They differ and the line is settled: by score, or because the third reading is the same as PP-OCRv6's |
+| `review` | They differ and the line is not settled, or [a red stamp lies over the line](ocr-models.md#writing-under-a-red-stamp), when the two readings may be the same. The `review` of the line is always `true` |
+
+- **Whether a person has to look is still what `review` says.** `status` does not replace it: a line with a confidence below 0.5 can be `agreed` and have `review` set to `true`.
+- **`agreed` does not mean correct.** Both readers can make the same mistake.
+- **`resolved` can be wrong too, and the field does not say which way the line was settled.** Of the lines where the third reading was the same as PP-OCRv6's, 19% of 272 had an error ([measurement](ocr-evaluation.md#the-third-reading-only-confirms-pp-ocrv6)); there is no measurement for those settled by score.
 
 ### De-identification
 

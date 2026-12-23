@@ -250,6 +250,8 @@ With Cloudflare Tunnel, keep the hostname and the tunnel; callers change nothing
 cloudflared service uninstall
 ```
 
+With WireGuard, install it and make a new key on the new machine as in [Use WireGuard instead](deploy-server.md#use-wireguard-instead), and copy `wireproxy.conf` from the old one. Have the peers replace the old public key with the new one. The VPN address stays, so callers change nothing.
+
 ## Upgrade dependencies
 
 Do it on a development machine, see [Development](development.md#upgrade-litellm); after pushing, the server only runs `scripts/update.sh`.

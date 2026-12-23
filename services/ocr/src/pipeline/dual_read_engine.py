@@ -14,12 +14,14 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from config import Config
-from pipeline.arbiter import Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
+from pipeline import stamps
+from pipeline.arbiter import REVIEW, Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
 from pipeline.chars import attach
 from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
 from pipeline.layout import reading_order
 from pipeline.orientation import Orientation
 from pipeline.preprocessor import PreparedPage, prepare
+from pipeline.reread import reread
 from recognizers.base import LineRead, ReadOptions
 from recognizers.ppocr_v6_reader import PPOCRv6Reader
 
@@ -33,6 +35,7 @@ class Segmented:
     polygons: list[np.ndarray]
     crops: list[np.ndarray]
     vertical: list[bool]
+    stamped: list[stamps.Part | None]  # what a red stamp is to each line
     turn: int  # degrees the page was turned counterclockwise to stand upright
 
 
@@ -72,20 +75,25 @@ class DualReadEngine:
         return found
 
     def segment(self, image: np.ndarray) -> Segmented:
-        """RGB page -> straightened line crops; boxes with nothing written in them are dropped."""
+        """RGB page -> straightened line crops; boxes with nothing written in them are dropped. The lines under a red
+        stamp are cut from the page without its ink."""
         turn = self.orientation.page_turn(image) if self.orientation else 0
         page = prepare(image, self.config.preprocess, turn)
-        polygons, crops = [], []
-        for polygon in self.detector(page.image):
-            crop = crop_line(page.image, polygon)
+        polygons, crops, parts = [], [], []
+        lifted, *found = stamps.separate(page.image, self.detector(page.image), self.detector)
+        for polygon, part in zip(*found):
+            crop = crop_line(lifted if part == "over" else page.image, polygon)
             if not is_blank(crop):
                 polygons.append(polygon)
                 crops.append(crop)
-        return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops], turn)
+                parts.append(part)
+        return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops], parts, turn)
 
     def _read_a(self, segmented: Segmented, banned: str = "") -> list[LineRead]:
         # PP-OCRv6 reads left to right only, so a column is turned on its side
-        return self.reader_a.read([np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)], banned)
+        crops = [np.rot90(c) if v else c for c, v in zip(segmented.crops, segmented.vertical)]
+        under_stamp = [at for at, part in enumerate(segmented.stamped) if part == "over"]
+        return reread(crops, self.reader_a.read(crops, banned), under_stamp, lambda again: self.reader_a.read(again, banned))
 
     @staticmethod
     def _place(segmented: Segmented, index: int, line: dict) -> dict:
@@ -94,6 +102,8 @@ class DualReadEngine:
         line["bbox"] = [float(low[0]), float(low[1]), float(high[0]), float(high[1])]
         line["polygon"] = polygon
         line["vertical"] = segmented.vertical[index]
+        if segmented.stamped[index]:
+            line["stamp"] = segmented.stamped[index]
         return line
 
     @staticmethod
@@ -118,7 +128,7 @@ class DualReadEngine:
         return lines
 
     def read_single(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> dict:
-        """PP-OCRv6 alone: fast, no second opinion."""
+        """PP-OCRv6 alone: fast, no second opinion. Only a line under a stamp is marked for a person."""
         segmented = self.segment(image)
         lines = []
         for i, read in enumerate(self._read_a(segmented, options.banned)):
@@ -126,9 +136,12 @@ class DualReadEngine:
                 line = self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
                 if options.char_boxes:
                     self._boxes(line, read)
+                if line.get("stamp") == "over":
+                    line.update(status=REVIEW, marked=read.text)
                 lines.append(line)
         lines = self._finish(segmented, lines, image.shape)
         return attach({"text": "\n".join(line["text"] for line in lines), "lines": lines,
+                       "review": sum(line.get("status") == REVIEW for line in lines),
                        "skew_degrees": round(segmented.page.angle, 1), "rotation": segmented.turn,
                        "model_versions": self.versions()})
 

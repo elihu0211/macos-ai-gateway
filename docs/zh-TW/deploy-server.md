@@ -201,16 +201,23 @@ cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hell
 
 ## 10. 讓其他機器連入
 
-閘道只聽本機。呼叫端都在伺服器上就跳過；其他機器經 Cloudflare Tunnel 連入：`cloudflared` 從伺服器往外連到 Cloudflare，不必開對內的埠。需要一個[由 Cloudflare 管理 DNS 的網域](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/)，以下以 `ai.example.com` 為例。
+閘道只聽本機。呼叫端都在伺服器上就跳過。其他機器有兩種方式連入，都是從這台 Mac 往外連，不必開對內的埠；可以同時用：
 
-| | Cloudflare Tunnel（查證於 2026-12） |
-| :--- | :--- |
-| 憑證 | 公開憑證，呼叫端不用裝東西。[只涵蓋根網域與一層子網域](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/)，不要用 `api.ai.example.com` 這種兩層名稱 |
-| 資料路徑 | 經過 Cloudflare，並在那裡解密 |
-| 上限 | Free、Pro [上傳 100 MB](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)；[125 秒內要回應](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，否則回 524 |
-| 防火牆 | 只需[對外 7844 埠](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/)：UDP 走 QUIC，不通時改用 TCP |
+- **呼叫端是自己管的叢集或伺服器：用 [WireGuard](#改用-wireguard)。** 內容不經過第三方。
+- **呼叫端裝不了 VPN，或需要公開網址：用 Cloudflare Tunnel**，照下面的步驟做。
 
-**不能讓第三方看到的文件不要走這裡。** 在伺服器上處理，或用步驟 8 的 SSH tunnel 呼叫 `http://127.0.0.1:4000`，內容到這台 Mac 才解開。
+| | Cloudflare Tunnel（查證於 2026-12） | WireGuard |
+| :--- | :--- | :--- |
+| 呼叫端要準備 | 不用裝東西 | 執行 WireGuard，並有一個這台 Mac 連得到的 UDP 埠 |
+| 資料路徑 | 經過 Cloudflare，並在那裡解密 | 兩端之間加密，途中沒有人能解開 |
+| 誰連得到 | 任何人，只有呼叫路徑 | 只有交換過公鑰的對端；連得到整個閘道，包括 `/ui` |
+| 位址與憑證 | `https://`，公開憑證，[只涵蓋根網域與一層子網域](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/)：不要用 `api.ai.example.com` 這種兩層名稱 | `http://` 加 VPN 位址，不用憑證 |
+| 上限 | Free、Pro [上傳 100 MB](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)；[125 秒內要回應](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，否則回 524 | 沒有另外的上限 |
+| 這台 Mac 的防火牆 | 只需[對外 7844 埠](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/)：UDP 走 QUIC，不通時改用 TCP | 對外 UDP，到對端的埠 |
+
+**不能讓第三方看到的文件不要走 Cloudflare Tunnel。** 用 WireGuard、在伺服器上處理，或用步驟 8 的 SSH tunnel 呼叫 `http://127.0.0.1:4000`，內容到這台 Mac 才解開。
+
+Cloudflare Tunnel 需要一個[由 Cloudflare 管理 DNS 的網域](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/)，以下以 `ai.example.com` 為例。
 
 ### 建立 Tunnel
 
@@ -312,6 +319,136 @@ curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/ui
 
 呼叫端用 `https://ai.example.com/v1`。這個位址任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。只想讓特定機器連入時，可以在 Cloudflare 加 [Access 服務權杖](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)或[用戶端憑證](https://developers.cloudflare.com/ssl/client-certificates/)（本專案未實測）。
 
+### 改用 WireGuard
+
+這台 Mac 用 [wireproxy](https://github.com/windtf/wireproxy)（ISC 授權）主動連到每個對端，把對端送到 VPN 位址 TCP 4000 的連線轉給閘道。它在使用者空間執行：不建網路介面、不需要管理員權限，閘道仍只聽 `127.0.0.1`。
+
+先和對端的管理者交換這些值。私鑰各自留在產生它的機器上，不交換：
+
+| 你給對端 | 對端給你 |
+| :--- | :--- |
+| 這台 Mac 的公鑰 | 對端的公鑰 |
+| 這台 Mac 的 VPN 位址 | 對端的 VPN 位址 |
+| | 對端 WireGuard 的對外位址與 UDP 埠 |
+
+VPN 位址選兩邊的網路都沒有用到的私有位址，每一端一個；下面的 `192.0.2.1` 是文件用的保留位址。對端的防火牆要放行那個 UDP 埠，這台 Mac 的網路要放行往外的 UDP。
+
+#### 安裝
+
+`wireguard-tools` 只用來產生金鑰：
+
+```bash
+brew install wireguard-tools
+```
+
+wireproxy 不在 Homebrew，從官方發行檔安裝並核對雜湊，要印出 `OK`：
+
+```bash
+curl -fL -o /tmp/wireproxy.tar.gz https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_darwin_arm64.tar.gz
+```
+
+```bash
+echo '28d34342c48c309b628d9c06ab4efc05b82fba49821f360605c02139c02547a5  /tmp/wireproxy.tar.gz' | shasum -a 256 -c && mkdir -p ~/.local/bin && tar -xzf /tmp/wireproxy.tar.gz -C ~/.local/bin wireproxy && rm /tmp/wireproxy.tar.gz
+```
+
+#### 產生金鑰
+
+私鑰直接存進 Keychain，不顯示也不寫成檔案（SSH 要先[解鎖](#3-透過-ssh-時解鎖-keychain)）。已經有一把時會失敗，不會蓋掉：
+
+```bash
+printf 'add-generic-password -a "%s" -s WIREGUARD_PRIVATE_KEY -w "%s"\n' "$USER" "$(wg genkey)" | security -i
+```
+
+印出公鑰，交給對端：
+
+```bash
+security find-generic-password -a "$USER" -s WIREGUARD_PRIVATE_KEY -w | wg pubkey
+```
+
+#### 填設定檔
+
+```bash
+conf="$HOME/Library/Application Support/macos-ai-gateway/wireproxy.conf"; mkdir -p "$(dirname "$conf")" && cp ~/macos-ai-gateway/deploy/wireproxy.example.conf "$conf" && chmod 600 "$conf"
+```
+
+在 `wireproxy.conf` 填入兩個 VPN 位址，以及對端的公鑰、對外位址與埠。每個對端一段 `[Peer]`。`PrivateKey` 那一行不要改。再確認設定檔有效，要印出 `Config OK`：
+
+```bash
+cd ~/macos-ai-gateway && scripts/wireguard.sh --check
+```
+
+#### 讓 WireGuard 常駐
+
+```bash
+echo 'WIREGUARD=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+```
+
+`install` 會重啟全部服務，到模型載入完之前不能辨識：
+
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh install
+```
+
+#### 確認連線
+
+`scripts/service.sh status` 的 `wireguard` 要是 `running`。那只表示程式在執行；兩端真的接上時，紀錄裡有這一行：
+
+```bash
+grep "Received handshake response" ~/Library/Logs/macos-ai-gateway/wireguard.log | tail -3
+```
+
+再從對端呼叫這台 Mac 的 VPN 位址，沒帶金鑰要得到 401：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://192.0.2.1:4000/v1/models
+```
+
+呼叫端用 `http://<這台 Mac 的 VPN 位址>:4000/v1`。沒有 `https://` 是正常的，兩端之間由 WireGuard 加密；從呼叫端程式到對端 WireGuard 那一段要由對端自己保護。
+
+#### 確認會自己恢復
+
+在呼叫端開始依賴它之前做一次。每一項都不能需要人動手；每次都從對端用上面的 `curl` 試：
+
+| 做什麼 | 通過條件 |
+| :--- | :--- |
+| 結束程式：`pkill -x wireproxy` | 一分鐘內恢復回應 |
+| 這台 Mac 斷網十分鐘再接回 | 接回後 7 分鐘內有回應 |
+| 這台 Mac 重開機並登入 | 閘道起來後 7 分鐘內有回應 |
+| 請對端重建 WireGuard，金鑰不變 | 重建後 7 分鐘內有回應 |
+| 有多個對端時，請其中一個停掉 | 其他對端一直有回應 |
+| 放著 24 小時 | 下面的指令沒有印出這段時間的紀錄 |
+
+```bash
+grep "starting again" ~/Library/Logs/macos-ai-gateway/wireguard.log
+```
+
+#### 使用時要知道
+
+- **對端連得到整個閘道，包括 `/ui` 與管理 API**，只靠登入與金鑰擋。在對端限制誰能連 4000 埠，只發虛擬金鑰。其他埠連不到。
+- **閘道看到的來源位址都是 `127.0.0.1`。** 用量紀錄靠各自的金鑰分辨呼叫端。有人在 `/ui` 連續登入失敗時，經 SSH tunnel 登入的管理者也會一起被暫時擋下。設了 `TRUST_LOCAL_PROXY=true` 時則相反：對端可以自己填來源位址，所以沒有用 Cloudflare Tunnel 就不要設。
+- **閘道停著時，呼叫會一直等到呼叫端自己逾時**，不會立刻失敗：wireproxy 1.1.3 連不到閘道時不關閉連線，[已修正但還沒發行](https://github.com/windtf/wireproxy/pull/223)（查證於 2026-12）。安裝與重啟時，`wireguard` 會等閘道起來才啟動，所以主要發生在閘道自己當掉時。呼叫端要設逾時。
+- **通道斷死時它會自己重啟**：所有對端都超過 5 分鐘沒有回應，或是不再回應的對端在 `Endpoint` 寫的主機名已經指到別的位址。重啟會讓所有對端的通道中斷幾秒，進行中的呼叫會失敗，呼叫端要會重試。只是其中一個對端停著時不重啟，不影響其他對端。
+
+改了 `wireproxy.conf`（例如多一個對端）或換了金鑰，只重啟這一個工作：
+
+```bash
+launchctl kickstart -k gui/$(id -u)/local.macos-ai-gateway.wireguard
+```
+
+換金鑰是先刪掉 Keychain 的項目（下面的第一個指令），重新產生，把新的公鑰交給對端，再重啟。
+
+#### 移除 WireGuard
+
+刪掉 `settings.env` 的 `WIREGUARD=true`，再執行一次 `scripts/service.sh install`。然後刪掉金鑰、設定檔與程式，並請對端刪掉這台 Mac 的公鑰：
+
+```bash
+security delete-generic-password -a "$USER" -s WIREGUARD_PRIVATE_KEY
+```
+
+```bash
+rm "$HOME/Library/Application Support/macos-ai-gateway/wireproxy.conf" ~/.local/bin/wireproxy && brew uninstall wireguard-tools
+```
+
 ## 11. 驗收
 
 | 檢查 | 通過條件 |
@@ -320,5 +457,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/ui
 | 步驟 9 的四種呼叫 | 三種辨識都印出文字，去識別化寫出影像 |
 | `scripts/backup.sh` | 印出備份檔路徑 |
 | 用自己的實際文件跑各模型 | 錯誤率可接受（[實測](ocr-evaluation.md)數字不代表你的文件） |
-| 有做步驟 10 時，從另一台機器呼叫 | `https://` 成功，`/ui` 被拒 |
+| 有做步驟 10 時，從另一台機器呼叫 | Cloudflare Tunnel：`https://` 成功，`/ui` 被拒。WireGuard：從對端用 VPN 位址成功 |
 | [壓測](operations.md#調整併發) | 定出程序數 |

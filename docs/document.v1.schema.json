@@ -151,6 +151,7 @@
         "id",
         "text",
         "confidence",
+        "status",
         "review",
         "bbox",
         "polygon",
@@ -171,6 +172,15 @@
           {
            "type": "null"
           }
+         ]
+        },
+        "status": {
+         "description": "How the two readers of hybrid-ocr compare; null with one reader. Whether a person has to look is in review",
+         "enum": [
+          "agreed",
+          "resolved",
+          "review",
+          null
          ]
         },
         "review": {

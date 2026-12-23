@@ -214,7 +214,7 @@ class Structure:
         upright = quarter_turn(turn, image.shape[1], image.shape[0])
         lines = [{"text": line.get("marked") or line["text"], "plain": line["text"],
                   "review": line.get("status") == "review", "confidence": line.get("confidence"),
-                  "bbox": move(line["bbox"], upright)}
+                  "stamp": line.get("stamp"), "bbox": move(line["bbox"], upright)}
                  for line in result["lines"]]
         document = self(np.ascontiguousarray(np.rot90(image, turn // 90)), lines)
         back = np.linalg.inv(upright)

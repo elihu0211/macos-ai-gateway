@@ -22,7 +22,7 @@
 | `entities` | [下表](#entities)的清單；預設全部；`[]` 為都不找 | 要找哪幾種文字 |
 | `visual` | `seal`、`image`、`red_seal`、`faces`、`barcodes` 的清單；預設為空 | 另外要塗的非文字內容 |
 | `ocr_model` | `pp-ocr`（預設）、`hybrid-ocr`、`apple-vision` | 誰來讀頁面。`apple-vision` 沒有逐字框，所以整行塗掉；它找不到印章與圖片。`entities` 與 `visual` 都空的請求會被拒絕 |
-| `mask_review` | `true` 或 `false`（預設） | 只限 `hybrid-ocr`：把它標為待複核的行也塗掉 |
+| `mask_review` | `true` 或 `false`（預設） | 只限 `hybrid-ocr`：把它標為待複核的行也塗掉，包括被紅章壓到的行 |
 | `pad` | 0 到 64，預設 4 | 每個框外加的像素 |
 | `fill` | `black`（預設）、`#RRGGBB` 或 `background` | 框怎麼擦。`#RRGGBB` 塗成指定的單色，例如 `#FFFFFF`；顏色接近紙張或文字時，複核的人看不出哪裡塗過。`background` 會取樣框周圍的紙張，讓欄位看起來像沒填過。見[填補方式](#填補方式) |
 | `dry_run` | `true` 或 `false`（預設） | 只找不塗：`image` 與 `pdf` 為 `null` |
@@ -116,7 +116,7 @@
 | `pages` | 只用於 PDF，否則為 `null`：每頁的 `page` 頁碼、以 `dpi` 計的 `width` 與 `height` 像素、`review` 與 `truncated` |
 | `dpi` | 只用於 PDF：頁面轉圖的解析度 |
 | `fill` | 實際用的填法：`black`、`#RRGGBB` 或 `background` |
-| `review` | `hybrid-ocr` 仍標為待複核的行數：這些行可能剛好在個資的位置讀錯。PDF 為總數 |
+| `review` | `hybrid-ocr` 仍標為待複核的行數，兩種引擎都包含[被紅章壓到](ocr-models.md#紅章壓到的字)的行：這些行可能剛好在個資的位置讀錯。PDF 為總數 |
 | `truncated` | 辨識輸出過長，可能少了幾行。PDF 只要有一頁如此就是 true |
 
 PDF 回來的欄位相同，`image` 為 `null`、`pdf` 有值，再加上面的幾個欄位：

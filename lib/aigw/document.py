@@ -106,11 +106,15 @@ def _read_page(at: int, result: Mapping[str, Any],
     for number, line in enumerate(read, 1):
         disputed = line.get("status") == "review"
         doubtful = not disputed and _doubtful(result.get("engine"), line)
+        # how the two readers compare: pp-ocr has one, and gives a line under a stamp the status `review` all the same
+        status = line.get("status") if "readings" in line else None
         lines.append({"id": f"p{at}-l{number}", "text": line["text"], "confidence": line.get("confidence"),
-                      "review": disputed or doubtful, "bbox": line["bbox"], "polygon": line.get("polygon"), "writing": None,
+                      "status": status, "review": disputed or doubtful, "bbox": line["bbox"],
+                      "polygon": line.get("polygon"), "writing": None,
                       **({"chars": line["chars"]} if "chars" in line else {})})
         if disputed:
-            review.append({"page": at, "line_id": f"p{at}-l{number}", "reason": "readers_disagree",
+            review.append({"page": at, "line_id": f"p{at}-l{number}",
+                           "reason": "under_stamp" if line.get("stamp") == "over" else "readers_disagree",
                            "alternatives": [{"text": reading["text"], "source": source}
                                             for source, reading in line.get("readings", {}).items()]})
         elif doubtful:

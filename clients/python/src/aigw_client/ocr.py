@@ -1,4 +1,4 @@
-"""Read a page through the gateway: one image per call, typed result, retries on the statuses that pass."""
+"""Read an image, or a whole PDF, through the gateway: typed results, retries on the statuses that pass."""
 from __future__ import annotations
 
 import base64
@@ -72,7 +72,7 @@ class Line:
     bbox: tuple[int, int, int, int]
     polygon: tuple[tuple[int, int], ...]
     vertical: bool
-    status: str | None  # hybrid-ocr: agreed | resolved | review
+    status: str | None  # hybrid-ocr: agreed | resolved | review; pp-ocr: review for a line under a red stamp
     marked: str | None  # hybrid-ocr: the text with ⟦…⟧ where a person should look
     chars: tuple[Char, ...] | None  # one per character of `text` when the reading asked for char_boxes, else None
 
@@ -93,10 +93,39 @@ class Reading:
     height: int
     engine: str
     seconds: float
-    review: int  # lines still to review (hybrid-ocr)
+    review: int  # lines still to review
     decoder: str | None  # what happened to the disputed lines (hybrid-ocr)
     truncated: bool  # the model's output ran too long: review the page
     regions: tuple[Region, ...] = ()  # layout regions in reading order: the markdown and json tasks, else empty
+
+
+@dataclass(frozen=True)
+class DocumentLine:
+    text: str
+    confidence: float | None  # None: the engine gives none
+    bbox: tuple[int, int, int, int]  # [x0, y0, x1, y1] in pixels of the page as sent, before it was turned
+    review: bool  # a person has to check it
+    alternatives: tuple[str, ...]  # what each reader read, when they disagree about the line
+    # hybrid-ocr: agreed | resolved | review, how its two readers compare; it does not replace `review`.
+    # None: one reader, or a gateway that does not give it yet
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class Page:
+    page: int  # its number in the file as sent, from 1
+    width: int
+    height: int
+    rotation: int  # degrees it was turned counter-clockwise to stand upright
+    text: str  # empty with the task kv, which reads fields only
+    lines: tuple[DocumentLine, ...]  # empty when the engine has no lines (sikadeer-ocr)
+    review: bool  # a person has to check the whole page: the doubt has no line, or the reading was cut off
+
+
+@dataclass(frozen=True)
+class Document:
+    model: str  # the engine that read it
+    pages: tuple[Page, ...]
 
 
 # what the service sends is JSON: the values below are checked as they are read, and a wrong shape is an InvalidResponse
@@ -146,6 +175,56 @@ def parse(body: Mapping[str, Any], char_boxes: bool = False) -> Reading:
         raise InvalidResponse(f"not the documented result: {error!r}") from error
 
 
+def _get(raw: Mapping[str, Any], name: str, *kinds: type) -> Any:
+    """A field of document.v1. An error names the field and never its value, which could be text of the page."""
+    value = raw[name]
+    if not isinstance(value, kinds):
+        raise TypeError(f"{name} is not {' or '.join(kind.__name__ for kind in kinds)}")
+    return value
+
+
+def _document_line(raw: Mapping[str, Any], alternatives: Mapping[str, tuple[str, ...]]) -> DocumentLine:
+    confidence = _get(raw, "confidence", int, float, type(None))
+    x0, y0, x1, y1 = (round(at) for at in _get(raw, "bbox", list))
+    return DocumentLine(text=_get(raw, "text", str), confidence=None if confidence is None else float(confidence),
+                        bbox=(x0, y0, x1, y1), review=_get(raw, "review", bool),
+                        alternatives=alternatives.get(_get(raw, "id", str), ()),
+                        status=_get(raw, "status", str, type(None)) if "status" in raw else None)
+
+
+def _page(raw: Mapping[str, Any], review: Iterable[Mapping[str, Any]], truncated: bool) -> Page:
+    """review: the entries of this page."""
+    if raw["status"] != "ok":  # /v1/ocr answers with an error instead; it may not pass for an empty page
+        raise ValueError("a page was not read")
+    alternatives: dict[str, tuple[str, ...]] = {}
+    for entry in review:
+        line = _get(entry, "line_id", str, type(None))
+        texts = tuple(_get(reading, "text", str) for reading in _get(entry, "alternatives", list))
+        if line is None:
+            truncated = True
+        else:
+            alternatives[line] = alternatives.get(line, ()) + texts
+    return Page(page=_get(raw, "page", int), width=_get(raw, "width", int), height=_get(raw, "height", int),
+                rotation=_get(raw, "rotation", int), text=_get(raw, "text", str, type(None)) or "",
+                lines=tuple(_document_line(line, alternatives) for line in _get(raw, "lines", list)), review=truncated)
+
+
+def parse_document(body: Mapping[str, Any]) -> Document:
+    """The answer of POST /v1/ocr, a document.v1 object -> a Document."""
+    try:
+        if body["schema"] != "document.v1":
+            raise ValueError("schema is not document.v1")
+        review = [(_get(entry, "page", int), entry) for entry in _get(body, "review", list)]
+        truncated = {_get(entry, "page", int) for entry in _get(body, "warnings", list) if entry["code"] == "truncated"}
+        pages = tuple(_page(raw, [entry for at, entry in review if at == raw["page"]], raw["page"] in truncated)
+                      for raw in _get(body, "pages", list))
+        if not pages:
+            raise ValueError("no pages")
+        return Document(model=_get(body, "model", str), pages=pages)
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise InvalidResponse(f"not the documented result: {error!r}") from error
+
+
 def retry_after(headers: Mapping[str, str] | Message[str, str] | None) -> float | None:
     for name in RETRY_AFTER:
         value = (headers or {}).get(name)
@@ -169,7 +248,7 @@ def refused_client_certificate(error: BaseException) -> bool:
 
 
 class OcrClient:
-    """base_url: where `/v1/chat/completions` lives, without the path.
+    """base_url: where `/v1/chat/completions` and `/v1/ocr` live, without the path.
 
     ca_file: the root certificate (PEM) of a gateway whose certificate comes from an authority of your own. It is then
     the only one trusted: not the certificates of the system, nor SSL_CERT_FILE and SSL_CERT_DIR, so a firewall that
@@ -191,6 +270,7 @@ class OcrClient:
         if client_key is not None and client_cert is None:
             raise ValueError("client_key needs client_cert")
         self.url = base_url.rstrip("/") + "/v1/chat/completions"
+        self.file_url = base_url.rstrip("/") + "/v1/ocr"
         self.api_key, self.model, self.timeout = api_key, model, timeout
         self.max_retries, self.backoff = max_retries, backoff
         self.headers = dict(headers or {})
@@ -213,8 +293,8 @@ class OcrClient:
             body["char_boxes"] = True
         return json.dumps(body).encode("utf-8")
 
-    def _once(self, payload: bytes) -> Mapping[str, Any]:
-        request = urllib.request.Request(self.url, payload, {
+    def _once(self, url: str, payload: bytes) -> Mapping[str, Any]:
+        request = urllib.request.Request(url, payload, {
             "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
             "User-Agent": "macos-ai-gateway-client", **self.headers})
         try:
@@ -227,7 +307,7 @@ class OcrClient:
             if refused_client_certificate(error):
                 raise Unauthorized(NO_CLIENT_CERTIFICATE) from error
             if isinstance(getattr(error, "reason", error), (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError)):
-                self._ask_why()
+                self._ask_why(url)
             reason = getattr(error, "reason", None)
             if isinstance(reason, ssl.SSLCertVerificationError):
                 raise Untrusted(f"the certificate of the gateway did not verify: {reason.verify_message}") from error
@@ -235,13 +315,13 @@ class OcrClient:
         except ValueError as error:
             raise InvalidResponse(f"the answer is not JSON: {error}") from error
 
-    def _ask_why(self) -> None:
+    def _ask_why(self, url: str) -> None:
         """A gateway that refuses the client certificate closes while a large page is still on its way, and the alert
         that says so is lost with it. Ask again with nothing to send, neither key nor page: the alert can be read then."""
-        if not self.url.lower().startswith("https://"):
+        if not url.lower().startswith("https://"):
             return
         try:
-            urllib.request.urlopen(urllib.request.Request(self.url, method="GET"),  # noqa: S310 - the same URL
+            urllib.request.urlopen(urllib.request.Request(url, method="GET"),  # noqa: S310 - the same URL
                                    timeout=self.timeout, context=self.context).close()
         # an HTTP error is an OSError too: it means the certificate was not the problem
         except (OSError, http.client.HTTPException) as error:
@@ -263,16 +343,32 @@ class OcrClient:
             return Unauthorized(message, status)
         return Rejected(message, status)
 
-    def read(self, image: bytes, media_type: str = "image/png", *, banned_chars: str = "",
-             char_boxes: bool = False, task: str = "text") -> Reading:
-        """One image -> its reading. Retries on 429, 502, 503, 504, 524 and a missing answer, with back-off."""
-        payload = self.request(image, media_type, banned_chars, char_boxes, task)
+    def _send(self, url: str, payload: bytes) -> Mapping[str, Any]:
+        """The answer, asked for again when it is an error that passes."""
         for attempt in range(self.max_retries + 1):
             try:
-                return parse(self._once(payload), char_boxes)
+                return self._once(url, payload)
             except (RateLimited, Unavailable) as error:
                 if attempt == self.max_retries:
                     raise
                 wait = error.retry_after
                 self.sleep(wait if wait is not None else self.backoff * 2 ** attempt * (0.5 + self.jitter()))
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def read(self, image: bytes, media_type: str = "image/png", *, banned_chars: str = "",
+             char_boxes: bool = False, task: str = "text") -> Reading:
+        """One image -> its reading. Retries on 429, 502, 503, 504, 524 and a missing answer, with back-off."""
+        return parse(self._send(self.url, self.request(image, media_type, banned_chars, char_boxes, task)), char_boxes)
+
+    def read_file(self, file: bytes, media_type: str = "application/pdf", *, task: str = "text",
+                  dpi: int = 200) -> Document:
+        """A whole PDF or image -> its pages, rendered and read by the gateway.
+
+        dpi: what the pages of a PDF are rendered at, 72 to 300. A file with more pages than the gateway reads in one
+        call is Rejected (413): it is not split here. One page that cannot be read fails the call. Retries like
+        read()."""
+        kind = "image_url" if media_type.startswith("image/") else "document_url"
+        uri = f"data:{media_type};base64," + base64.b64encode(file).decode("ascii")
+        # the gateway drops an option outside of extra_body without a word
+        body = {"model": self.model, "document": {"type": kind, kind: uri}, "extra_body": {"task": task, "dpi": dpi}}
+        return parse_document(self._send(self.file_url, json.dumps(body).encode("utf-8")))

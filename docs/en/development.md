@@ -142,7 +142,7 @@ The automated tests cover queueing, arbitration, the Documents API, de-identific
 | `documents/` | Both `unittest` sets above, then `services/ocr/examples/documents.py` through the gateway |
 | `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
 | Detection, cropping, arbitration thresholds, preprocessing | Run `src/evaluate.py` on images with known text and re-measure the [OCR evaluation](ocr-evaluation.md) |
-| `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through Cloudflare Tunnel works |
+| `gateway/`, `deploy/` | `gateway/run.sh` starts, a virtual key works, `/ui` signs in, and a call through Cloudflare Tunnel works; after a change to WireGuard, a call through that |
 | `scripts/` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh`, the `tests/` suite for `update.sh`, then run the script |
 
 ## Upgrade LiteLLM

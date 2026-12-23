@@ -363,6 +363,7 @@ components:
                   - id
                   - text
                   - confidence
+                  - status
                   - review
                   - bbox
                   - polygon
@@ -376,6 +377,14 @@ components:
                       anyOf:
                       - type: number
                       - type: 'null'
+                    status:
+                      description: How the two readers of hybrid-ocr compare; null with one reader. Whether a person
+                        has to look is in review
+                      enum:
+                      - agreed
+                      - resolved
+                      - review
+                      - null
                     review:
                       type: boolean
                     bbox:
