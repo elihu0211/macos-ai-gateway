@@ -10,11 +10,12 @@ import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from email.message import Message
-from typing import Any
+from typing import IO, Any
 
 RETRY_STATUS = frozenset({429, 502, 503, 504, 524})
 # the gateway renames the service's Retry-After on its way out
@@ -51,7 +52,8 @@ class Unauthorized(GatewayError):
 
 
 class Rejected(GatewayError):
-    """The request was refused and will be refused again: fix it."""
+    """The request was refused and will be refused again: fix it. A redirect (3xx) is one of these: it is not followed,
+    so base_url or what stands in front of the gateway has to change."""
 
 
 class InvalidResponse(GatewayError):
@@ -236,6 +238,31 @@ def retry_after(headers: Mapping[str, str] | Message[str, str] | None) -> float 
     return None
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an answer to report, not an address to go to. urllib would repeat the call there with every
+    header it was given, so the key and a service token would reach a host that nobody configured, and whatever that
+    host answered would pass for the gateway's reading."""
+
+    def http_error_302(self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str,
+                       headers: http.client.HTTPMessage) -> None:
+        # nobody takes it, so urllib raises the HTTPError of the redirect itself, and never reads where it points
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def redirected(status: int, location: str | None) -> str:
+    """What to say about a redirect. Of where it points only the host: the rest of the address can carry a token of
+    the proxy that sent it."""
+    try:
+        host = urllib.parse.urlsplit(location or "").hostname
+    except ValueError:
+        host = None
+    where = f" to {host}" if host else ""
+    return (f"the gateway answered with a redirect ({status}{where}), which is not followed: the key would go with it. "
+            "Check base_url and what stands in front of the gateway")
+
+
 NO_CLIENT_CERTIFICATE = "the gateway did not accept the client certificate, or none was given"
 
 
@@ -256,10 +283,14 @@ class OcrClient:
     client_cert: the certificate (PEM) of this caller, for a gateway that asks for one (mutual TLS). client_key: its
     key, unless the same file holds both.
     headers: sent with every request, for example the two of a Cloudflare Access service token.
-    sleep and random: replaceable, so tests need no waiting."""
+    max_wait: the longest wait before a retry, in seconds, whatever the gateway asks for in Retry-After.
+    sleep and random: replaceable, so tests need no waiting.
+
+    The key and `headers` go to base_url only: a redirect is never followed, it is raised as Rejected."""
 
     def __init__(self, base_url: str, api_key: str, *, model: str = "hybrid-ocr", timeout: float = 600.0,
-                 max_retries: int = 4, backoff: float = 1.0, headers: Mapping[str, str] | None = None,
+                 max_retries: int = 4, backoff: float = 1.0, max_wait: float = 60.0,
+                 headers: Mapping[str, str] | None = None,
                  ca_file: str | os.PathLike[str] | None = None,
                  client_cert: str | os.PathLike[str] | None = None, client_key: str | os.PathLike[str] | None = None,
                  sleep: Callable[[float], None] = time.sleep, jitter: Callable[[], float] = random.random):
@@ -272,13 +303,16 @@ class OcrClient:
         self.url = base_url.rstrip("/") + "/v1/chat/completions"
         self.file_url = base_url.rstrip("/") + "/v1/ocr"
         self.api_key, self.model, self.timeout = api_key, model, timeout
-        self.max_retries, self.backoff = max_retries, backoff
+        self.max_retries, self.backoff, self.max_wait = max_retries, backoff, max_wait
         self.headers = dict(headers or {})
         self.context = None
+        handlers: list[urllib.request.BaseHandler] = [NoRedirect()]
         if ca_file is not None or client_cert is not None:
             self.context = ssl.create_default_context(cafile=ca_file)
             if client_cert is not None:
                 self.context.load_cert_chain(client_cert, client_key)
+            handlers.append(urllib.request.HTTPSHandler(context=self.context))
+        self.opener = urllib.request.build_opener(*handlers)
         self.sleep, self.jitter = sleep, jitter
 
     def request(self, image: bytes, media_type: str, banned_chars: str, char_boxes: bool, task: str) -> bytes:
@@ -298,11 +332,11 @@ class OcrClient:
             "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
             "User-Agent": "macos-ai-gateway-client", **self.headers})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout,  # noqa: S310 - a configured URL
-                                        context=self.context) as reply:
+            with self.opener.open(request, timeout=self.timeout) as reply:
                 return json.loads(reply.read())
         except urllib.error.HTTPError as error:
-            raise self._error(error) from error
+            with error:  # closes the connection, also for a redirect, whose body nobody reads
+                raise self._error(error) from error
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, ssl.SSLError) as error:
             if refused_client_certificate(error):
                 raise Unauthorized(NO_CLIENT_CERTIFICATE) from error
@@ -321,8 +355,8 @@ class OcrClient:
         if not url.lower().startswith("https://"):
             return
         try:
-            urllib.request.urlopen(urllib.request.Request(url, method="GET"),  # noqa: S310 - the same URL
-                                   timeout=self.timeout, context=self.context).close()
+            self.opener.open(urllib.request.Request(url, method="GET"),  # noqa: S310 - the same URL
+                             timeout=self.timeout).close()
         # an HTTP error is an OSError too: it means the certificate was not the problem
         except (OSError, http.client.HTTPException) as error:
             if refused_client_certificate(error):
@@ -330,6 +364,8 @@ class OcrClient:
 
     @staticmethod
     def _error(error: urllib.error.HTTPError) -> GatewayError:
+        if 300 <= error.code < 400:
+            return Rejected(redirected(error.code, error.headers.get("Location")), error.code)
         try:
             message = json.loads(error.read())["error"]["message"]
         except (ValueError, KeyError, TypeError):
@@ -352,7 +388,10 @@ class OcrClient:
                 if attempt == self.max_retries:
                     raise
                 wait = error.retry_after
-                self.sleep(wait if wait is not None else self.backoff * 2 ** attempt * (0.5 + self.jitter()))
+                if wait is None:
+                    wait = self.backoff * 2 ** attempt * (0.5 + self.jitter())
+                # a proxy on the way can ask for a day, or for more than time.sleep() takes
+                self.sleep(min(wait, self.max_wait))
         raise AssertionError("unreachable")  # pragma: no cover
 
     def read(self, image: bytes, media_type: str = "image/png", *, banned_chars: str = "",
