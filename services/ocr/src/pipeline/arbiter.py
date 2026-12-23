@@ -112,11 +112,16 @@ def apply_third_readings(result: dict, readings: list[str], banned: str = "", tr
     return finalise(result)
 
 
+def covered(line: dict) -> bool:
+    """Whether part of the line may be hidden, under a stamp or under a sheet or a note that lies on it."""
+    return line.get("stamp") == "over" or bool(line.get("cut_off"))
+
+
 def finalise(result: dict) -> dict:
-    """Page text and review count from the lines. A line under a stamp is for a person to check whatever the readers made
-    of it: strokes may be hidden."""
+    """Page text and review count from the lines. A line that something covers is for a person to check whatever the
+    readers made of it."""
     for line in result["lines"]:
-        if line.get("stamp") == "over":
+        if covered(line):
             line["status"] = REVIEW
     result["text"] = "\n".join(line["marked"] for line in result["lines"])
     result["review"] = sum(line["status"] == REVIEW for line in result["lines"])

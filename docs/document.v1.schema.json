@@ -219,6 +219,11 @@
         },
         "chars": {
          "type": "array"
+        },
+        "sheet": {
+         "description": "Only where sheets of paper lie on one another: 1 is the lowest",
+         "type": "integer",
+         "minimum": 1
         }
        }
       }
@@ -264,6 +269,10 @@
            "type": "null"
           }
          ]
+        },
+        "sheet": {
+         "type": "integer",
+         "minimum": 1
         }
        }
       }
@@ -313,6 +322,10 @@
         },
         "review": {
          "type": "boolean"
+        },
+        "sheet": {
+         "type": "integer",
+         "minimum": 1
         }
        }
       }
@@ -538,7 +551,8 @@
      },
      "color": {
       "enum": [
-       "red"
+       "red",
+       "blue"
       ]
      },
      "confidence": {

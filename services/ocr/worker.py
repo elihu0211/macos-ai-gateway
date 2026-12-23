@@ -307,8 +307,8 @@ class OcrRequest(BaseModel):
 
     stamp_fields: list[Annotated[str, Field(min_length=1, max_length=MAX_STAMP_LABEL, pattern=r"[^\s:：*/()（）]")]] = Field(
         default=[], max_length=MAX_STAMP_FIELDS, description=(
-            "Labels of the places that should carry a red stamp, as printed on the form. The answer is in `stamp_checks`, "
-            "and the stamps found are in `stamps`; pp-ocr and hybrid-ocr with markdown or json"))
+            "Labels of the places that should carry a red or blue stamp, as printed on the form. The answer is in "
+            "`stamp_checks`, and the stamps found are in `stamps`; pp-ocr and hybrid-ocr with markdown or json"))
 
     def annotation(self) -> Annotation | None:
         if not self.document_annotation_format or self.document_annotation_format == {"type": "text"}:

@@ -237,7 +237,7 @@ scripts/service.sh install
 read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
 ```
 
-3. Run `scripts/setup.sh`, then copy the backup file, `models/` and `settings.env` from the old machine.
+3. Copy the backup file, `models/` and `settings.env` from the old machine, then run `scripts/setup.sh`; with `models/` there it downloads nothing.
 4. Import with [Restore the database](#restore-the-database). Virtual keys, users and usage come with the database; the `admin` password is the one the new machine generated.
 
 With Cloudflare Tunnel, keep the hostname and the tunnel; callers change nothing:

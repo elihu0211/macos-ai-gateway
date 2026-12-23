@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/deploy-server.md)
 
-Take an Apple Silicon Mac from a fresh install to serving requests. You need an administrator account, a network, a Hugging Face account (skip step 6 if you only use `apple-vision` and `pp-ocr`) and, to be safe, 10 GB of free disk or more (about 3 GB of weights, plus the Python environments and database backups). See [Architecture](architecture.md) for how the parts fit and [how much memory they take](architecture.md#memory-size-for-the-peak), and [Troubleshooting](troubleshooting.md) when something fails.
+Take an Apple Silicon Mac from a fresh install to serving requests. You need an administrator account, a network, a Hugging Face account and, to be safe, 10 GB of free disk or more (about 3 GB of weights, plus the Python environments and database backups). See [Architecture](architecture.md) for how the parts fit and [how much memory they take](architecture.md#memory-size-for-the-peak), and [Troubleshooting](troubleshooting.md) when something fails.
 
 Commands run in zsh, the macOS default. Everything except steps 1 and 2 works over SSH.
 
@@ -75,7 +75,15 @@ read -rs "PW?Same password again: " && echo && printf '*:*:*:%s:%s\n' "$USER" "$
 sed -i '' -E 's/trust$/scram-sha-256/' /opt/homebrew/var/postgresql@18/pg_hba.conf && brew services restart postgresql@18
 ```
 
-## 5. Get the code and build
+## 5. Get access to the models
+
+Both SikaDeer models are required. Sign in to Hugging Face and accept their terms on the model page (approved automatically): [sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr) (the second reader of `hybrid-ocr`) and [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr) (third reading of disputed lines, `sikadeer-ocr` and structured tasks). Create a fine-grained token with only "Read contents of gated repos you can access" and store it in the Keychain (paste, then press Enter; nothing is shown):
+
+```bash
+read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
+```
+
+## 6. Get the code and build
 
 ```bash
 git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
@@ -87,39 +95,15 @@ Do not put it in `~/Documents`, `~/Desktop` or `~/Downloads`; launchd services c
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-It installs from the lockfiles, creates four Keychain items and the `litellm` database, and ends with `Done.` It is safe to run again; existing keys and data are kept.
+It installs from the lockfiles, downloads every model (about 3 GB) and checks the hashes, creates four Keychain items and the `litellm` database, and ends with `Done.` It is safe to run again; existing keys and data are kept, and models that are there are not downloaded again.
+
+**It stops when any model is missing** and prints the page where you accept the terms; then run it again. If another machine already has the models, you can copy its `models/` first. The services do not need the token: you can revoke it at Hugging Face after the download.
 
 **Save the salt key in your password manager now.** Without it, credentials stored in the database cannot be decrypted:
 
 ```bash
 security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
 ```
-
-## 6. Download the SikaDeer weights
-
-`setup.sh` already fetched PP-OCRv6 in step 5. Both SikaDeer models need you to accept their terms on the model page (approved automatically): [sikadeer-flash-ocr](https://huggingface.co/OpenFormosa/sikadeer-flash-ocr) (required by `hybrid-ocr`) and [sikadeer-ocr](https://huggingface.co/OpenFormosa/sikadeer-ocr) (third reading of disputed lines, `sikadeer-ocr` and structured tasks). Create a fine-grained token with only "Read contents of gated repos you can access" and store it in the Keychain (paste, then press Enter; nothing is shown):
-
-```bash
-read -rs "KEY?HF_TOKEN: " && echo && printf 'add-generic-password -a "%s" -s HF_TOKEN -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
-```
-
-The script downloads Flash (about 130 MB) and checks its hash:
-
-```bash
-cd ~/macos-ai-gateway && services/ocr/fetch.sh
-```
-
-The full model is about 2.5 GB. Keep the pinned `--revision`: `barbet/` in the weights repository is Python code that runs on load.
-
-```bash
-cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -s HF_TOKEN -w)" uv run --project services/ocr hf download OpenFormosa/sikadeer-ocr --revision e6c04dcb17a9a38ddc8fbdcb53152b5087dc5012 --local-dir models/sikadeer-ocr
-```
-
-```bash
-cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
-```
-
-Every line should say `OK`. If another machine already has the weights, just copy `models/sikadeer-ocr`.
 
 ## 7. Install the services
 

@@ -60,7 +60,7 @@ Options inside `extra_body`:
 | `task` | `markdown`, `text`, `json`, `kv` | `markdown` if omitted; `apple-vision` has only `text` and uses it. Which engine supports what: [below](#request) |
 | `dpi` | 72 to 300, default 200 | Resolution PDF pages are rendered at |
 | `banned_chars`, `char_boxes` | | As in [Chat Completions](#request) |
-| `stamp_fields` | A list of 1 to 50 labels | Checks whether these places carry a red stamp, see [Missing stamps](#missing-stamps) |
+| `stamp_fields` | A list of 1 to 50 labels | Checks whether these places carry a red or blue stamp, see [Missing stamps](#missing-stamps) |
 
 > [!IMPORTANT]
 > The gateway silently drops these options at the top level of the request: no error, and no effect. Always put them inside `extra_body`.
@@ -154,14 +154,14 @@ Fields a person should look at are in `warnings`, where `field` is the path of t
 
 | `code` | Meaning |
 | :--- | :--- |
-| `annotation_review` | There is a value, but the readers disagree about it, its confidence is below 0.5, or [a red stamp lies over it](ocr-models.md#writing-under-a-red-stamp): a person has to check |
+| `annotation_review` | There is a value, but the readers disagree about it, its confidence is below 0.5, [a stamp lies over it](ocr-models.md#writing-under-a-stamp), or [it does not agree with another amount](document-format.md#warnings-of-the-checks): a person has to check |
 | `annotation_label` | The label on the page is not quite the one asked for; the one used is in `labels` |
 | `annotation_missing` | No such label on the page |
 | `annotation_ambiguous` | Several fields match and their content differs; they are in `labels` |
 | `annotation_type` | There is content, but not the number asked for or a value of the `enum` |
 | `annotation_repeated` | Without properties: a label came up again; every value is in `pages[].fields` |
 
-Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 or under a red stamp gets that warning, and any other misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
+Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 or under a stamp gets that warning, and any other misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
 
 ### Missing stamps
 
@@ -185,8 +185,8 @@ An answer for a form with a stamp in the first place and none in the second:
 
 | `status` | Meaning | `review` |
 | :--- | :--- | :--- |
-| `stamped` | A red stamp stands in this place | `false` |
-| `missing` | The label is on the page, and no red stamp was found in its place | `true` |
+| `stamped` | A red or blue stamp stands in this place; its `color` is in `stamps` | `false` |
+| `missing` | The label is on the page, and no red or blue stamp was found in its place | `true` |
 | `unknown` | The label was not found (`page` is `null`), or it is not clear which of two places a stamp belongs to | `true` |
 
 | Rule | Content |
@@ -194,9 +194,10 @@ An answer for a form with a stamp in the first place and none in the second:
 | Where the place is | In a table the cell of the label and the one beside it, or below it where the labels stand on top; elsewhere what follows the label on its row, or lies right below it |
 | How a label is found | As for [form fields](#fields-of-a-form); `label` is the text that was found. A sentence that only mentions the place does not count |
 | The same label in several places | One entry for all of them: `stamped` only when each has a stamp |
-| What counts as a stamp | Red ink with a border most of the way round, or solid ink, with something red within. By colour and shape, with no model, so `confidence` is `null` |
+| What counts as a stamp | Red or blue ink with a border most of the way round and something of the same colour within; in red also solid ink. By colour and shape, with no model, so `confidence` is `null` |
+| Sheets on top of one another, sticky notes | A stamp counts only for a place on the same sheet; stamps on sticky notes are left out |
 
-It answers whether there is a stamp, **not whose it is or whether it is genuine**. Blue and black stamps, stamps without a border and greyscale scans come out as `missing`; a printed red frame with red text in it can pass for a stamp. Two stamps that overlap are often not found. [What was measured](ocr-evaluation.md#missing-stamps).
+It answers whether there is a stamp, **not whose it is or whether it is genuine**. Black stamps, solid blue ones, stamps without a border and greyscale scans come out as `missing`; a printed red or blue frame with text of the same colour in it, or very large print in these colours, can pass for a stamp. Two stamps that overlap are often not found. [What was measured](ocr-evaluation.md#missing-stamps).
 
 ### With Mistral's SDK
 
@@ -279,20 +280,24 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
 | `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
 | `lines[].chars` | With `char_boxes`: one `{text, confidence, polygon}` per character of the line, in reading order, in the coordinates of the original image. `chars` joins to the line's final `text`, one entry per character, whichever reader the text came from. The places come from PP-OCRv6's reading, cut across the line's polygon: a character another reader put in place of one of PP-OCRv6's takes its place, and a character PP-OCRv6 missed shares the stretch of its neighbours (its `confidence` is the line's) | `pp-ocr`, `hybrid-ocr` |
-| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr`; in `pp-ocr` only a line under a red stamp has `marked` and `status: review` |
-| `lines[].stamp` | `over`: [a red stamp lies over this line](ocr-models.md#writing-under-a-red-stamp), and its `status` is always `review`; `text`: the line is that stamp's own text. Other lines do not have it | `pp-ocr`, `hybrid-ocr` |
+| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr`; in `pp-ocr` only a line under a stamp or another sheet has `marked` and `status: review` |
+| `lines[].stamp` | `over`: [a stamp lies over this line](ocr-models.md#writing-under-a-stamp), and its `status` is always `review`; `text`: the line is that stamp's own text. Other lines do not have it | `pp-ocr`, `hybrid-ocr` |
+| `lines[].sheet`, `cut_off`, `note`, `upward` | Which of the [sheets that overlap](ocr-models.md#receipts-and-notes-that-overlap) the line is on (1 is the lowest); `true` when another sheet covers part of the line (its `status` is always `review`); which sticky note it is on; `true` for a [line that runs up the page](ocr-models.md#lines-that-run-up-the-page). A line has only those that apply | `pp-ocr`, `hybrid-ocr` |
+| `lines[].contradicted` | The number on this line does not agree with another; the value is the [code of the check](document-format.md#warnings-of-the-checks) | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `sheets`, `notes` | Where the sheets on top and the sticky notes are: `{sheet, polygon}`, `{note, polygon}`; absent when there are none | `pp-ocr`, `hybrid-ocr` |
+| `warnings` | What the checks found: `{code, labels}`; absent when nothing disagrees | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
 | `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on lines sent to the decoder | `hybrid-ocr` |
 | `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
 | `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr`; `pp-ocr` has `review` only |
 | `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
 | `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
-| `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image` and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image`, `note` for a sticky note, and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
 | `fields` | Form fields: `key`, `value`, `confidence`, `bbox`, `review`; the rules are in [Fields of a form](#fields-of-a-form) | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
 | `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `repaired` means incomplete fields were left out, `invalid` that structured output does not match the schema | `sikadeer-ocr` and `kv` |
 
 All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
 
-`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and the marks go when the decoder reads the same as PP-OCRv6. When it reads anything else they stay as they are, and its reading is in `readings.sikadeer_decoder`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks. A line under a red stamp may have none in the text either: look at `lines[].status`.
+`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and the marks go when the decoder reads the same as PP-OCRv6. When it reads anything else they stay as they are, and its reading is in `readings.sikadeer_decoder`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks. A line under a stamp or another sheet may have none in the text either: look at `lines[].status`.
 
 ### Examples
 
@@ -354,7 +359,7 @@ The same for both endpoints.
 
 A request whose whole page the full model reads (`sikadeer-ocr`, `kv` and so on) has only `sikadeer_full` and `orientation`.
 
-- After `sha256:` come the first 12 hex digits of the SHA-256 of the weights file, computed when the service loads the model. A file that [`fetch.sh`](../../services/ocr/fetch.sh) downloaded matches the hash written in the script; find an earlier release with, for example, `git log -S 9c09abf0957f -- services/ocr/fetch.sh`. The full model is downloaded by hand: compare with `shasum -a 256 models/sikadeer-ocr/model.safetensors`.
+- After `sha256:` come the first 12 hex digits of the SHA-256 of the weights file, computed when the service loads the model. A file that [`fetch.sh`](../../services/ocr/fetch.sh) downloaded matches the hash written in the script; find an earlier release with, for example, `git log -S 9c09abf0957f -- services/ocr/fetch.sh`. The hashes of the full model are in its own `models/sikadeer-ocr/SHA256SUMS`, and the script pins the hash of that file.
 - With weights you fine-tuned yourself, the value is the hash of your file; it does not show as an official release.
 - `apple_vision` has no weights to download: the value is the macOS version and the Vision revision.
 - `null` means the model was used and its version could not be told.

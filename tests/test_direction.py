@@ -169,7 +169,8 @@ class Reading(unittest.TestCase):
         for name, value in (("orientation", None), ("detector", lambda image: [*columns, note]), ("config", config),
                             ("reader_a", reader("a")), ("_reader_b", reader("b")), ("versions", dict),
                             ("arbitrate", Arbitrator(config.arbiter, load_common_characters(config.models.common_chars))),
-                            ("parallel", ThreadPoolExecutor(1))):
+                            ("parallel", ThreadPoolExecutor(1)),
+                            ("_run_up", lambda crops, vertical: [False] * len(crops))):  # it reads the columns as well
             setattr(self.engine, name, value)
         self.addCleanup(self.engine.parallel.shutdown)
         prepared = mock.patch("pipeline.dual_read_engine.prepare",

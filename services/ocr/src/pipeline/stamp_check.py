@@ -13,7 +13,7 @@ from typing import Any, Literal, NamedTuple
 
 from pipeline.form_fields import Place, labels_in
 from pipeline.labels import WAYS, bare
-from pipeline.stamps import shared
+from pipeline.stamps import Found, shared
 
 Box = Sequence[float]
 Status = Literal["stamped", "missing", "unknown"]
@@ -24,6 +24,7 @@ RIVAL = 0.8  # of what a stamp covers of a place: with this much of another one 
 IN_TABLE = 0.3  # share of a stamp that lies in the cells of a table; less, and it belongs to the text around it
 ROW = 0.15  # of a stamp's height: labels whose rows are this much alike in distance are both meant, or neither
 FAR = 3  # times the width of a stamp: how far after its label it may be
+FRAME = 0.8  # share that a stamp and a cell have in common of what they cover: this is the printed frame of the cell
 # how the label of a place to be stamped or signed ends
 _PLACE = re.compile(r"(章|印|簽名|簽署|欄|[：:])[)）]?\s*$")
 
@@ -59,9 +60,10 @@ class _Label(NamedTuple):
 
 class _Page:
     def __init__(self, asked: Sequence[str], tables: Sequence[Sequence[Place]], outside: Sequence[dict[str, Any]],
-                 stamps: Sequence[Box]):
+                 found: Sequence[Found]):
         self.asked = [bare(field) for field in asked]
-        self.stamps = stamps
+        self.found = found
+        stamps = [stamp.box for stamp in found]
         self.tables = [[cell._replace(lines=self._written(cell.lines)) for cell in cells] for cells in tables]
         self.lines = self._written(outside)
         # for every table, and every stamp: how much of it each cell has
@@ -76,9 +78,11 @@ class _Page:
         self.owners = {at: self._owners(stamps[at]) for at in loose}
 
     def _written(self, lines: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The lines that are not the text of a stamp; dark writing under a stamp is writing."""
-        return [line for line in lines if line.get("stamp") == "over" or line.get("stamp") != "text"
-                and all(shared(line["bbox"], stamp) < WITHIN * _size(line["bbox"]) for stamp in self.stamps)]
+        """The lines that are not the text of a stamp. Dark writing under a red stamp is writing; under a blue one the
+        two cannot be told apart, for its own characters pass for dark writing."""
+        return [line for line in lines if line.get("stamp") != "text" and not any(
+            shared(line["bbox"], stamp.box) >= WITHIN * _size(line["bbox"])
+            for stamp in self.found if stamp.colour == "blue" or line.get("stamp") != "over")]
 
     def _is_label(self, text: str) -> bool:
         """Whether this is the label of a place, asked for or not."""
@@ -186,10 +190,18 @@ class _Page:
                 for place in found if place["way"] == best]
 
 
+def _is_frame(stamp: Box, cell: Box) -> bool:
+    common = shared(stamp, cell)
+    return common >= FRAME * (_size(stamp) + _size(cell) - common)
+
+
 def places(asked: Sequence[str], tables: Sequence[Sequence[Place]], outside: Sequence[dict[str, Any]],
-           stamps: Sequence[Box]) -> list[dict[str, Any]]:
+           stamps: Sequence[Found]) -> list[dict[str, Any]]:
     """The cells of every table on an upright page, the lines outside them and the stamps -> for each field asked for,
     where it stands: {field, way, label, status, stamps, bbox}. `way` is how loosely the label fits, `stamps` are
     indexes. A field that is not on the page has no entry."""
-    page = _Page(asked, tables, outside, stamps)
-    return [place for field in asked for place in page.places(field)]
+    # a label in the colour of the cell around it, on a form printed in red or blue, looks like a stamp
+    real = [at for at, stamp in enumerate(stamps)
+            if not any(_is_frame(stamp.box, cell.bbox) for cells in tables for cell in cells)]
+    page = _Page(asked, tables, outside, [stamps[at] for at in real])
+    return [{**place, "stamps": [real[at] for at in place["stamps"]]} for field in asked for place in page.places(field)]

@@ -170,8 +170,8 @@ components:
           type: boolean
         stamp_fields:
           default: []
-          description: Labels of the places that should carry a red stamp, as printed on the form. The answer is
-            in `stamp_checks`, and the stamps found are in `stamps`; pp-ocr and hybrid-ocr with markdown or json
+          description: Labels of the places that should carry a red or blue stamp, as printed on the form. The answer
+            is in `stamp_checks`, and the stamps found are in `stamps`; pp-ocr and hybrid-ocr with markdown or json
           items:
             maxLength: 100
             minLength: 1
@@ -420,6 +420,10 @@ components:
                       - null
                     chars:
                       type: array
+                    sheet:
+                      description: 'Only where sheets of paper lie on one another: 1 is the lowest'
+                      type: integer
+                      minimum: 1
               blocks:
                 type: array
                 items:
@@ -449,6 +453,9 @@ components:
                       anyOf:
                       - type: string
                       - type: 'null'
+                    sheet:
+                      type: integer
+                      minimum: 1
               fields:
                 type: array
                 items:
@@ -478,6 +485,9 @@ components:
                       - type: 'null'
                     review:
                       type: boolean
+                    sheet:
+                      type: integer
+                      minimum: 1
               model_versions:
                 type: object
                 additionalProperties:
@@ -616,6 +626,7 @@ components:
               color:
                 enum:
                 - red
+                - blue
               confidence:
                 anyOf:
                 - type: number

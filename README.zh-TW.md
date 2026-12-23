@@ -96,6 +96,8 @@ brew install uv postgresql@18 node && brew services start postgresql@18
 git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 ```
 
+`setup.sh` 會下載全部模型，少一個就停下，所以先[取得兩個 SikaDeer 模型的授權](docs/zh-TW/deploy-server.md#5-取得模型授權)：
+
 ```bash
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
@@ -104,7 +106,7 @@ cd ~/macos-ai-gateway && scripts/setup.sh
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-接著到 <http://127.0.0.1:4000/ui> 登入。第一次請求照[快速上手](docs/zh-TW/getting-started.md)做；正式機器、讓其他電腦連入與 SikaDeer-OCR 權重見[伺服器部署](docs/zh-TW/deploy-server.md)。
+接著到 <http://127.0.0.1:4000/ui> 登入。第一次請求照[快速上手](docs/zh-TW/getting-started.md)做；正式機器與讓其他電腦連入見[伺服器部署](docs/zh-TW/deploy-server.md)。
 
 ## 📚 文件
 

@@ -20,7 +20,7 @@ _NUMBERED = re.compile(r"\d{2}")  # labels are words: a date, an amount or a tel
 
 class Place(NamedTuple):
     """A table cell: where it is, the rows it covers and the lines in it."""
-    bbox: tuple[float, float, float, float]
+    bbox: Sequence[float]
     row: int
     rowspan: int
     lines: Sequence[dict[str, Any]]

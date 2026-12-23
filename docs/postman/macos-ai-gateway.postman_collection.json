@@ -436,7 +436,7 @@
         "ocr"
        ]
       },
-      "description": "選一張表單的圖片或 PDF，回傳它的每個欄位。`document_annotation` 是一個 JSON 物件（以字串回傳，和 Mistral OCR API 相同）：鍵是表單上的標籤，值是填寫的內容。\n\n送出後切到 **Visualize** 分頁看對照表。要座標、信心值與是否待核對，看 `pages[].fields`。\n\n`warnings` 有 `annotation_review` 的欄位，兩個辨識器讀法不同，要由人看過。",
+      "description": "選一張表單的圖片或 PDF，回傳它的每個欄位。`document_annotation` 是一個 JSON 物件（以字串回傳，和 Mistral OCR API 相同）：鍵是表單上的標籤，值是填寫的內容。\n\n送出後切到 **Visualize** 分頁看對照表。要座標、信心值與是否待核對，看 `pages[].fields`。\n\n`warnings` 有 `annotation_review` 的欄位要由人看過：兩個辨識器讀法不同，或被印章、另一張紙蓋住，或和別的金額對不上。\n\n`amounts_…`、`amount_in_words_differs`、`sheet_…` 是金額與日期核對的結果，`labels` 指出是哪幾個；值不會被改掉。",
       "body": {
        "mode": "formdata",
        "formdata": [
@@ -675,7 +675,7 @@
         "ocr"
        ]
       },
-      "description": "檢查指定的欄位有沒有蓋紅章。把 `stamp_fields` 改成你的表單上該蓋章的標籤。\n\n`stamp_checks` 每欄一筆：`stamped` 有章、`missing` 沒有章、`unknown` 找不到標籤或分不清屬於哪一欄；後兩種的 `review` 是 `true`，要由人看過。找到的章與位置在 `stamps`。\n\n只認紅章，不判斷是誰的章，也不驗真偽。範例圖沒有章：「姓名」是 `missing`，表單上沒有的「收受單位確認章」是 `unknown`。規則見 [API](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md#檢查漏蓋章)。",
+      "description": "檢查指定的欄位有沒有蓋章，紅章與藍章都算。把 `stamp_fields` 改成你的表單上該蓋章的標籤。\n\n`stamp_checks` 每欄一筆：`stamped` 有章、`missing` 沒有章、`unknown` 找不到標籤或分不清屬於哪一欄；後兩種的 `review` 是 `true`，要由人看過。找到的章、位置與顏色（`color`：`red` 或 `blue`）在 `stamps`。\n\n不認黑章，不判斷是誰的章，也不驗真偽。範例圖沒有章：「姓名」是 `missing`，表單上沒有的「收受單位確認章」是 `unknown`。規則見 [API](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md#檢查漏蓋章)。",
       "body": {
        "mode": "formdata",
        "formdata": [

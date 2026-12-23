@@ -49,13 +49,31 @@ def _inside(box: Sequence[float], region: Sequence[float]) -> float:
     return across * down / area if across > 0 and down > 0 and area > 0 else 0.0
 
 
+def _sheet(part: Mapping[str, Any]) -> dict[str, int]:
+    """Which sheet something is on, where sheets of paper lie on one another."""
+    return {"sheet": part["sheet"]} if part.get("sheet") else {}
+
+
+def _reason(line: Mapping[str, Any]) -> str:
+    """Why a person has to look at a line. What covers it comes first: no reader can know what is underneath."""
+    if line.get("stamp") == "over":
+        return "under_stamp"
+    if line.get("cut_off"):
+        return "cut_off"
+    return "readers_disagree" if line.get("status") == "review" else line["contradicted"]
+
+
 def _blocks(at: int, regions: Sequence[Mapping[str, Any]],
-            lines: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+            lines: Sequence[Mapping[str, Any]], found: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """`found`: the same lines as the engine gave them."""
     blocks: list[dict[str, Any]] = [{"id": f"p{at}-b{number}", "type": region["type"], "bbox": region["bbox"],
-                                     "line_ids": [], "html": region.get("html")}
+                                     "line_ids": [], "html": region.get("html"), **_sheet(region)}
                                     for number, region in enumerate(regions, 1)]
-    for line in lines:
-        shares = [_inside(line["bbox"], block["bbox"]) for block in blocks]
+    for line, read in zip(lines, found):
+        # a note lies over a block of its sheet, and an upper sheet over one of the lowest: the place alone does not tell
+        shares = [_inside(line["bbox"], block["bbox"])
+                  if (block["type"] == "note") == bool(read.get("note")) and _sheet(block) == _sheet(line) else 0.0
+                  for block in blocks]
         if shares and max(shares) >= 0.5:
             blocks[shares.index(max(shares))]["line_ids"].append(line["id"])
     return blocks
@@ -97,7 +115,8 @@ def ocr(results: Sequence[Mapping[str, Any]], kind: str, data: bytes, task: str,
 def _stamps(numbers: Sequence[int], results: Sequence[Mapping[str, Any]], fields: Sequence[str]) -> dict[str, Any]:
     """Every stamp found, and one check for each field. A label found in several places, also on several pages, stands
     for all of them: the check is that of the first one without a stamp."""
-    found = [{"id": f"p{at}-s{number}", "page": at, "bbox": stamp["bbox"], "color": "red", "confidence": None}
+    found = [{"id": f"p{at}-s{number}", "page": at, "bbox": stamp["bbox"], "color": stamp["color"],
+              "confidence": None}
              for at, result in zip(numbers, results) for number, stamp in enumerate(result.get("stamps", []), 1)]
     checks: list[dict[str, Any]] = []
     for field in dict.fromkeys(fields):
@@ -130,17 +149,17 @@ def _read_page(at: int, result: Mapping[str, Any],
     lines: list[dict[str, Any]] = []
     review: list[dict[str, Any]] = []
     for number, line in enumerate(read, 1):
-        disputed = line.get("status") == "review"
+        disputed = line.get("status") == "review" or "contradicted" in line
         doubtful = not disputed and _doubtful(result.get("engine"), line)
         # how the two readers compare: pp-ocr has one, and gives a line under a stamp the status `review` all the same
         status = line.get("status") if "readings" in line else None
         lines.append({"id": f"p{at}-l{number}", "text": line["text"], "confidence": line.get("confidence"),
                       "status": status, "review": disputed or doubtful, "bbox": line["bbox"],
                       "polygon": line.get("polygon"), "writing": None,
-                      **({"chars": line["chars"]} if "chars" in line else {})})
+                      **({"chars": line["chars"]} if "chars" in line else {}), **_sheet(line)})
         if disputed:
             review.append({"page": at, "line_id": f"p{at}-l{number}",
-                           "reason": "under_stamp" if line.get("stamp") == "over" else "readers_disagree",
+                           "reason": _reason(line),
                            "alternatives": [{"text": reading["text"], "source": source}
                                             for source, reading in line.get("readings", {}).items()]})
         elif doubtful:
@@ -154,6 +173,7 @@ def _read_page(at: int, result: Mapping[str, Any],
                     "alternatives": [{"text": found[1], "source": None}, {"text": found[2], "source": None}]}
                    for found in _MARK.finditer(content)]
     warnings = [{"page": at, "code": "truncated"}] if result.get("stop", "eos") != "eos" else []
+    warnings += [{"page": at, **warning} for warning in result.get("warnings", [])]
     if result.get("decoder") in ("busy", "failed", "absent"):
         warnings.append({"page": at, "code": f"decoder_{result['decoder']}"})
     # markdown and json bring theirs along; kv has them in its text
@@ -163,7 +183,7 @@ def _read_page(at: int, result: Mapping[str, Any],
         warnings.append({"page": at, "code": "fields_unreadable"})
     page = _page(at, width, height, rotation=result.get("rotation", 0), text=None if task == "kv" else text,
                  markdown=content if task == "markdown" else None, lines=lines,
-                 blocks=_blocks(at, result.get("regions", []), lines),
+                 blocks=_blocks(at, result.get("regions", []), lines, read),
                  fields=fields or [],
                  model_versions=result.get("model_versions", {}))
     return page, review, warnings

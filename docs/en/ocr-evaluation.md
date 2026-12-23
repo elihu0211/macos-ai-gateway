@@ -96,7 +96,7 @@ The price is 2 to 4 percentage points more lines to review.
 
 ## Writing under a red stamp
 
-Synthetic registration forms: names in handwriting fonts under randomly placed round approval stamps, date stamps and square seals, with faint and opaque stamps, photos in uneven light, blue pen, pink paper, forms printed in red and stamps over print. The same 79 pages were read before and after [taking stamps off](ocr-models.md#writing-under-a-red-stamp) (M5 Max, 2026-12-23). A cell is right only when its whole text is; "no mark" is a wrong value with no call for a review.
+Synthetic registration forms: names in handwriting fonts under randomly placed round approval stamps, date stamps and square seals, with faint and opaque stamps, photos in uneven light, blue pen, pink paper, forms printed in red and stamps over print. The same 79 pages were read before and after [taking stamps off](ocr-models.md#writing-under-a-stamp) (M5 Max, 2026-12-23). A cell is right only when its whole text is; "no mark" is a wrong value with no call for a review.
 
 | Field values (cells) | Measure | `pp-ocr` before → after | `hybrid-ocr` before → after |
 | :--- | :--- | ---: | ---: |
@@ -129,7 +129,11 @@ Synthetic forms with places to be stamped: rows with the label beside or on top,
 - **Photographs are the hardest**: of the 17 places that came out as `unknown`, 16 were on photographed pages, mostly because the label was not read or the table was cut wrongly.
 - **Two earlier sets of 40 and 80 pages** were used to find mistakes and change the rules. They now give 253 of 267 stamps, and none where there is none.
 - **Tables gain from it too**: the frame of a square stamp used to pass for a table cell. With it left out, 9 of the 80 pages give more form fields than before, and one photographed page lost two.
-- **Time**: about 0.05 s for an image of 1100 × 985 pixels.
+- **Blue stamps** were measured on another 80 pages of the same eight kinds, with the stamps, the pen, the print and the forms in blue, and with two more things that are no stamp: a signature, and a name circled by pen. Of 95 stamps with an outline **86** came out as `stamped`, and of 352 places without a stamp **none**. Seven of the 9 missed ones are faint. Of 45 solid blue seals only 2 came out as `stamped`: a solid blue patch counts as print. Everything missed has `review` set.
+- **Red stamps, once more with these places**: 40 new pages gave 78 of 78 stamps, and none in 168 places without one.
+- **What a set of 40 pages in each colour, looked at before, brought to light**: a stamp whose own text ends in 章 was taken for the label of another place, a pale solid seal for a sticky note, and a label in a cell printed in red for a stamp. All three were changed before the pages above were made.
+- **Pages without forms**: of the 531 images in the Traditional Chinese part of MDPBench, 27 have something red and 16 something blue that passes for a stamp, mostly large coloured characters.
+- **Time**: 0.06 to 0.11 s more for a page of 1654 × 2339 pixels.
 - **Not measured**: scans of real stamped forms, and hand-made stamps with a worn border. Try it on your own forms before you rely on it.
 
 ## Tables and page direction (`markdown`)

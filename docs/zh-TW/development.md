@@ -126,7 +126,7 @@ GitHub 的 macOS 機器不夠時，工作等 15 分鐘沒分到就會被取消�
 gh run rerun <執行編號> --failed
 ```
 
-CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在內，`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
+CI 不放任何密鑰，因此用 `SKIP_GATED_MODELS=1` 略過需要授權下載的兩個 SikaDeer 模型（這個開關只給 CI），`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
 
 不在伺服器上安裝 self-hosted runner：公開倉庫的 PR 能讓它執行任意程式（[GitHub 安全指引](https://docs.github.com/en/actions/reference/security/secure-use)）。部署因此是伺服器自己拉取。
 
@@ -168,7 +168,7 @@ scripts/backup.sh && scripts/setup.sh
 
 ## 升級 OCR 模型
 
-函式庫版本是 `services/ocr/pyproject.toml` 裡兩個 `rev`；PP-OCRv6 與 Flash 的權重版本和雜湊在 `services/ocr/fetch.sh`；完整版權重版本在[部署指令](deploy-server.md#6-下載-sikadeer-權重)的 `--revision`。完整版權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
+函式庫版本是 `services/ocr/pyproject.toml` 裡兩個 `rev`；所有模型的權重版本和雜湊在 `services/ocr/fetch.sh`（完整版的 `full_rev` 與它的 `SHA256SUMS` 的雜湊）。完整版權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
 
 ```bash
 uv lock --project services/ocr

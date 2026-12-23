@@ -54,7 +54,7 @@ JOB = {"id": "doc_1", "status": "failed", "model": "pp-ocr", "task": "text", "me
 class Format(unittest.TestCase):
     def test_places_to_be_stamped(self):
         def page(*places, stamps=1):
-            return {**READ, "stamps": [{"bbox": [0, 0, 9, 9]}] * stamps, "stamp_places": [
+            return {**READ, "stamps": [{"bbox": [0, 0, 9, 9], "color": color} for color in ("red", "blue")[:stamps]], "stamp_places": [
                 {"field": field, "way": way, "label": "章", "status": status, "stamps": at, "bbox": [0, 0, 20, 9]}
                 for field, way, status, at in places]}
 
@@ -62,7 +62,8 @@ class Format(unittest.TestCase):
                             page(("乙", 0, "missing", []), ("丙", 0, "stamped", [1]), stamps=2)],
                            "image/tiff", b"x", "markdown", [2, 5], 9, ["甲", "乙", "丙", "丁", "甲"])
         check(out, SCHEMA)
-        self.assertEqual([stamp["id"] for stamp in out["stamps"]], ["p2-s1", "p5-s1", "p5-s2"])
+        self.assertEqual([(stamp["id"], stamp["color"]) for stamp in out["stamps"]],
+                         [("p2-s1", "red"), ("p5-s1", "red"), ("p5-s2", "blue")])
         self.assertEqual([(found["field"], found["status"], found["page"], found["stamp_ids"], found["review"])
                           for found in out["stamp_checks"]],
                          [("甲", "stamped", 2, ["p2-s1"], False),
@@ -81,6 +82,30 @@ class Format(unittest.TestCase):
         out = document.ocr([{**READ, "lines": [{**READ["lines"][0], "stamp": "over"}]}], "image/png", b"x", "text")
         check(out, SCHEMA)
         self.assertEqual(out["review"], [{"page": 1, "line_id": "p1-l1", "reason": "under_stamp", "alternatives": []}])
+
+    def test_what_covers_a_line_or_contradicts_it_is_the_reason(self):
+        for more, reason in (({"cut_off": True}, "cut_off"), ({"cut_off": True, "stamp": "over"}, "under_stamp"),
+                             ({"contradicted": "sheet_amounts_differ"}, "readers_disagree"),
+                             ({"contradicted": "sheet_amounts_differ", "status": "agreed"}, "sheet_amounts_differ")):
+            out = document.ocr([{**READ, "lines": [{**READ["lines"][0], **more}],
+                                 "warnings": [{"code": "sheet_amounts_differ", "labels": ["總計"]}]}], "image/png", b"x", "text")
+            check(out, SCHEMA)
+            self.assertEqual([entry["reason"] for entry in out["review"]], [reason])
+            self.assertTrue(out["pages"][0]["lines"][0]["review"])
+            self.assertEqual(out["warnings"], [{"page": 1, "code": "sheet_amounts_differ", "labels": ["總計"]}])
+
+    def test_lines_blocks_and_fields_name_their_sheet(self):
+        line, whole = {**READ["lines"][0], "status": "agreed"}, [0, 0, 100, 50]
+        field = {"key": "總計", "value": "甲", "confidence": 0.9, "bbox": whole, "review": False, "sheet": 2}
+        out = document.ocr([{**READ, "fields": [field], "lines": [{**line, "sheet": 1}, {**line, "sheet": 2},
+                                                                   {**line, "sheet": 1, "note": 1}],
+                             "regions": [{"type": "text", "bbox": whole, "sheet": 1}, {"type": "text", "bbox": whole, "sheet": 2},
+                                         {"type": "note", "bbox": whole, "sheet": 1}]}], "image/png", b"x", "markdown")
+        check(out, SCHEMA)
+        page = out["pages"][0]
+        self.assertEqual([part["sheet"] for part in (*page["lines"], *page["blocks"], *page["fields"])], [1, 2, 1, 1, 2, 1, 2])
+        self.assertEqual([block["line_ids"] for block in page["blocks"]], [["p1-l1"], ["p1-l2"], ["p1-l3"]])
+        self.assertNotIn("sheet", document.ocr([READ], "image/png", b"x", "text")["pages"][0]["lines"][0])
 
     def test_a_line_read_with_low_confidence_is_for_a_person(self):
         def flags(engine: str, confidence: float | None) -> tuple[bool, bool, list[str]]:

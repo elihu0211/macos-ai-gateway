@@ -73,7 +73,7 @@ How to write the schema, and its limits: [Fields of a form](api.md#fields-of-a-f
 2. In `extra_body`, change the names in `stamp_fields` to the labels on your form.
 3. Click **Send**. The **Visualize** tab lists each place as stamped, missing or not certain; for programs the same is in `stamp_checks`.
 
-Red stamps only: [rules and limits](api.md#missing-stamps).
+Red and blue stamps count, black ones do not: [rules and limits](api.md#missing-stamps).
 
 ## The other requests
 
