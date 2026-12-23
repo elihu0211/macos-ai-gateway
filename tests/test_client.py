@@ -237,15 +237,23 @@ class Client(unittest.TestCase):
         doubtful = {"page": 2, "line_id": "p2-l2", "reason": "low_confidence", "alternatives": []}
         Gateway.script = [(200, file_answer(
             file_page(1, file_line("p1-l1", "\u91cd\u91cf")),
-            file_page(2, file_line("p2-l1", "230", review=True), file_line("p2-l2", "kg", review=True, confidence=None),
+            file_page(2, file_line("p2-l1", "230", review=True, status="review"),
+                      file_line("p2-l2", "kg", review=True, confidence=None, status=None),
                       rotation=90, width=2339, height=1654),
             review=[disputed, doubtful]), {})]
         self.assertEqual(self.client.read_file(b"%PDF-"), Document(model="hybrid-ocr", pages=(
             Page(page=1, width=1654, height=2339, rotation=0, text="\u91cd\u91cf", review=False, lines=(
                 DocumentLine("\u91cd\u91cf", 0.93, (37, 142, 544, 199), False, ()),)),
             Page(page=2, width=2339, height=1654, rotation=90, text="230\nkg", review=False, lines=(
-                DocumentLine("230", 0.93, (37, 142, 544, 199), True, ("230", "280")),
+                DocumentLine("230", 0.93, (37, 142, 544, 199), True, ("230", "280"), "review"),
                 DocumentLine("kg", None, (37, 142, 544, 199), True, ()))))))
+
+    def test_a_gateway_that_gives_no_status_yet_is_read_all_the_same(self):
+        line = file_line("p1-l1", "230")
+        self.assertNotIn("status", line)
+        Gateway.script = [(200, file_answer(file_page(1, line, {**line, "status": "resolved"})), {})]
+        page, = self.client.read_file(b"%PDF-").pages
+        self.assertEqual([line.status for line in page.lines], [None, "resolved"])
 
     def test_a_page_is_for_a_person_when_no_line_can_say_so(self):
         whole = {"line_id": None, "reason": "readers_disagree", "alternatives": [{"text": "1", "source": None}]}
@@ -260,9 +268,11 @@ class Client(unittest.TestCase):
                 "readings": {"pp_ocrv6": {"text": "230"}, "sikadeer_flash": {"text": "280"}}}
         read = {"width": 100, "height": 50, "engine": "hybrid-ocr", "text": "\u27e6230|280\u27e7", "lines": [line]}
         full = {"width": 100, "height": 50, "engine": "sikadeer-ocr", "text": "\u27e61|7\u27e7", "stop": "loop"}
+        single = {**read, "engine": "pp-ocr", "text": "230", "lines": [{"text": "230", "confidence": 0.9, "bbox": [1, 2, 3, 4]}]}
         for result, task, page in (
-                (read, "text", Page(1, 100, 50, 0, "230", (DocumentLine("230", 0.9, (1, 2, 3, 4), True, ("230", "280")),),
-                                    False)),
+                (read, "text", Page(1, 100, 50, 0, "230", (
+                    DocumentLine("230", 0.9, (1, 2, 3, 4), True, ("230", "280"), "review"),), False)),
+                (single, "text", Page(1, 100, 50, 0, "230", (DocumentLine("230", 0.9, (1, 2, 3, 4), False, ()),), False)),
                 (full, "text", Page(1, 100, 50, 0, "1", (), True)),
                 ({**full, "text": '{"fields": []}'}, "kv", Page(1, 100, 50, 0, "", (), True))):  # kv has no text
             Gateway.script = [(200, document.ocr([result], "application/pdf", b"%PDF-", task), {})]
@@ -294,7 +304,7 @@ class Client(unittest.TestCase):
             *(file_answer({**page, name: SECRET}) for name in ("page", "width", "height", "rotation", "lines")),
             *(file_answer({**page, "lines": [{**good, name: value}]}) for name, value in (
                 ("text", None), ("confidence", SECRET), ("bbox", [1, 2, 3]), ("bbox", [1, 2, 3, SECRET]), ("bbox", SECRET),
-                ("bbox", [1, 2, 3, float("inf")]), ("review", None), ("id", None))),
+                ("bbox", [1, 2, 3, float("inf")]), ("review", None), ("id", None), ("status", [SECRET]))),
             *(file_answer(page, review=[{**entry, name: value}]) for name, value in (
                 ("page", None), ("line_id", 1), ("alternatives", [SECRET]), ("alternatives", [{"text": 1}]))),
         ]

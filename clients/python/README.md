@@ -40,7 +40,7 @@ for page in document.pages:
 | :--- | :--- |
 | `Document` | `model`, the engine that read it; `pages` |
 | `Page` | `page`, its number in the file from 1; `width`, `height`, `rotation`; `text`; `lines`; `review`, true when a doubt has no line to point at or the reading was cut off |
-| `DocumentLine` | `text`; `confidence`, `None` when the engine gives none; `bbox` in pixels of the page as sent, before it was turned; `review`; `alternatives`, what each reader read when they disagree |
+| `DocumentLine` | `text`; `confidence`, `None` when the engine gives none; `bbox` in pixels of the page as sent, before it was turned; `review`; `alternatives`, what each reader read when they disagree; `status`, how the two readers of `hybrid-ocr` compare: `agreed`, `resolved` or `review`, and `None` with one reader or a gateway that does not send it yet |
 
 - `task` is `text` unless you say otherwise, and `dpi` (72 to 300, 200 by default) is what a PDF is rendered at.
 - A file with more pages than the gateway reads in one call (`OCR_SYNC_MAX_PAGES`, 5 by default) is `Rejected` with
@@ -49,6 +49,8 @@ for page in document.pages:
 - `lines` is empty with `sikadeer-ocr`, which has no lines. `text` is empty with the task `kv`, whose fields
   this client does not return.
 - `page.text` is not confirmed while the page or one of its lines has `review`.
+- `line.review` says whether a person has to look, not `line.status`. `agreed` does not mean correct, and a `resolved`
+  line can be wrong as well: [what the values mean](../../docs/en/document-format.md#the-status-of-a-line).
 
 ## From another machine
 
