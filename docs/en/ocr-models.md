@@ -7,7 +7,7 @@ For whoever decides what to put in `model`. How the pipeline works is in the [du
 | Model | How it reads | Use it for | Cost |
 | :--- | :--- | :--- | :--- |
 | `hybrid-ocr` | PP-OCRv6 and SikaDeer-Flash each read every line; disputed lines that are mostly Chinese get a third reading from SikaDeer-OCR | **The default**: print, handwriting, forms, mixed pages | All three models downloaded; lines it cannot settle are marked `⟦a\|b⟧` |
-| `pp-ocr` | PP-OCRv6 alone | Large volumes of clean print | No review marks |
+| `pp-ocr` | PP-OCRv6 alone | Large volumes of clean print | One reading, nothing to compare it with; in `document.v1` only lines read with low confidence are marked for review |
 | `sikadeer-ocr` | The whole image goes to the full SikaDeer-OCR | Field extraction, handwritten notes | Slow; its plain-text mode misses most filled-in values on ruled forms |
 | `apple-vision` | Apple Vision | Print, when you do not want to download any model | Poor on vertical text and handwriting |
 

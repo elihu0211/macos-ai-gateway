@@ -11,6 +11,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 SCHEMA = "document.v1"
+# A line read with less confidence than this is for a person to check. Measured on pp-ocr, see "Low confidence" in
+# docs/en/ocr-evaluation.md. Apple Vision has a scale of its own (0.3, 0.5, 1) and is left out.
+LOW_CONFIDENCE = 0.5
+_WITH_LIMIT = ("pp-ocr", "hybrid-ocr")
 _MARK = re.compile(r"⟦([^⟦⟧|]*)\|([^⟦⟧]*)⟧")
 
 
@@ -86,6 +90,12 @@ def ocr(results: Sequence[Mapping[str, Any]], kind: str, data: bytes, task: str,
                      warnings=[entry for _, _, warnings in read for entry in warnings])
 
 
+def _doubtful(engine: str | None, read: Mapping[str, Any]) -> bool:
+    """Whether the confidence of a line or a field alone is reason enough to have it checked."""
+    confidence = read.get("confidence")
+    return engine in _WITH_LIMIT and confidence is not None and confidence < LOW_CONFIDENCE
+
+
 def _read_page(at: int, result: Mapping[str, Any],
                task: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     """(the page, its review entries, its warnings)"""
@@ -95,13 +105,16 @@ def _read_page(at: int, result: Mapping[str, Any],
     review: list[dict[str, Any]] = []
     for number, line in enumerate(read, 1):
         disputed = line.get("status") == "review"
+        doubtful = not disputed and _doubtful(result.get("engine"), line)
         lines.append({"id": f"p{at}-l{number}", "text": line["text"], "confidence": line.get("confidence"),
-                      "review": disputed, "bbox": line["bbox"], "polygon": line.get("polygon"), "writing": None,
+                      "review": disputed or doubtful, "bbox": line["bbox"], "polygon": line.get("polygon"), "writing": None,
                       **({"chars": line["chars"]} if "chars" in line else {})})
         if disputed:
             review.append({"page": at, "line_id": f"p{at}-l{number}", "reason": "readers_disagree",
                            "alternatives": [{"text": reading["text"], "source": source}
                                             for source, reading in line.get("readings", {}).items()]})
+        elif doubtful:
+            review.append({"page": at, "line_id": f"p{at}-l{number}", "reason": "low_confidence", "alternatives": []})
     content: str = result["text"]
     if "lines" in result:
         text = "\n".join(line["text"] for line in lines)
@@ -114,7 +127,8 @@ def _read_page(at: int, result: Mapping[str, Any],
     if result.get("decoder") in ("busy", "failed", "absent"):
         warnings.append({"page": at, "code": f"decoder_{result['decoder']}"})
     # markdown and json bring theirs along; kv has them in its text
-    fields = _fields(content, width, height, bool(result.get("rotation"))) if task == "kv" else result.get("fields", [])
+    fields = _fields(content, width, height, bool(result.get("rotation"))) if task == "kv" else [
+        {**field, "review": field["review"] or _doubtful(result.get("engine"), field)} for field in result.get("fields", [])]
     if fields is None:
         warnings.append({"page": at, "code": "fields_unreadable"})
     page = _page(at, width, height, rotation=result.get("rotation", 0), text=None if task == "kv" else text,
