@@ -115,7 +115,7 @@ class Structured(unittest.TestCase):
                 "width": 100, "height": 50, "engine": "sikadeer-ocr", "stop": "cap"}
         out = document.ocr([read], "image/png", b"x", "kv")
         self.assertEqual(out["pages"][0]["fields"],
-                         [{"key": "重量", "value": "230", "bbox": [0, 0, 100, 50], "review": True}])
+                         [{"key": "重量", "value": "230", "confidence": None, "bbox": [0, 0, 100, 50], "review": True}])
         self.assertEqual(out["warnings"], [{"page": 1, "code": "truncated"}])
 
     def test_fill_takes_a_colour(self):

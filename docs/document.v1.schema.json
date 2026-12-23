@@ -265,6 +265,7 @@
        "required": [
         "key",
         "value",
+        "confidence",
         "bbox",
         "review"
        ],
@@ -274,6 +275,16 @@
         },
         "value": {
          "type": "string"
+        },
+        "confidence": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
         },
         "bbox": {
          "anyOf": [
@@ -475,6 +486,15 @@
      },
      "code": {
       "type": "string"
+     },
+     "field": {
+      "type": "string"
+     },
+     "labels": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
      }
     }
    }

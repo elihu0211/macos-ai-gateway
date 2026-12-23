@@ -35,6 +35,7 @@ from aigw.images import media_type
 from aigw.memory import MB
 from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from aigw.settings import Ocr, load, performance_cores
+from annotation import Annotation
 from documents import api as documents_api
 from documents.identity import Gateway
 from documents.records import Signer
@@ -273,6 +274,16 @@ class OcrRequest(BaseModel):
                               description="Characters no reader may write; pp-ocr and hybrid-ocr only")
     char_boxes: bool = Field(default=False, description=(
         "Add lines[].chars, a polygon a character; pp-ocr and hybrid-ocr only"))
+    document_annotation_format: dict | None = Field(default=None, description=(
+        'The fields wanted, as `{"type": "json_schema", "json_schema": {"name": ..., "schema": {...}}}`. A property is '
+        "found by its label on the page: its name, `title` or `description`. The answer is in `document_annotation`"))
+
+    def annotation(self) -> Annotation | None:
+        if not self.document_annotation_format or self.document_annotation_format == {"type": "text"}:
+            return None
+        if not self.document:
+            raise HTTPException(400, "document_annotation_format goes with `document`, as the gateway sends it")
+        return Annotation(self.document_annotation_format)
 
     def uri(self) -> str:
         if self.document and self.file:
@@ -287,8 +298,10 @@ class OcrRequest(BaseModel):
         return self.pages
 
     def chat(self) -> ChatRequest:
-        reads_text_only = self.model.removeprefix("openai/") == "apple-vision"
-        usual = "markdown" if self.document and not reads_text_only else "text"
+        model = self.model.removeprefix("openai/")
+        usual = "markdown" if self.document and model != "apple-vision" else "text"
+        if usual == "markdown" and self.document_annotation_format and not structured(model, usual):
+            usual = "kv"  # the only task of the full model that finds fields
         return ChatRequest(model=self.model, task=self.task or usual, banned_chars=self.banned_chars,
                            char_boxes=self.char_boxes, messages=[])
 
@@ -462,11 +475,16 @@ async def ocr_document(request: Request):
         kind = media_type(data[:16])  # by content, not by what the caller claims
         if kind is None:
             raise HTTPException(415, "not a PDF, PNG, JPEG, TIFF, WebP or BMP file")
-        chat = body.chat()
+        chat, annotation = body.chat(), body.annotation()
+        if annotation and chat.task != "kv" and not structured(model_of(chat), chat.task):
+            raise HTTPException(400, f"{chat.model} finds no fields with task {chat.task}; use pp-ocr or hybrid-ocr "
+                                     "with markdown or json, or hybrid-ocr or sikadeer-ocr with kv")
         ignored = mistral.without_effect(body.model_extra or {}) if body.document else []
         results, numbers, count = await ocr_pages(body, chat, data, kind, request)
         out = await asyncio.to_thread(document.ocr, results, kind, data, chat.task, numbers, count)
-        return mistral.answer(out, body.dpi, len(data), ignored) if body.document else out
+        if not body.document:
+            return out
+        return await asyncio.to_thread(mistral.answer, out, body.dpi, len(data), ignored, annotation)
 
 
 def model_of(body: ChatRequest) -> str:

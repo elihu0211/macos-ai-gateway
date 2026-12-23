@@ -45,7 +45,7 @@ If nothing may be generated, set `full.escalate: false` in `services/ocr/config/
 | :--- | :--- |
 | Joined-up or touching handwriting has the highest error rate | Review it; [fine-tune](../../services/ocr/docs/ARCHITECTURE.md#8-微調) on your own data |
 | Text the detector misses does not appear | If nothing may be missed, compare with `sikadeer-ocr` |
-| Lines and boxes only: the `text` task maps no fields | Use `kv`, or map `lines[].bbox` yourself |
+| The `text` task gives lines and boxes only, no fields | Use `markdown`: tables and "label: value" lines become [fields](api.md#fields-of-a-form). For other layouts use `kv` |
 | `kv` can still drop values or misread characters | Review important fields |
 | Whether a checkbox is ticked is not read; in tables without ruling lines the cells are a model's estimate | Review important fields |
 | Apple Vision can write Simplified forms, and any model can write variant forms | For Traditional Chinese use `pp-ocr` or `hybrid-ocr` (no Simplified forms, see [`OCR_LANGUAGES`](configuration.md)); normalise before comparing |

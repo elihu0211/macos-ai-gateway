@@ -46,6 +46,8 @@ paths:
             schema:
               $ref: '#/components/schemas/OcrUpload'
             encoding:
+              document_annotation_format:
+                contentType: application/json
               extra_body:
                 contentType: application/json
       responses:
@@ -194,6 +196,25 @@ components:
           description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, up to 1000 numbers or characters.
             Omitted: all'
           title: Pages
+        document_annotation_format:
+          type: object
+          required:
+          - type
+          - json_schema
+          properties:
+            type:
+              const: json_schema
+            json_schema:
+              type: object
+              required:
+              - schema
+              properties:
+                name:
+                  type: string
+                schema:
+                  type: object
+          description: 'The fields wanted, as `{"type": "json_schema", "json_schema": {"name": ..., "schema": {...}}}`.
+            A property is found by its label on the page: its name, `title` or `description`. The answer is in `document_annotation`'
         extra_body:
           $ref: '#/components/schemas/ExtraBody'
     OcrUpload:
@@ -225,6 +246,25 @@ components:
           description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, up to 1000 numbers or characters.
             Omitted: all'
           title: Pages
+        document_annotation_format:
+          type: object
+          required:
+          - type
+          - json_schema
+          properties:
+            type:
+              const: json_schema
+            json_schema:
+              type: object
+              required:
+              - schema
+              properties:
+                name:
+                  type: string
+                schema:
+                  type: object
+          description: 'The fields wanted, as `{"type": "json_schema", "json_schema": {"name": ..., "schema": {...}}}`.
+            A property is found by its label on the page: its name, `title` or `description`. The answer is in `document_annotation`'
         extra_body:
           $ref: '#/components/schemas/ExtraBody'
     DocumentV1:
@@ -395,6 +435,7 @@ components:
                   required:
                   - key
                   - value
+                  - confidence
                   - bbox
                   - review
                   properties:
@@ -402,6 +443,10 @@ components:
                       type: string
                     value:
                       type: string
+                    confidence:
+                      anyOf:
+                      - type: number
+                      - type: 'null'
                     bbox:
                       anyOf:
                       - type: array
@@ -519,6 +564,12 @@ components:
                 type: integer
               code:
                 type: string
+              field:
+                type: string
+              labels:
+                type: array
+                items:
+                  type: string
     OcrAnswer:
       allOf:
       - $ref: '#/components/schemas/DocumentV1'
@@ -570,6 +621,12 @@ components:
                       content:
                         type: string
                         description: The text of its lines, or the HTML of a table
+          document_annotation:
+            anyOf:
+            - type: string
+            - type: 'null'
+            description: The object that `document_annotation_format` asked for, as a JSON string; a field not found
+              is null
           usage_info:
             type: object
             properties:

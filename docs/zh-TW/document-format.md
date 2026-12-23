@@ -94,7 +94,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `review` | 要人看的地方 |
 | `redactions` | 塗掉的地方，見[去識別化](#去識別化) |
 | `output` | 產生的檔案：`{media_type, data}`，`data` 是 data URI；只有去識別化有 |
-| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy`，或沒有作用的選項 `ignored_<選項>` |
+| `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy`，或沒有作用的選項 `ignored_<選項>`。`annotation_…` 另有 `field` 與 `labels`，見[取回表單欄位](api.md#取回表單欄位)；`fields_unreadable` 表示 `task=kv` 的輸出無法解析 |
 
 ### 頁
 
@@ -106,7 +106,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `markdown` | `task=markdown` 時才有，否則 `null`；經閘道的 `/v1/ocr` 一定有值，其他 `task` 是純文字 |
 | `lines` | 每行的 `id`、`text`、`confidence`、`review`、`bbox`、`polygon`、`writing`；要求 `char_boxes` 時另有 `chars` |
 | `blocks` | 版面區塊：`id`、`type`、`bbox`、`line_ids`，表格另有 `html`。`task` 是 `markdown` 或 `json` 時才有 |
-| `fields` | `task=kv` 的欄位：`key`、`value`、`bbox`、`review` |
+| `fields` | 表單欄位：`key`、`value`、`confidence`、`bbox`、`review`。`task` 是 `markdown`、`json` 時由表格與「標籤：內容」的行組成，`kv` 時由完整模型找，沒有信心值 |
 | `model_versions` | 見[模型版本](api.md#模型版本) |
 
 ## 規則

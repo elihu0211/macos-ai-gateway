@@ -1,5 +1,6 @@
 """The full reader gives the GPU memory PyTorch keeps back after every job. The model is a stand-in."""
 import contextlib
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -49,6 +50,36 @@ class GivesMemoryBack(unittest.TestCase):
             reader = full.SikaDeerFullReader(Path("unused"), "cpu")
         reader.read(PAGE)
         self.assertEqual(self.done, ["read"])
+
+
+class Fields(unittest.TestCase):
+    """The model also lists lines without a value; the package refuses the whole answer for them."""
+
+    def read(self, text, status="invalid", page=()):
+        with mock.patch.object(full, "load", return_value=("model", ["字"])), mock.patch.object(full.torch, "set_num_threads"), \
+                mock.patch.object(full, "read", return_value={"text": text, "stop": "eos", "status": status}), \
+                mock.patch.object(full, "read_page_lines", return_value={"text": "\n".join(page)}) as lines:
+            return full.SikaDeerFullReader(Path("unused"), "cpu").read(PAGE, "kv"), lines
+
+    @staticmethod
+    def answer(*fields):
+        return json.dumps({"schema_version": "twocr_v1", "fields": [
+            {"key": key, **({"value": value} if value is not None else {}), "source": "printed", "bbox": [1, 1, 2, 2]}
+            for key, value in fields]}, ensure_ascii=False)
+
+    def test_the_whole_ones_are_kept_and_checked_against_the_page(self):
+        out, _ = self.read(self.answer(("標題", None), ("姓名", "王小華"), ("重量", "230公斤"), ("備註", "")),
+                           page=["姓名 王小明", "重量 ２３０ 公斤"])
+        self.assertEqual(out["status"], "repaired")
+        self.assertEqual([(field["key"], field["value"]) for field in json.loads(out["text"])["fields"]],
+                         [("姓名", "⟦王小華|?⟧"), ("重量", "230公斤"), ("備註", "")])
+
+    def test_what_is_valid_or_beyond_repair_is_left_as_it_is(self):
+        for text, status in ((self.answer(("姓名", "王小明")), "valid"), ("{", "invalid"), ("[]", "invalid"),
+                             ('{"fields": [1]}', "invalid"), (self.answer(("標題", None)), "invalid")):
+            out, lines = self.read(text, status)
+            self.assertEqual((out["text"], out["status"]), (text, status))
+            lines.assert_not_called()
 
 
 if __name__ == "__main__":

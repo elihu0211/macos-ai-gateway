@@ -57,6 +57,19 @@ class Format(unittest.TestCase):
         check(out, SCHEMA)
         self.assertEqual(out["pages"][0]["blocks"][0]["line_ids"], ["p1-l1"])
 
+    def test_the_fields_of_a_layout_and_of_the_full_model(self):
+        field = {"key": "甲", "value": "乙", "confidence": None, "bbox": [0, 0, 10, 10], "review": False}
+        out = document.ocr([{**READ, "fields": [field]}], "image/png", b"x", "markdown")
+        check(out, SCHEMA)
+        self.assertEqual(out["pages"][0]["fields"], [field])
+        full = {name: value for name, value in READ.items() if name not in ("lines", "regions")}
+        for text, fields, codes in (('{"fields": [{"key": "甲", "value": "⟦乙|?⟧", "bbox": [0, 0, 999, 999]}]}',
+                                     [{**field, "bbox": [0, 0, 100, 50], "review": True}], []),
+                                    ('{"fields": [{"key": "甲"}]}', [], ["fields_unreadable"])):
+            out = document.ocr([{**full, "text": text}], "image/png", b"x", "kv")
+            check(out, SCHEMA)
+            self.assertEqual((out["pages"][0]["fields"], [entry["code"] for entry in out["warnings"]]), (fields, codes))
+
     def test_a_redaction_fits_the_schema(self):
         result = {"pages": [], "width": 10, "height": 10, "review": 0, "truncated": False, "image": None, "pdf": None,
                   "findings": [{"type": "name", "source": "rules", "box": [0, 0, 1, 1]}]}

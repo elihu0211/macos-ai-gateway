@@ -57,8 +57,9 @@ def _blocks(at: int, regions: Sequence[Mapping[str, Any]],
     return blocks
 
 
-def _fields(text: str, width: int, height: int, turned: bool) -> list[dict[str, Any]]:
-    """The fields of `task=kv`. Their boxes run from 0 to 999 on the upright page, so a turned page has none here."""
+def _fields(text: str, width: int, height: int, turned: bool) -> list[dict[str, Any]] | None:
+    """The fields of `task=kv`, None when the model's output cannot be taken apart. Their boxes run from 0 to 999 on
+    the upright page, so a turned page has none here."""
     try:
         found: list[Mapping[str, Any]] = json.loads(text)["fields"]
         out: list[dict[str, Any]] = []
@@ -68,11 +69,11 @@ def _fields(text: str, width: int, height: int, turned: bool) -> list[dict[str, 
             box: Any = field.get("bbox")
             scaled = None if turned or not box else [round(box[0] * width / 999), round(box[1] * height / 999),
                                                      round(box[2] * width / 999), round(box[3] * height / 999)]
-            out.append({"key": field["key"], "value": unsure[1] if unsure else value, "bbox": scaled,
-                        "review": unsure is not None})
+            out.append({"key": field["key"], "value": unsure[1] if unsure else value, "confidence": None,
+                        "bbox": scaled, "review": unsure is not None})
         return out
     except (ValueError, KeyError, TypeError, IndexError):
-        return []
+        return None
 
 
 def ocr(results: Sequence[Mapping[str, Any]], kind: str, data: bytes, task: str,
@@ -112,10 +113,14 @@ def _read_page(at: int, result: Mapping[str, Any],
     warnings = [{"page": at, "code": "truncated"}] if result.get("stop", "eos") != "eos" else []
     if result.get("decoder") in ("busy", "failed", "absent"):
         warnings.append({"page": at, "code": f"decoder_{result['decoder']}"})
+    # markdown and json bring theirs along; kv has them in its text
+    fields = _fields(content, width, height, bool(result.get("rotation"))) if task == "kv" else result.get("fields", [])
+    if fields is None:
+        warnings.append({"page": at, "code": "fields_unreadable"})
     page = _page(at, width, height, rotation=result.get("rotation", 0), text=None if task == "kv" else text,
                  markdown=content if task == "markdown" else None, lines=lines,
                  blocks=_blocks(at, result.get("regions", []), lines),
-                 fields=_fields(content, width, height, bool(result.get("rotation"))) if task == "kv" else [],
+                 fields=fields or [],
                  model_versions=result.get("model_versions", {}))
     return page, review, warnings
 
