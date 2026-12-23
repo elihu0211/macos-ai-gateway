@@ -65,7 +65,8 @@ BATCH_LINES = settings.ocr_batch_lines
 JOB_TIMEOUT = settings.ocr_job_timeout
 # For the worker processes, which inherit it. malloc keeps large blocks that were freed for reuse, and macOS counts them as
 # used by the process: one that needs 0.7 GB between ordinary pages took up to 3.5 GB, and 6.4 GB after a page with a
-# large picture. Without that cache a page takes about 2 % more CPU time (measured on macOS 27.3).
+# large picture. Without that cache a page takes about 2 to 3 % more CPU time, and an image of a few lines about 5 %
+# (measured on macOS 27.3).
 os.environ.setdefault("MallocLargeCache", "0")
 
 
