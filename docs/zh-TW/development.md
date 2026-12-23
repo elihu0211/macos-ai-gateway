@@ -120,6 +120,12 @@ gh workflow run ci.yml --ref <你的分支>
 
 合併到 `main` 時會再全部跑一次，伺服器只部署 `ci` 通過的提交。
 
+GitHub 的 macOS 機器不夠時，工作等 15 分鐘沒分到就會被取消，和程式無關。[`rerun-ci.yml`](../../.github/workflows/rerun-ci.yml) 會自動重跑這些工作，最多 3 次；有工作真的失敗、被人手動取消，或同一分支已有更新的執行時，不重跑。3 次都分不到，就等一段時間再手動重跑：
+
+```bash
+gh run rerun <執行編號> --failed
+```
+
 CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在內，`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
 
 不在伺服器上安裝 self-hosted runner：公開倉庫的 PR 能讓它執行任意程式（[GitHub 安全指引](https://docs.github.com/en/actions/reference/security/secure-use)）。部署因此是伺服器自己拉取。

@@ -120,6 +120,12 @@ gh workflow run ci.yml --ref <your-branch>
 
 The merge to `main` runs everything again, and the server deploys only a commit whose `ci` passed.
 
+When GitHub is short of macOS machines, a job that got none within 15 minutes is cancelled, whatever the code. [`rerun-ci.yml`](../../.github/workflows/rerun-ci.yml) runs those jobs again, up to 3 times. It does nothing when a job really failed, when someone cancelled it, or when the branch has a newer run. If all 3 get no machine, wait a while and run them again yourself:
+
+```bash
+gh run rerun <run-id> --failed
+```
+
 CI holds no secret, so the two gated SikaDeer models are left out: verify `hybrid-ocr` and `sikadeer-ocr` on your own machine. CodeQL also scans the code and the workflows, and Dependabot opens weekly pull requests for dependencies and Actions (a release has to be a week old).
 
 The server runs no self-hosted runner: on a public repository a pull request could run arbitrary code on it ([GitHub's security guidance](https://docs.github.com/en/actions/reference/security/secure-use)). The server pulls instead.
