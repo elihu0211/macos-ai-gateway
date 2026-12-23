@@ -12,6 +12,7 @@ MIN_CHARS = 10  # of the median line of each; the labels and cells of a form or 
 MIN_FILL = 0.75  # of the width of its column, taken by the median line
 MIN_BALANCE = 0.6  # the narrowest column against the widest; a margin note or a label beside its value is narrower
 MAX_SPACE = 2.2  # under the median line, in line heights; PP-OCR gives 2 at double spacing, a roomy table 2.4 up
+UNDER = 0.5  # of the width of the shorter line above or below the other: they are no longer in one row
 WIDE = 0.6  # a line that takes this much of the text runs across the columns
 
 
@@ -25,11 +26,18 @@ def _middle(line: dict) -> float:
     return (line["bbox"][1] + line["bbox"][3]) / 2
 
 
+def _beside(line: dict, other: dict) -> bool:
+    """Not one under the other: of lines that stand close or run aslant, the boxes reach into each other's."""
+    (a, _, b, _), (c, _, d, _) = line["bbox"], other["bbox"]
+    return min(b, d) - max(a, c) <= UNDER * min(b - a, d - c)
+
+
 def _rows(lines: list[dict]) -> list[dict]:
     """Rows top to bottom, left to right within a row."""
     rows: list[list[dict]] = []
     for line in sorted(lines, key=_middle):
-        if rows and rows[-1][0]["bbox"][1] <= _middle(line) <= rows[-1][0]["bbox"][3]:
+        if rows and rows[-1][0]["bbox"][1] <= _middle(line) <= rows[-1][0]["bbox"][3] and all(
+                _beside(line, other) for other in rows[-1]):
             rows[-1].append(line)
         else:
             rows.append([line])

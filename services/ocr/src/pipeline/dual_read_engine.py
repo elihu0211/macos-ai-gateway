@@ -18,6 +18,7 @@ from pipeline import stamps
 from pipeline.arbiter import REVIEW, Arbitrator, apply_third_readings, finalise, for_decoder, load_common_characters
 from pipeline.chars import attach
 from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
+from pipeline.direction import set_right
 from pipeline.layout import reading_order
 from pipeline.orientation import Orientation
 from pipeline.preprocessor import PreparedPage, prepare
@@ -37,6 +38,16 @@ class Segmented:
     vertical: list[bool]
     stamped: list[stamps.Part | None]  # what a red stamp is to each line
     turn: int  # degrees the page was turned counterclockwise to stand upright
+    lifted: np.ndarray  # the page without the ink of its red stamps
+
+    def add(self, polygon: np.ndarray, part: stamps.Part | None) -> None:
+        """A line, unless nothing is written in it. Under a red stamp it is cut from the page without its ink."""
+        crop = crop_line(self.lifted if part == "over" else self.page.image, polygon)
+        if not is_blank(crop):
+            self.polygons.append(polygon)
+            self.crops.append(crop)
+            self.vertical.append(is_vertical(crop))
+            self.stamped.append(part)
 
 
 class DualReadEngine:
@@ -79,15 +90,31 @@ class DualReadEngine:
         stamp are cut from the page without its ink."""
         turn = self.orientation.page_turn(image) if self.orientation else 0
         page = prepare(image, self.config.preprocess, turn)
-        polygons, crops, parts = [], [], []
         lifted, *found = stamps.separate(page.image, self.detector(page.image), self.detector)
+        segmented = Segmented(page, [], [], [], [], turn, lifted)
         for polygon, part in zip(*found):
-            crop = crop_line(lifted if part == "over" else page.image, polygon)
-            if not is_blank(crop):
-                polygons.append(polygon)
-                crops.append(crop)
-                parts.append(part)
-        return Segmented(page, polygons, crops, [is_vertical(crop) for crop in crops], parts, turn)
+            segmented.add(polygon, part)
+        return segmented
+
+    def _set_right(self, segmented: Segmented, reads: list[LineRead], banned: str) -> tuple[Segmented, list[LineRead], list[int]]:
+        """Lines that run across the words are cut again along them. -> the lines, reader A's readings of them and
+        which of the lines before are left; the new ones follow those."""
+        turned = set_right(segmented.polygons, segmented.vertical, reads)
+        kept = [at for at in range(len(reads)) if at not in set(turned.dropped)]
+        if not turned.polygons:
+            return segmented, reads, kept
+        stamped = any(segmented.stamped[at] == "over" for at in turned.dropped)
+        new = Segmented(segmented.page, [], [], [], [], segmented.turn, segmented.lifted)
+        for polygon in turned.polygons:
+            new.add(polygon, "over" if stamped else None)
+        again = self._read_a(new, banned)
+
+        def both(name: str) -> list:
+            return [getattr(segmented, name)[at] for at in kept] + getattr(new, name)
+
+        whole = Segmented(segmented.page, both("polygons"), both("crops"), both("vertical"), both("stamped"),
+                          segmented.turn, segmented.lifted)
+        return whole, [reads[at] for at in kept] + again, kept
 
     def _read_a(self, segmented: Segmented, banned: str = "") -> list[LineRead]:
         # PP-OCRv6 reads left to right only, so a column is turned on its side
@@ -130,8 +157,9 @@ class DualReadEngine:
     def read_single(self, image: np.ndarray, options: ReadOptions = ReadOptions()) -> dict:
         """PP-OCRv6 alone: fast, no second opinion. Only a line under a stamp is marked for a person."""
         segmented = self.segment(image)
+        segmented, reads, _ = self._set_right(segmented, self._read_a(segmented, options.banned), options.banned)
         lines = []
-        for i, read in enumerate(self._read_a(segmented, options.banned)):
+        for i, read in enumerate(reads):
             if read.text.strip():
                 line = self._place(segmented, i, {"text": read.text, "confidence": round(read.confidence, 3)})
                 if options.char_boxes:
@@ -155,7 +183,9 @@ class DualReadEngine:
         clock.append(time.perf_counter())
         future = self.parallel.submit(self._read_a, segmented, options.banned)
         second = reader_b.read(segmented.crops, segmented.vertical, options.banned)
-        first = future.result()
+        segmented, first, kept = self._set_right(segmented, future.result(), options.banned)
+        new = slice(len(kept), None)
+        second = [second[at] for at in kept] + reader_b.read(segmented.crops[new], segmented.vertical[new], options.banned)
         clock.append(time.perf_counter())
 
         lines = []
