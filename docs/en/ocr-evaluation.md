@@ -47,6 +47,12 @@ Above 0.5 most of the extra lines are right. It found 16 of the 18 wrong lines o
 
 For volumes of print `pp-ocr` is enough; what `hybrid-ocr` adds is handwriting and review marks.
 
+## Every line is padded on its own
+
+The width of the input for PP-OCRv6 depends on the line alone, so a line does not read differently because of other lines on the page. It used to be padded to the widest line of its batch, and a handwritten 一般 was sometimes read as —一般.
+
+Both ways were compared on 2026-12-23 on 2,524 lines (963 in 103 Traditional Chinese images of MDPBench, 1,561 in 50 made-up forms): 2,185 and 2,183 lines were right, which is no difference; the CPU time of the reader went from 595 to 365 seconds (other work ran on the machine; both ways read each page in turn). 39 lines read differently, mostly in punctuation and spaces. This makes results repeatable, not more accurate.
+
 ## The third reading is for Chinese lines only
 
 Not every disputed line goes to the full model, only lines that are mostly Chinese: on codes and numbers the generative model turns `0` into `O` and drops digits. The table counts lines without a review mark that do not match the truth.

@@ -159,6 +159,22 @@ class ReaderA(unittest.TestCase):
         self.assertEqual(widest, [320, 640, 960])  # 100 and 200, 500 and 600, 900 alone
         self.assertEqual([r.text for r in read], ["a"] * 5)
 
+    def test_a_line_gets_the_same_input_whatever_is_read_with_it(self):
+        given = []
+
+        def answer(tensor):
+            given.extend(tensor)
+            return np.zeros((len(tensor), tensor.shape[3] // 8, 3), np.float32)
+
+        line, others = np.full((48, 254, 3), 90, np.uint8), [np.full((48, w, 3), 200, np.uint8) for w in (60, 500, 1400)]
+        reader = self.reader(None)
+        with mock.patch.object(reader, "probabilities", answer):
+            reader.read([line])
+            alone = given.pop()
+            reader.read([others[0], line, *others[1:]])
+        self.assertEqual(sorted(tensor.shape[2] for tensor in given), [320, 320, 500, 1400])
+        self.assertTrue(any(np.array_equal(tensor, alone) for tensor in given))
+
     def test_a_batch_is_padded_to_the_shape_and_the_frames_are_cut(self):
         gpu = Gpu([(2, 3, 48, 640)], lambda tensor: np.ones((2, tensor.shape[3] // 8, 3), np.float32))  # 8 pixels a frame
         batch = np.full((2, 3, 48, 400), 0.5, np.float32)
