@@ -159,6 +159,18 @@ class Served(unittest.TestCase):
         page.join(5)
         self.assertEqual(float(answers[0][0].max()), 2.0)
 
+    def test_a_listener_that_keeps_failing_does_not_take_a_core(self):
+        tried = []
+
+        class Broken:
+            def accept(self):
+                tried.append(1)
+                raise OSError("too many open files")
+
+        threading.Thread(target=self.server.accept, args=(Broken(),), daemon=True).start()
+        time.sleep(0.25)
+        self.assertLess(len(tried), 5)
+
     def test_a_run_that_fails_there_is_done_here(self):
         self.server.gpu = {"det": cast("Any", type("Broken", (), {
             "sessions": {(1, 3, 64, 64): None}, "run": lambda self, tensor: 1 / 0})())}

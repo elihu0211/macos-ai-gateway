@@ -116,6 +116,7 @@ class _Server:
             try:
                 connection = listener.accept()
             except (OSError, EOFError, multiprocessing.AuthenticationError):
+                time.sleep(0.1)  # a worker that died while it connected, or an error that stays and must not take a core
                 continue
             threading.Thread(target=self.receive, args=(_Peer(connection),), daemon=True).start()
 
