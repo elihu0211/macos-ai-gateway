@@ -84,6 +84,23 @@ class Format(unittest.TestCase):
         out = document.ocr([{**READ, "engine": "hybrid-ocr", "lines": [line]}], "image/png", b"x", "text")
         self.assertEqual([entry["reason"] for entry in out["review"]], ["readers_disagree"])
 
+    def test_a_line_says_how_the_two_readers_compare(self):
+        def read(engine: str, **line: Any) -> tuple[str | None, bool]:
+            out = document.ocr([{**READ, "engine": engine, "lines": [{"text": "甲", "bbox": [0, 0, 10, 10], **line}]}],
+                               "image/png", b"x", "text")
+            check(out, SCHEMA)
+            found = out["pages"][0]["lines"][0]
+            return found["status"], found["review"]
+
+        for status, confidence, review in (("agreed", 0.9, False), ("resolved", 0.9, False), ("review", 0.9, True),
+                                           ("agreed", 0.49, True), ("resolved", 0.49, True)):  # `review` has the last word
+            with self.subTest(status=status, confidence=confidence):
+                self.assertEqual(read("hybrid-ocr", status=status, confidence=confidence, readings={}), (status, review))
+        for engine in ("pp-ocr", "apple-vision"):  # one reader: nothing to compare
+            self.assertEqual(read(engine, confidence=0.9), (None, False))
+        # pp-ocr marks a line under a stamp for a person, and still has one reader
+        self.assertEqual(read("pp-ocr", confidence=0.9, status="review", stamp="over"), (None, True))
+
     def test_the_fields_of_a_layout_and_of_the_full_model(self):
         field = {"key": "甲", "value": "乙", "confidence": None, "bbox": [0, 0, 10, 10], "review": False}
         out = document.ocr([{**READ, "fields": [field]}], "image/png", b"x", "markdown")

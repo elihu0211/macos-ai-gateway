@@ -82,7 +82,7 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
     "index": 0, "page": 1, "status": "ok", "width": 900, "height": 420, "rotation": 0,
     "text": "清運登記表（虛構資料）\n姓名\n王小明…",
     "markdown": "清運登記表（虛構資料）\n姓名\n王小明…",
-    "lines": [{"id": "p1-l1", "text": "清運登記表（虛構資料）", "confidence": 0.5, "review": false,
+    "lines": [{"id": "p1-l1", "text": "清運登記表（虛構資料）", "confidence": 0.5, "status": null, "review": false,
                "bbox": [296, 22, 616, 60], "polygon": null, "writing": null}],
     "blocks": [], "fields": [],
     "dimensions": {"dpi": 200, "width": 900, "height": 420}

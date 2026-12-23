@@ -106,6 +106,9 @@ class DocumentLine:
     bbox: tuple[int, int, int, int]  # [x0, y0, x1, y1] in pixels of the page as sent, before it was turned
     review: bool  # a person has to check it
     alternatives: tuple[str, ...]  # what each reader read, when they disagree about the line
+    # hybrid-ocr: agreed | resolved | review, how its two readers compare; it does not replace `review`.
+    # None: one reader, or a gateway that does not give it yet
+    status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +188,8 @@ def _document_line(raw: Mapping[str, Any], alternatives: Mapping[str, tuple[str,
     x0, y0, x1, y1 = (round(at) for at in _get(raw, "bbox", list))
     return DocumentLine(text=_get(raw, "text", str), confidence=None if confidence is None else float(confidence),
                         bbox=(x0, y0, x1, y1), review=_get(raw, "review", bool),
-                        alternatives=alternatives.get(_get(raw, "id", str), ()))
+                        alternatives=alternatives.get(_get(raw, "id", str), ()),
+                        status=_get(raw, "status", str, type(None)) if "status" in raw else None)
 
 
 def _page(raw: Mapping[str, Any], review: Iterable[Mapping[str, Any]], truncated: bool) -> Page:

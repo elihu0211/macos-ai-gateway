@@ -61,7 +61,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
     "text": "清運重量 230 公斤",
     "markdown": "清運重量 230 公斤",
     "lines": [{
-      "id": "p1-l1", "text": "清運重量 230 公斤", "confidence": 0.93, "review": true,
+      "id": "p1-l1", "text": "清運重量 230 公斤", "confidence": 0.93, "status": "review", "review": true,
       "bbox": [37, 142, 544, 199],
       "polygon": [[37, 142], [544, 142], [544, 199], [37, 199]],
       "writing": null
@@ -104,7 +104,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `width`、`height`、`rotation` | 原圖像素大小；整頁轉正時逆時針轉的度數 |
 | `text` | 依[閱讀順序](api.md#閱讀順序)的純文字，不含 `⟦…⟧` 標記 |
 | `markdown` | `task=markdown` 時才有，否則 `null`；經閘道的 `/v1/ocr` 一定有值，其他 `task` 是純文字 |
-| `lines` | 每行的 `id`、`text`、`confidence`、`review`、`bbox`、`polygon`、`writing`；要求 `char_boxes` 時另有 `chars` |
+| `lines` | 每行的 `id`、`text`、`confidence`、[`status`](#行的-status)、`review`、`bbox`、`polygon`、`writing`；要求 `char_boxes` 時另有 `chars` |
 | `blocks` | 版面區塊：`id`、`type`、`bbox`、`line_ids`，表格另有 `html`。`task` 是 `markdown` 或 `json` 時才有 |
 | `fields` | 表單欄位：`key`、`value`、`confidence`、`bbox`、`review`。`task` 是 `markdown`、`json` 時由表格與「標籤：內容」的行組成，`kv` 時由完整模型找，沒有信心值 |
 | `model_versions` | 見[模型版本](api.md#模型版本) |
@@ -138,6 +138,20 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 
 - `review` 不是空的時，`text` 不能當成已確認的內容。
 - 沒有行的爭議（`kv`、整頁讀取沒有正常結束）用 `line_id: null`。
+
+### 行的 `status`
+
+`lines[].status` 說兩個讀取器對這一行的關係，值與 Chat Completions 的 [`lines[].status`](api.md#回應) 相同。只有 `hybrid-ocr` 有兩個讀取器，其他引擎一律是 `null`，`pp-ocr` 被紅章壓到的行也是（在 Chat Completions 是 `review`）。
+
+| `status` | 意思 |
+| :--- | :--- |
+| `agreed` | 兩個讀取器讀得相同；空白與全形半形的差異不算不同 |
+| `resolved` | 讀得不同，已經定案：靠比分，或第三讀與 PP-OCRv6 相同 |
+| `review` | 讀得不同，沒有定案；或[紅章壓在這行上](ocr-models.md#紅章壓到的字)，這時兩讀可能相同。該行的 `review` 一定是 `true` |
+
+- **要不要人看，仍以 `review` 為準。** `status` 不取代它：信心值低於 0.5 的行可以是 `agreed`，而 `review` 是 `true`。
+- **`agreed` 不等於正確。** 兩個讀取器可能讀成同一個錯字。
+- **`resolved` 也可能有錯，而且這個欄位分不出是哪一種定案。** 第三讀與 PP-OCRv6 相同的，實測 272 行中有 19 % 整行有錯（[實測](ocr-evaluation.md#第三讀只用來確認-pp-ocrv6)）；靠比分定案的沒有量測數字。
 
 ### 去識別化
 
