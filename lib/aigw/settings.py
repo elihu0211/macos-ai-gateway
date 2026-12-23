@@ -229,13 +229,26 @@ def misspelt(settings_file: Path) -> list[str]:
     return warnings
 
 
+def _sysctl(*names: str) -> list[str]:
+    return subprocess.run(["sysctl", "-n", *names], capture_output=True, text=True, check=True).stdout.splitlines()
+
+
 def performance_cores() -> int:
-    """What the automatic numbers of worker processes start from."""
+    """What the automatic numbers of worker processes start from: all cores but the efficiency cores. A chip has up to
+    two kinds: Performance and Efficiency, Super and Efficiency, or Super and Performance (M5 Pro and M5 Max)."""
     try:
-        out = subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True, check=True)
-        return int(out.stdout)
-    except (OSError, subprocess.CalledProcessError, ValueError):
+        cores = 0
+        for level in range(int(_sysctl("hw.nperflevels")[0])):
+            kind, count = _sysctl(f"hw.perflevel{level}.name", f"hw.perflevel{level}.physicalcpu")
+            cores += int(count) if kind != "Efficiency" else 0
+        return cores or os.cpu_count() or 4
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError):
         return os.cpu_count() or 4
+
+
+def memory_gb() -> int:
+    """The memory of this machine."""
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 1024**3
 
 
 def main() -> int:

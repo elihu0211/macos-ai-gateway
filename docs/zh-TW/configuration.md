@@ -47,8 +47,8 @@
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
 | `OCR_PORT` | 8001 | 服務的本機埠；閘道與去識別化服務會跟著改 |
-| `OCR_FAST_WORKERS` | 效能核心數的一半，1 到 8 | Apple Vision 與 PP-OCRv6 程序數 |
-| `OCR_DUAL_WORKERS` | 效能核心數 ÷ 4 | 雙讀程序數 |
+| `OCR_FAST_WORKERS` | 每 2 個核心一個，節能核心不算，以[記憶體](architecture.md#記憶體按峰值配)容得下為限 | Apple Vision 與 PP-OCRv6 程序數；和雙讀程序[共用核心](architecture.md#兩個行程池共用核心) |
+| `OCR_DUAL_WORKERS` | 每 4 個核心一個，其餘同上 | 雙讀程序數 |
 | `OCR_QUEUE_FAST`、`OCR_QUEUE_DUAL`、`OCR_QUEUE_FULL` | 64、32、16 | 各行程池可等待的工作數 |
 | `OCR_BATCH_LINES` | 32 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
@@ -58,7 +58,7 @@
 | `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120；開啟 `OCR_COREML` 時加倍 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | 同上，用於完整版，在 CPU 或 GPU 上執行都適用 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
-| `OCR_COREML` | `coreml.enabled`，關 | `true` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以把 `OCR_FAST_WORKERS` 減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
+| `OCR_COREML` | `coreml.enabled`，關 | `true` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以預設的程序數改以每個 6 GB 計算，不是 3 GB；自己設了 `OCR_FAST_WORKERS` 就減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，`pp-ocr` 與 `hybrid-ocr`（`text`、`markdown`、`json`）不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器。自備的檔案只需寫不同的鍵 |
@@ -70,7 +70,7 @@
 | 名稱 | 預設 | 作用 |
 | :--- | :--- | :--- |
 | `REDACT_PORT` | 8002 | 服務的本機埠；閘道會跟著改 |
-| `REDACT_WORKERS` | 效能核心數的一半，1 到 4 | 工作程序數；OCR 服務讀頁面時，每個程序都握著那一頁 |
+| `REDACT_WORKERS` | 每 2 個核心一個，節能核心不算，1 到 4 | 工作程序數；OCR 服務讀頁面時，每個程序都握著那一頁 |
 | `REDACT_QUEUE` | 32 | 可等待的工作數 |
 | `REDACT_JOB_TIMEOUT` | 900 | 卡住的程序幾秒後換掉 |
 | `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | 讀頁面的 OCR 服務 |
