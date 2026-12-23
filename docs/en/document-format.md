@@ -58,6 +58,8 @@ The response body is the object below; its fields are also given as a [JSON Sche
   "source": {"media_type": "application/pdf", "sha256": "9f2c…", "page_count": 1},
   "pages": [{
     "page": 1, "status": "ok", "width": 1654, "height": 2339, "rotation": 0,
+    "quality": {"score": 1.0, "defects": [], "text_height": 38.0, "blur": 0.0, "contrast": 0.82,
+                "brightness": 0.97, "noise": 0.004, "cut_off": 0.0},
     "text": "清運重量 230 公斤",
     "markdown": "清運重量 230 公斤",
     "lines": [{
@@ -103,12 +105,29 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | :--- | :--- |
 | `page`, `status`, `error` | Page number from 1, `ok` or `failed`, and the [error object](#errors) of a failed page |
 | `width`, `height`, `rotation` | Size in pixels of the original image; degrees counterclockwise the page was turned upright |
+| `quality` | What the page is like to read from, see [Image quality](#image-quality); `null` for a blank page, a failed page, `sikadeer-ocr`, `kv` and de-identification |
 | `text` | Plain text in [reading order](api.md#reading-order), without `⟦…⟧` marks |
 | `markdown` | Only with `task=markdown`, otherwise `null`; `/v1/ocr` through the gateway always has a value, plain text for the other tasks |
 | `lines` | Per line `id`, `text`, `confidence`, [`status`](#the-status-of-a-line), `review`, `bbox`, `polygon`, `writing`; also `chars` when `char_boxes` is asked for |
 | `blocks` | Layout regions: `id`, `type`, `bbox`, `line_ids`, and `html` for a table. Only with `task` `markdown` or `json` |
 | `fields` | Form fields: `key`, `value`, `confidence`, `bbox`, `review`. With `task` `markdown` or `json` they come from tables and "label: value" lines; with `kv` the full model finds them, without a confidence |
 | `model_versions` | See [Model versions](api.md#model-versions) |
+
+### Image quality
+
+`pages[].quality` is measured on the image as it came, with no model, and where the writing is: sharp print beside a blurred photograph is a sharp page. It tells you whether to scan or photograph a page again before you rely on what was read from it:
+
+| Field | Content |
+| :--- | :--- |
+| `score` | 0 to 1, that of the worst measure below: a sharp page that is too dark is not half good |
+| `defects` | The defects that pull the score below 0.5: `text_too_small`, `blurry`, `faint`, `dark`, `noisy`, `text_cut_off` (writing that runs out of the image) |
+| `text_height` | Median height of the lines, in pixels |
+| `blur` | How much blur widens an edge, with the line height as 1; 0 on a sharp page |
+| `contrast`, `brightness` | Contrast between writing and paper, and the level of the paper (of the writing, when it is light on a dark ground), with the whole range as 1 |
+| `noise` | Standard deviation of the noise, with the contrast as 1 |
+| `cut_off` | Share of the lines whose writing goes on to the edge of the image |
+
+A page on which no line was found is measured as a whole, and `text_height`, `blur` and `cut_off` are `null`; with nothing on the page at all, `quality` itself is `null`, and a page too dark for anything to stand out on it is `dark` with a score of 0. Score and defects are graded for the engine that read the page: `apple-vision` draws its line boxes higher, and loses more to small writing, blur and noise; with the spreading of the levels (`preprocess.full_range`) turned off, faint and dark go by the limits for a page read as it came. How the limits were set, and which defects are corrected before reading, is in [OCR evaluation](ocr-evaluation.md#image-quality). Glare is not measured.
 
 ## Rules
 
@@ -212,6 +231,7 @@ Within `document.v1` fields are only added and never change meaning; a change of
 | Flat arrays and references | Azure Document Intelligence, Amazon Textract |
 | Fixed error codes | `reason` of Google's [AIP-193](https://google.aip.dev/193), Azure's `code` |
 | A handwriting flag | Azure `isHandwritten`, Textract `TextType` |
+| A quality score and named defects for each page | `imageQualityScores` of Google Document AI |
 | Structure and Markdown together; the request format through the gateway | Mistral OCR |
 | Status per page, a second reading, weight hashes, no personal data in answers | This project today |
 

@@ -58,6 +58,8 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
   "source": {"media_type": "application/pdf", "sha256": "9f2c…", "page_count": 1},
   "pages": [{
     "page": 1, "status": "ok", "width": 1654, "height": 2339, "rotation": 0,
+    "quality": {"score": 1.0, "defects": [], "text_height": 38.0, "blur": 0.0, "contrast": 0.82,
+                "brightness": 0.97, "noise": 0.004, "cut_off": 0.0},
     "text": "清運重量 230 公斤",
     "markdown": "清運重量 230 公斤",
     "lines": [{
@@ -103,12 +105,29 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | :--- | :--- |
 | `page`、`status`、`error` | 頁碼（從 1 起算）、`ok` 或 `failed`、失敗時的[錯誤物件](#錯誤) |
 | `width`、`height`、`rotation` | 原圖像素大小；整頁轉正時逆時針轉的度數 |
+| `quality` | 這一頁好不好讀，見[影像品質](#影像品質)；空白頁、失敗的頁、`sikadeer-ocr`、`kv` 與去識別化是 `null` |
 | `text` | 依[閱讀順序](api.md#閱讀順序)的純文字，不含 `⟦…⟧` 標記 |
 | `markdown` | `task=markdown` 時才有，否則 `null`；經閘道的 `/v1/ocr` 一定有值，其他 `task` 是純文字 |
 | `lines` | 每行的 `id`、`text`、`confidence`、[`status`](#行的-status)、`review`、`bbox`、`polygon`、`writing`；要求 `char_boxes` 時另有 `chars` |
 | `blocks` | 版面區塊：`id`、`type`、`bbox`、`line_ids`，表格另有 `html`。`task` 是 `markdown` 或 `json` 時才有 |
 | `fields` | 表單欄位：`key`、`value`、`confidence`、`bbox`、`review`。`task` 是 `markdown`、`json` 時由表格與「標籤：內容」的行組成，`kv` 時由完整模型找，沒有信心值 |
 | `model_versions` | 見[模型版本](api.md#模型版本) |
+
+### 影像品質
+
+`pages[].quality` 是對原圖量的，不用模型；量的是有字的地方，所以清楚的文字旁邊有一張模糊的照片，仍算清楚的一頁。用途是在採用結果前先知道這一頁該不該重掃或重拍：
+
+| 欄位 | 內容 |
+| :--- | :--- |
+| `score` | 0 到 1，取下面各項中最差的一項：清楚但太暗的頁不算半好 |
+| `defects` | 把分數拉到 0.5 以下的缺陷：`text_too_small`（字太小）、`blurry`（模糊）、`faint`（字太淡）、`dark`（太暗）、`noisy`（雜訊）、`text_cut_off`（字被影像邊緣切掉） |
+| `text_height` | 行高的中位數，像素 |
+| `blur` | 邊緣被模糊拉寬的量，以行高為 1；清楚的頁是 0 |
+| `contrast`、`brightness` | 字與紙的對比、紙的亮度（深底淺字時是字的亮度），整個色階為 1 |
+| `noise` | 雜訊的標準差，以對比為 1 |
+| `cut_off` | 字一路寫到影像邊緣的行所占的比例 |
+
+沒有找到任何一行的頁面改量整頁，`text_height`、`blur`、`cut_off` 是 `null`；頁面上什麼都沒有時整個 `quality` 是 `null`，暗到什麼都分不出來的頁面則是 `dark`、0 分。分數與缺陷依讀這一頁的引擎評等：`apple-vision` 的行框比較高，也比較怕小字、模糊與雜訊；色階拉滿（`preprocess.full_range`）關掉時，太淡與太暗改用頁面照原樣讀的門檻。各項的門檻怎麼定、哪些缺陷讀之前會先修正，見 [OCR 實測](ocr-evaluation.md#影像品質)。反光沒有量。
 
 ## 規則
 
@@ -212,6 +231,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | 平放的陣列與參照 | Azure Document Intelligence、Amazon Textract |
 | 固定的錯誤代碼 | Google [AIP-193](https://google.aip.dev/193) 的 `reason`、Azure 的 `code` |
 | 手寫旗標 | Azure 的 `isHandwritten`、Textract 的 `TextType` |
+| 每頁的品質分數與缺陷名稱 | Google Document AI 的 `imageQualityScores` |
 | 結構和 Markdown 並給；經閘道時的請求格式 | Mistral OCR |
 | 逐頁狀態、第二讀法、權重雜湊、不回個資 | 本專案現有設計 |
 

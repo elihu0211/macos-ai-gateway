@@ -69,7 +69,7 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=pp-ocr -F file=@scan.pdf -F pages=0-2 -F 'extra_body={"task": "json", "dpi": 300}'
 ```
 
-一次最多 `OCR_SYNC_MAX_PAGES`（[5](configuration.md#settingsenv)）頁，超過回 413：用 `pages` 分批，或整份交給[文件 API](documents-api.md)。請求上限 32 MB，以 base64 後的大小計，所以上傳的檔案約在 24 MB 以內。
+一次最多 `OCR_SYNC_MAX_PAGES`（[5](configuration.md#settingsenv)）頁，超過回 413：用 `pages` 分批，或整份交給[文件 API](documents-api.md)。同一個請求的各頁同時讀，最多同時讀的頁數等於讀它的那組程序數，回應仍依頁碼排；每一頁各自排隊，有一頁排不進去或讀不出來，整個請求就回那個錯誤。請求上限 32 MB，以 base64 後的大小計，所以上傳的檔案約在 24 MB 以內。
 
 ### 回什麼
 
@@ -244,7 +244,7 @@ for page in reply.pages:
 | `response_format` | `{"type": "json_object"}` | `content` 改為 JSON 字串，見下 |
 | `stream` | 不支援 | `true` 回 400 |
 
-影像格式為 PNG、JPEG、TIFF、WebP、BMP，其他格式（含 HEIC）回 400；會先依 EXIF 轉正。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
+影像格式為 PNG、JPEG、TIFF、WebP、BMP，其他格式（含 HEIC）回 400；會先依 EXIF 轉正。透明的部分鋪上白底，內容是淺色字時鋪黑底；16 位元與浮點的灰階降到 8 位元；CMYK、調色盤、1 位元照常轉換。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
 
 ### 回應
 
@@ -290,7 +290,8 @@ for page in reply.pages:
 | `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
 | `review`、`escalated` | 仍需覆核的行數、送解碼器的行數 | `hybrid-ocr`；`pp-ocr` 只有 `review` |
 | `decoder` | 爭議行怎麼處理：`used`、`not-needed`（沒有要送第三讀的行）、`off`、`absent`、`busy`（完整版佇列滿，爭議行保留標記）、`failed` | `hybrid-ocr` |
-| `skew_degrees`、`rotation` | 前處理校正的傾斜角度；整頁轉正時逆時針轉了幾度（0、90、180、270）；`kv` 的 `bbox` 相對於轉正後的頁面 | `rotation`：`apple-vision` 以外全部 |
+| `skew_degrees`、`rotation` | 前處理校正的傾斜角度（斜放的頁面依找到的行轉正，最多 45 度）；整頁轉正時逆時針轉了幾度（0、90、180、270）；`kv` 的 `bbox` 相對於轉正後的頁面 | `rotation`：`apple-vision` 以外全部 |
+| `quality` | 這一頁好不好讀：`score`、`defects` 與各項量測，欄位見[影像品質](document-format.md#影像品質)；空白頁是 `null` | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
 | `regions` | 版面區塊，依閱讀順序：`type`（`doc_title`、`paragraph_title`、`text`、`table`、`seal`、`image`，便利貼是 `note` 等）、`bbox`、`text`，表格另有 `html` | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
 | `fields` | 表單欄位：`key`、`value`、`confidence`、`bbox`、`review`，規則見[取回表單欄位](#取回表單欄位) | `pp-ocr`、`hybrid-ocr` 的 `markdown`、`json` |
 | `stop`、`status` | `eos` 正常，`cap`、`loop` 代表被中止；`repaired` 代表拿掉了不完整的欄位，`invalid` 代表結構化輸出不符 schema | `sikadeer-ocr` 與 `kv` |

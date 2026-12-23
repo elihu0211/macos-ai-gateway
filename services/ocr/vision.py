@@ -11,12 +11,13 @@ import platform
 
 from typing import Any
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 from aigw.images import FORMATS, NAMES
 from aigw.queueing import Rejected
 from aigw.settings import Ocr, load
 from pipeline.layout import reading_order
+from pipeline.pixels import to_rgb
 
 # PyObjC has no types: its modules are `Any`, and everything that comes out of them is checked where it is used
 objc: Any = importlib.import_module("objc")
@@ -31,15 +32,19 @@ SRGB = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
 
 
 @contextlib.contextmanager
-def open_image(url: str):
-    """Only data URIs: the service never fetches remote addresses. Yields the image before decoding."""
-    head, _, payload = url.partition(",")
-    if not (head.startswith("data:") and head.endswith(";base64")):
-        raise Rejected(400, "image_url must be an inline data:...;base64, URI")
-    try:
-        raw = base64.b64decode(payload, validate=True)
-    except ValueError as error:  # binascii.Error is one; text that is not ASCII raises another
-        raise Rejected(400, f"cannot decode image: {error}") from error
+def open_image(source: str | bytes):
+    """The bytes of an image file, or a data URI with them: the service never fetches remote addresses. Yields the
+    image before decoding."""
+    if isinstance(source, str):
+        head, _, payload = source.partition(",")
+        if not (head.startswith("data:") and head.endswith(";base64")):
+            raise Rejected(400, "image_url must be an inline data:...;base64, URI")
+        try:
+            raw = base64.b64decode(payload, validate=True)
+        except ValueError as error:  # binascii.Error is one; text that is not ASCII raises another
+            raise Rejected(400, f"cannot decode image: {error}") from error
+    else:
+        raw = source
     try:
         image = Image.open(io.BytesIO(raw), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
@@ -51,9 +56,9 @@ def open_image(url: str):
         raise Rejected(400, f"cannot decode image: {error}") from error
 
 
-def decode_image(url: str) -> Image.Image:
-    with open_image(url) as image:
-        return ImageOps.exif_transpose(image).convert("RGB")
+def decode_image(source: str | bytes) -> Image.Image:
+    with open_image(source) as image:
+        return to_rgb(image)
 
 
 def bind_to_cpu(request):

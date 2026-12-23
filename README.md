@@ -47,7 +47,7 @@
 
 | Service | Models | What it does | More |
 | :--- | :--- | :--- | :--- |
-| OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting; returns ruled tables as Markdown and turns sideways pages upright | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
+| OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting; returns ruled tables as Markdown, turns sideways pages upright and reports the image quality of each page | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
 | Redact | `redact` | Erases personal data from an image or a PDF, in black or as blank paper: Taiwan ID, resident certificate, passport, health card, phone, e-mail, card, address and labelled values in the text, form cells included; seals, pictures, faces and barcodes besides. Returns the new image and where it erased, never what it said | [De-identification API](docs/en/redact-api.md) |
 
 Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).

@@ -334,6 +334,7 @@ components:
             - width
             - height
             - rotation
+            - quality
             - text
             - markdown
             - lines
@@ -359,6 +360,52 @@ components:
                 - type: 'null'
               rotation:
                 type: integer
+              quality:
+                anyOf:
+                - type: object
+                  required:
+                  - score
+                  - defects
+                  - text_height
+                  - blur
+                  - contrast
+                  - brightness
+                  - noise
+                  - cut_off
+                  properties:
+                    score:
+                      type: number
+                      minimum: 0
+                      maximum: 1
+                    defects:
+                      type: array
+                      items:
+                        enum:
+                        - text_too_small
+                        - blurry
+                        - faint
+                        - dark
+                        - noisy
+                        - text_cut_off
+                    text_height:
+                      anyOf:
+                      - type: number
+                      - type: 'null'
+                    blur:
+                      anyOf:
+                      - type: number
+                      - type: 'null'
+                    contrast:
+                      type: number
+                    brightness:
+                      type: number
+                    noise:
+                      type: number
+                    cut_off:
+                      anyOf:
+                      - type: number
+                      - type: 'null'
+                - type: 'null'
               text:
                 anyOf:
                 - type: string

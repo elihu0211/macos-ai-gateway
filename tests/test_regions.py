@@ -234,7 +234,7 @@ class Sideways(unittest.TestCase):
 
         for name, value in (("orientation", None), ("detector", lambda image: polygons),
                             ("reader_a", SimpleNamespace(read=read)), ("versions", dict),
-                            ("config", SimpleNamespace(preprocess=None))):
+                            ("config", SimpleNamespace(preprocess=SimpleNamespace(enlarge_below=0, deskew=False)))):
             setattr(engine, name, value)
         return engine
 

@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 
 import numpy as np
 
@@ -18,11 +19,11 @@ from pipeline import stamps
 from pipeline.arbiter import (REVIEW, Arbitrator, apply_third_readings, covered, finalise, for_decoder,
                               load_common_characters)
 from pipeline.chars import attach
-from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical
+from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical, reduction
 from pipeline.direction import set_right
 from pipeline.layout import page_order
 from pipeline.orientation import Orientation
-from pipeline.preprocessor import PreparedPage, prepare
+from pipeline.preprocessor import PreparedPage, closer, line_height, prepare, straighter
 from pipeline.regions import Regions
 from pipeline.reread import reread
 from recognizers.base import LineRead, ReadOptions
@@ -34,6 +35,8 @@ UPWARD, UPWARD_LEAD, UPWARD_PIECE = 0.75, 0.25, 10
 
 # crops -> the decoder's text for each, "" where it has none
 ThirdReader = Callable[[list[np.ndarray]], list[str]]
+# a page, or a part of one -> the lines found on it
+Detect = Callable[[np.ndarray], list[np.ndarray]]
 
 
 @dataclass
@@ -108,17 +111,36 @@ class DualReadEngine:
             found["orientation"] = self.orientation.version
         return found
 
+    def prepared(self, image: np.ndarray, turn: int) -> tuple[PreparedPage, Regions, Detect, list[np.ndarray]]:
+        """The page as it is read, the sheets and notes that lie on it, how lines are looked for on it, and the lines
+        that were found.
+
+        The lines tell what the page still lacks: where they run aslant, it is prepared again turned by that; where
+        the detector saw them too small to be read well, it is to look closer, and a page it already saw in full is
+        enlarged. Only such a page is looked at a second time."""
+        options = self.config.preprocess
+        page = prepare(image, options, turn)
+        regions, detector = Regions.of(page.image), self.detector
+        lines = regions.detect(page.image, detector)
+        if options.enlarge_below or options.deskew:
+            seen = reduction(page.image.shape, self.config.detector.max_side)
+            larger, look = closer(line_height(lines), seen, max(page.image.shape[:2]), options)
+            angle = straighter(lines, page.angle, options)
+            if larger > 1 or angle is not None:
+                page = prepare(image, options, turn, larger, angle)
+                regions = Regions.of(page.image)
+            if look is not None:
+                detector = partial(self.detector, look=look)
+            if larger > 1 or angle is not None or look is not None:
+                lines = regions.detect(page.image, detector)
+        return page, regions, partial(regions.detect, detector=detector), lines
+
     def segment(self, image: np.ndarray) -> Segmented:
         """RGB page -> straightened line crops; boxes with nothing written in them are dropped. The lines under a
         stamp are cut from the page without its ink, and a line that lies on its side is turned upright here."""
         turn = self.orientation.page_turn(image) if self.orientation else 0
-        page = prepare(image, self.config.preprocess, turn)
-        regions = Regions.of(page.image)
-
-        def detect(pixels: np.ndarray) -> list[np.ndarray]:
-            return regions.detect(pixels, self.detector)
-
-        lifted, *found = stamps.separate(page.image, detect(page.image), detect)
+        page, regions, detect, lines = self.prepared(image, turn)
+        lifted, *found = stamps.separate(page.image, lines, detect)
         segmented = Segmented(page, turn, regions, (page.image, regions.lowest(page.image)), (lifted, regions.lowest(lifted)))
         for polygon, part in zip(*found):
             segmented.add(polygon, part)

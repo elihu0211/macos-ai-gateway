@@ -14,7 +14,6 @@ The documents API (documents/) reads whole files in the background through the s
 wait for a free place instead of being rejected, so they never push a caller out of a queue.
 """
 import asyncio
-import base64
 import json
 import os
 import tempfile
@@ -26,7 +25,7 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 from pydantic_core import PydanticCustomError
 
@@ -180,7 +179,8 @@ async def run_hybrid(url, options, request):
             decoder = "busy"
         except WorkerFailed:
             decoder = "failed"
-    return size, settled(result, readings, decoder, options.banned)
+    # off the event loop: with character boxes a dense page takes tens of milliseconds to settle
+    return size, await asyncio.to_thread(settled, result, readings, decoder, options.banned)
 
 
 def structured(model, task):
@@ -192,6 +192,13 @@ def structured(model, task):
 def needs_full(model, task):
     """The whole SikaDeer-OCR reads the page itself."""
     return model == "sikadeer-ocr" or task != "text" and not structured(model, task)
+
+
+def first_pool(model, task):
+    """The pool a page goes to first."""
+    if needs_full(model, task):
+        return "full"
+    return "dual" if model == "hybrid-ocr" else "fast"
 
 
 def unavailable(model, task):
@@ -237,7 +244,7 @@ class PoolReader:
             if decoder is None:
                 # a failed decoder raises, and the scheduler reads the page again
                 readings, decoder = await self.run("full", jobs.read_disputed, crops, batch=True), "used"
-            result = settled(result, readings, decoder)
+            result = await asyncio.to_thread(settled, result, readings, decoder)
         if job["task"] != "text" and job["lane"] != "full":
             result = await self.run("fast", jobs.describe, (source, result, job["task"]))
         if "status" in result:  # of the structured output; "status" of a page means something else
@@ -368,15 +375,42 @@ async def read_request[Body: BaseModel](request: Request, place: Place, kind: ty
         raise invalid_fields(error) from error
 
 
+async def read_pages(body: ChatRequest, sources: list, request: Request,
+                     stamp_fields: Sequence[str] = ()) -> list[dict]:
+    """The pages of one request, as many at a time as the pool that reads them has processes, so that a file of
+    several pages takes about as long as one page while the service is not busy. Each page takes its place in the
+    lane like a request of its own. When one cannot be read the others are given up: nothing of them would be sent."""
+    at_once = asyncio.Semaphore(WORKERS[first_pool(model_of(body), body.task)])
+
+    def give_up() -> None:
+        for page in reading:
+            if page is not asyncio.current_task():
+                page.cancel()  # one that is waiting leaves the queue; one that is done does not mind
+
+    async def read(source) -> dict:
+        async with at_once:
+            try:
+                return await read_one(body, source, request, stamp_fields)
+            except BaseException:
+                give_up()  # before the place is free: the next page is not to begin
+                raise
+
+    reading = [asyncio.ensure_future(read(source)) for source in sources]
+    try:
+        return await asyncio.gather(*reading)
+    finally:
+        give_up()  # the caller has gone
+        await asyncio.gather(*reading, return_exceptions=True)
+
+
 async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
                     request: Request) -> tuple[list[dict], list[int], int]:
     """The pages asked for, read as the chat endpoint reads an image -> (results, their numbers, pages in the file)"""
     wanted = body.page_numbers()
     if kind not in ("application/pdf", "image/tiff"):
-        # not written to disk, like an image of the chat endpoint
+        # not written to disk, like an image of the chat endpoint, and handed on as the bytes it came in
         numbers = select_pages(wanted, 1)
-        source = f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
-        return [await read_one(chat, source, request, body.stamp_fields)], numbers, 1
+        return [await read_one(chat, data, request, body.stamp_fields)], numbers, 1
     # pages are rendered by the workers, from a file only this user can read, gone when the request ends
     with tempfile.NamedTemporaryFile(suffix=".upload") as file:
         await asyncio.to_thread(file.write, data)
@@ -386,9 +420,8 @@ async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
         if len(numbers) > settings.ocr_sync_max_pages:
             raise HTTPException(413, f"{len(numbers)} pages; this endpoint reads up to {settings.ocr_sync_max_pages}, "
                                      "choose some with `pages` or send the file to /v1/documents")
-        results = [await read_one(chat, PageRef(file.name, kind, number, body.dpi), request, body.stamp_fields)
-                   for number in numbers]
-        return results, numbers, count
+        pages = [PageRef(file.name, kind, number, body.dpi) for number in numbers]
+        return await read_pages(chat, pages, request, body.stamp_fields), numbers, count
 
 
 @asynccontextmanager
@@ -432,6 +465,13 @@ app = FastAPI(title="ocr-service", version="1.0.0", lifespan=lifespan)
 app.add_middleware(documents_api.GuardUpload, limit=MAX_DOCUMENT + 64 * 1024)
 app.add_middleware(documents_api.DocumentsRouteOnly)
 app.include_router(documents_api.router)
+
+
+def as_json(content) -> bytes:
+    """What JSONResponse would send. FastAPI goes over every value of an answer it is handed as a dict, on the event
+    loop: 30 ms for five pages with their character boxes, in which no other request is served. So a large answer is
+    written here, in the thread that built it."""
+    return json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
 def error_response(status, message, headers=None):
@@ -526,10 +566,12 @@ async def ocr_document(request: Request):
             raise HTTPException(400, "stamp_fields works with pp-ocr and hybrid-ocr on the markdown and json tasks")
         ignored = mistral.without_effect(body.model_extra or {}) if body.document else []
         results, numbers, count = await ocr_pages(body, chat, data, kind, request)
-        out = await asyncio.to_thread(document.ocr, results, kind, data, chat.task, numbers, count, body.stamp_fields)
-        if not body.document:
-            return out
-        return await asyncio.to_thread(mistral.answer, out, body.dpi, len(data), ignored, annotation)
+
+        def answered() -> bytes:
+            out = document.ocr(results, kind, data, chat.task, numbers, count, body.stamp_fields)
+            return as_json(mistral.answer(out, body.dpi, len(data), ignored, annotation) if body.document else out)
+
+        return Response(await asyncio.to_thread(answered), media_type="application/json")
 
 
 def model_of(body: ChatRequest) -> str:
@@ -540,7 +582,8 @@ def model_of(body: ChatRequest) -> str:
 
 
 async def read_one(body: ChatRequest, source, request: Request, stamp_fields: Sequence[str] = ()) -> dict:
-    """One page, given as a data URI or a PageRef, read with the engine and task the caller asked for."""
+    """One page, given as the bytes of an image, a data URI or a PageRef, read with the engine and task the caller
+    asked for."""
     name = model_of(body)
     started = time.perf_counter()
     layout = structured(name, body.task)
@@ -582,7 +625,7 @@ async def answer(body: ChatRequest, request: Request):
     name = result["engine"]
 
     wants_json = body.response_format and body.response_format.type == "json_object"
-    content = json.dumps(result, ensure_ascii=False) if wants_json else result["text"]
+    content = await asyncio.to_thread(json.dumps, result, ensure_ascii=False) if wants_json else result["text"]
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
         "object": "chat.completion",

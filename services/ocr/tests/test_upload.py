@@ -4,6 +4,7 @@ rendered.
 
     uv run --project services/ocr python -m unittest discover -s services/ocr/tests
 """
+import asyncio
 import base64
 import io
 import json
@@ -17,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src"), str(ROOT / "services" / "ocr")]
 
 from fastapi import HTTPException, Request  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import jobs  # noqa: E402
@@ -57,7 +59,8 @@ async def post(body: bytes, content_type: str) -> dict:
         return {"type": "http.request", "body": body, "more_body": False}
 
     headers = [(b"content-type", content_type.encode()), (b"content-length", str(len(body)).encode())]
-    return await worker.ocr_document(Request({"type": "http", "method": "POST", "headers": headers}, receive))
+    answer = await worker.ocr_document(Request({"type": "http", "method": "POST", "headers": headers}, receive))
+    return json.loads(bytes(answer.body))
 
 
 class Served(unittest.IsolatedAsyncioTestCase):
@@ -160,6 +163,80 @@ class Upload(Served):
                 await post(*multipart(file_of("PNG"), pages=longest + ",1"))
             select.assert_not_called()
             convert.assert_not_called()
+
+
+class PagesAtOnce(Served):
+    """The pages of one file are read side by side, as many as the pool has processes."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(worker.WORKERS, {"fast": 2})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_as_many_pages_at_a_time_as_there_are_processes_and_the_answer_in_page_order(self):
+        under_way, most, order = 0, 0, []
+
+        async def read_one(body, source, request, stamp_fields=()):
+            nonlocal under_way, most
+            under_way += 1
+            most = max(most, under_way)
+            await asyncio.sleep(0.02 * (6 - source.number))  # the later a page, the sooner it is done
+            under_way -= 1
+            order.append(source.number)
+            line = {"text": str(source.number), "confidence": 1.0, "bbox": [0, 0, 10, 10]}
+            return {"width": 9, "height": 9, "engine": "pp-ocr", "text": line["text"], "lines": [line]}
+
+        with mock.patch.object(worker, "read_one", read_one):
+            out = await post(*multipart(file_of("PDF", 5)))
+        self.assertEqual(most, 2)
+        self.assertNotEqual(order, sorted(order))
+        self.assertEqual([(page["page"], page["text"]) for page in out["pages"]], [(n, str(n)) for n in range(1, 6)])
+
+    async def test_a_page_that_cannot_be_read_ends_the_others(self):
+        started, given_up = [], []
+
+        async def read_one(body, source, request, stamp_fields=()):
+            started.append(source.number)
+            if source.number == 2:
+                raise HTTPException(429, "queue full")
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                given_up.append(source.number)
+                raise
+
+        with mock.patch.object(worker, "read_one", read_one), self.assertRaises(HTTPException) as raised:
+            await post(*multipart(file_of("PDF", 4)))
+        self.assertEqual(raised.exception.status_code, 429)
+        self.assertEqual((started, given_up), ([1, 2], [1]))  # pages 3 and 4 never took a place in the queue
+
+    async def test_every_page_is_asked_for_the_places_to_be_stamped(self):
+        asked = []
+
+        async def read_one(body, source, request, stamp_fields=()):
+            asked.append((source.number, list(stamp_fields)))
+            return {"width": 9, "height": 9, "engine": "pp-ocr", "text": "", "lines": [], "stamps": [], "stamp_places": []}
+
+        with mock.patch.object(worker, "read_one", read_one):
+            out = await post(*multipart(file_of("PDF", 2), stamp_fields="公司章"))
+        self.assertEqual(sorted(asked), [(1, ["公司章"]), (2, ["公司章"])])
+        self.assertEqual([found["field"] for found in out["stamp_checks"]], ["公司章"])  # one for the file
+
+    async def test_an_image_is_handed_on_as_the_bytes_it_came_in(self):
+        data, read = file_of("PNG"), {"width": 9, "height": 9, "engine": "pp-ocr", "text": "", "lines": []}
+        with mock.patch.object(worker, "read_one", mock.AsyncMock(return_value=read)) as reading:
+            await post(*multipart(data))
+        self.assertEqual(reading.call_args.args[1], data)  # and not as text that has to be decoded again
+
+    def test_the_answer_is_written_as_fastapi_would_write_it(self):
+        read = {"width": 100, "height": 50, "text": "甲\n\"乙\"", "engine": "pp-ocr", "seconds": 0.125,
+                "lines": [{"text": "甲", "confidence": 0.5, "bbox": [0, 0.25, 10, 1e-7],
+                           "chars": [{"text": "甲", "bbox": [0, 0, 10, 10], "confidence": 1.0}]}]}
+        out = document.ocr([read], "image/png", b"x", "text")
+        self.assertEqual(worker.as_json(out), JSONResponse(out).body)
+        with self.assertRaises(ValueError):
+            worker.as_json({"confidence": float("nan")})  # not JSON: better no answer than one no client can read
 
 
 class MistralFormat(Served):

@@ -183,6 +183,117 @@ Whole pages drawn with real sentences, the space between characters and between 
 - **Time**: finding the direction takes about 1% of the time of a page. Where a page is looked at again, detection takes about 1.5 times (one more look) to 1.9 times (two more) as long; lines that are read again come on top.
 - **Not solved**: with fewer than 8 Chinese characters in a paragraph, or without words (numbers, codes, other languages), there is nothing to go by and the detection model's direction stands. On photos with distorted characters or bent lines some paragraphs stay tangled.
 
+## Image quality
+
+The [`quality`](document-format.md#image-quality) of each page is measured on the image as it came, with no model. Of the eight defects Google Document AI names, six are measured: text too small, blurry, faint, dark, noisy, and text cut off by the edge of the image; glare and a document cut off as a whole are not. A page that is faint or dark is corrected before it is read; `pp-ocr` and `hybrid-ocr` also look closer at, or enlarge, a page whose writing is too small, and set a page that lies aslant straight by the lines found on it; the rest is only reported.
+
+Corrections and limits come from one set of measurements (2026-12-23): nine clean pages of horizontal print from the Traditional Chinese part of MDPBench (8,970 characters), made worse one way at a time; error rates are over the nine pages together. Clean, `pp-ocr` gets 600 characters wrong (6.7%), 290 of which are characters it read that the ground truth does not have (171 of them on one page); a little degradation finds fewer lines (36 a page on average instead of 39) and brings the error rate down to about 4.5%, so for `pp-ocr` anything between 4% and 7% is no difference. `apple-vision` has 6.1% on the clean pages.
+
+**Faint or dark** (`preprocess.full_range`, on by default): a page whose darkest and lightest level are less than 35% of the range apart has its levels spread over the whole range before it is read. Each cell is "faded scan / photo with too little light": the first fades the writing towards the paper, the second darkens the whole page, both with a little noise and stored as JPEG. 100% means that no line was found, and — that it was not measured.
+
+| Contrast between writing and paper (range = 1) | `pp-ocr` uncorrected | `pp-ocr` shipped | `apple-vision` uncorrected | `apple-vision` shipped |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.30 | 4.7 / 4.5% | 6.2 / 6.1% | — | 6.2 / 6.2% |
+| 0.20 | 11.4 / 11.4% | **6.2 / 5.9%** | 6.1 / 6.0% | 6.3 / 6.2% |
+| 0.15 | 46.7 / 100% | **5.7 / 5.4%** | — | 6.2 / 6.4% |
+| 0.12 | 100 / 100% | **4.9 / 4.7%** | 5.8 / 5.7% | 6.2 / 6.4% |
+| 0.07 | — | 4.3 / 4.9% | 34.1 / 16.0% | **6.6 / 7.0%** |
+| 0.05 | — | 5.5 / 9.6% | 46.7 / 34.9% | **7.3 / 7.6%** |
+| 0.035 | — | 12.5 / 100% | 68.5 / 55.1% | 12.1 / 55.1% |
+| 0.025 | — | 66.5 / 100% | — | 66.0 / 69.5% |
+
+- **`pp-ocr` needs the correction from a contrast of 0.2 down**, and at 0.12 its detector finds no line at all; with the levels spread it reads about as well as a clean page down to 0.07. Apple Vision manages by itself down to 0.12 and needs it just the same below.
+- **The 0.30 row does not get worse**: spread out, the page reads like the clean one (6.7%), with the characters the ground truth leaves out found again.
+- **Where it ends**: on the dark page of contrast 0.05 the noise is spread out too, and `pp-ocr` finds 82 lines a page on average where a clean page has 39, the rest being noise, with 9.6% of the characters wrong. A page whose levels differ by no more than its noise is left alone (an empty sheet, spread out, would show its noise as writing), so the dark page of contrast 0.035 stays as it is, is not read, and is reported as `dark` with a score of 0; of the faded pages of contrast 0.025, six are taken for empty sheets and have `quality: null`.
+
+**Text too small** (`preprocess.enlarge_below: 12`, `enlarge_to: 20`; `pp-ocr` and `hybrid-ocr` only): when the detector sees the median line lower than 12 pixels, it looks again so that it sees the lines about 20 pixels high, at most 3 times closer. Of a page with a side over 2,048 pixels the detector sees a reduced copy, so that page is first reduced less (next paragraph); only a page it already saw in full is enlarged, then detected and read again, up to `preprocess.max_side` (4,000 pixels). Boxes are given in the pixels of the original. Line height is `quality.text_height`: around the same writing, Apple Vision draws its boxes about 1.4 times as high as the detector.
+
+| Page reduced to | `pp-ocr` line height | Not enlarged | Enlarged (shipped) | `apple-vision` line height | `apple-vision` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100% | 36 | 6.7% | 6.7% | 51 | 6.1% |
+| 50% | 19 | 5.8% | 5.8% | 27 | 6.2% |
+| 40% | 14 | 5.5% | 5.5% | 21 | 7.4% |
+| 33% | 12 | 5.7% | 5.6% | 19 | 9.2% |
+| 27% | 11 | 9.4% | **5.9%** | 15 | 13.7% |
+| 22% | 10 | 19.2% | **9.7%** | 13 | 38.1% |
+| 18% | 8 | 41.3% | **20.3%** | 11 | 46.4% |
+| 15% | 7 | 59.3% | 36.2% | 10 | 86.8% |
+
+- **What it costs**: such a page is detected once more, 0.7 to 0.9 s a page (2.4 s where it took 1.6 s, for one). A page with lines of 12 pixels and more is not affected: the lines found at the first look are the ones that are read, and it is not looked at twice.
+- **Three times larger is no better than twice** (6.1% both for lines of 11 pixels, 10.1% against 10.2% for lines of 10, measured with the page enlarged before the pipeline), so the target is 20 pixels.
+- **Pages that enlarging cannot save are only reported as `text_too_small`**: lines of 8 pixels and less still come out a fifth wrong and more when enlarged, and have to be scanned again.
+- **Apple Vision is given no enlargement**: read from a page enlarged twice, the pages reduced to 22% and 18% went from 38.1 and 46.4% to 21.9 and 39.8%, which is still of no use, and the pages that can be read gained one point (33%: 9.2 → 8.2%, 27%: 13.7 → 12.6%), which is not worth reading every such page twice.
+
+**Small writing on a large page**: the detector takes 2,048 pixels a side at once, and a larger page is reduced for it, the writing with it; on a long screenshot, a long receipt or a screenshot of a high-resolution screen, writing that could be read is then not found. Where the lines come out lower than 12 pixels, such a page is now looked at in pieces: none larger than 2,048 pixels, neighbours sharing 128 pixels and each kept up to the middle of what it shares, joined into one probability map of the page on which lines are found as ever, so it takes no more memory than any other page. Measured on the pages reduced to 33% and 50% above, set one under the other into a long page:
+
+| Page (pixels) | Line height | As the detector saw it reduced | Before | Shipped |
+| ---: | ---: | ---: | ---: | ---: |
+| 741 × 1,021 (1 page) | 12 | 12 | 5.6% | 5.6% |
+| 741 × 3,063 (3 pages) | 13 | 9 | 11.3% | **5.0%** |
+| 741 × 4,084 (4 pages) | 13 | 7 | 26.2% | **6.2%** |
+| 606 × 2,508 (reduced to 27%, 3 pages) | 11 | 9 | 13.5% | **6.1%** |
+| 1,122 × 4,644 (reduced to 50%, 3 pages) | 19 | 8 | 10.2% | **4.9%** |
+| 1,122 × 6,192 (reduced to 50%, 4 pages) | 19 | 6 | 28.6% | **5.9%** |
+
+- **As good as looking at the whole page at once**: with the detector's limit simply raised to 4,096 pixels the same six pages give 5.6, 5.3, 6.1, 6.1, 4.9 and 5.9%, but a page of 4,096 × 2,971 pixels then takes 6.4 GB (1.7 GB at 2,048 × 1,486) and 8.4 s a look.
+- **Pieces only where they are needed**: the same image looked at whole and in pieces does not give the same probability map, however far from a cut (the model goes by more than the pixels nearby). Pages of ordinary size forced into pieces of 1,024 pixels go from 6.7% to 6.8% for the nine pages of horizontal print, and from 21.7 and 26.4% to 22.7 and 27.5% for the vertical pages and their photos; joining the pieces by the larger value or by a ramp across what they share was no better. So a page whose writing is large enough is reduced and looked at whole, as before.
+- **Real pages do not need it**: 35 of the 152 MDPBench images have a side over 2,048 pixels, and the lowest lines the detector sees on any of them are 16 pixels; with the limit raised to 4,096 pixels the error rate over all of them is 39.96% against 39.94%, at 5.8 s a page instead of 3.8 s.
+- **What it costs**: such a page is detected once more, and that time in full: for the pages of 741 × 4,084 and 1,122 × 4,644 pixels the reduced look takes 1.0 to 1.5 s of CPU time and the look in pieces 4 to 8 s, about what one look at an A4 page takes; more lines are found, and reading them takes longer too. On the largest kind of page (3,705 × 4,084 pixels, 20 copies of the pages reduced to 33% side by side, about 20,280 characters) 543 lines were found and 15,912 characters read before, with a peak of 1.8 GB for the process; now 692 lines are found and 20,707 characters read, with a peak of 2.2 GB.
+- **What is left**: a page is reduced to 4,000 pixels a side before it enters the pipeline, so on a screenshot longer than that the writing still shrinks; and a page on which the first look finds no line at all is not looked at again.
+
+**A page that lies aslant** (`preprocess.deskew`; `pp-ocr` and `hybrid-ocr` only): every line is straightened by itself before it is read, so the writing of a slanted page is read, but its line boxes overlap and the reading order comes out wrong. The skew used to be estimated from the ink of the whole page alone, up to 10 degrees; now the lines found are looked at too: where a page has at least 3 lines and their median, each counting for as much as it is long, still runs 3 degrees or more off, the page is turned by that angle (anything up to 45 degrees either way) and detected again. The 114 photographs of MDPBench by what was left of their slant after the old correction; the numbers are percentage points of errors more than the scan of the same page has (median):
+
+| Slant left | Photos | Before | Shipped |
+| ---: | ---: | ---: | ---: |
+| under 1° | 70 | +0.9 | +0.9 |
+| 1° to 2° | 19 | 0.0 | 0.0 |
+| 2° to 3° | 7 | +3.6 | +3.6 |
+| 3° to 5° | 6 | +4.8 | +4.0 |
+| 5° to 10° | 3 | +18.2 | +5.8 |
+| 10° to 20° | 3 | +36.8 | +49.5 |
+| 20° and more | 6 | +25.6 | **+1.2** |
+
+- **The 18 pages that are turned** (photographs all, 12,108 characters) go from 6,131 characters wrong to 5,168 (50.6 → 42.7%): 12 get better and 6 worse, 3 of those by 0.3 to 1.3 points, 2 by 2.6 and 8.7 (the latter a slide of fractions, where the pieces of the formulas come in another order) and 1 from 34.9% to 89.9% (see the next point). The photographs of plain text go from 17.2% to 13.6%, and the 11 whose file names say they were taken aslant (oblique) from a median of 22.3 points more than their scans to 5.8.
+- **The one that gets much worse is taken for sheets that overlap**: a wrinkled exam paper, 18 degrees off. Once it is turned, a wrinkle in the paper passes for the edge of another sheet lying on top, and the lines inside are read apart; that is what makes the 10° to 20° row worse. [Sheets that overlap](ocr-models.md#receipts-and-notes-that-overlap) are looked for on the page once it is straight. The mistake does not come from the turn: of the 96 photographs that are not turned, 9 have such an "upper sheet" found on them as well (none of the 38 scans), and of the 18 that are turned 2 had one before the turn and 3 have one after it; no picture of the set shows one sheet on another. What has to change is the rule that finds sheets, which this change leaves alone.
+- **The other 134 are unchanged**: the same text and the same line boxes as before. On the 38 scans the lines run 0.7 degrees off at most, so a limit of 3 degrees does not touch them.
+- **The ink of the whole page misleads on photographs**, where the table or the grass around the sheet counts too. The old correction turned 10 of the photographs, 3 of them wrongly, by up to 6 degrees too far; the lines now turn such a page back (from 3 degrees on).
+- **What it costs**: a page that is turned is detected all over again, and one with lines so close that it is looked at pressed together has those looks repeated as well, so finding its lines takes about twice as long (for 6 of them, measured in one process, 3.7 to 7.5 s where it took 1.5 to 4.5 s). A whole page of these 18 took 6.9 s on average where it took 6.6 s, the faster reading making up for most of it (in the same measurement the other 134 took 3.6 s where they took 6.6 s). The turned page has a larger frame around it, so the detector looks at up to a quarter more pixels. A page less than 3 degrees off is not looked at twice.
+- **Not solved**: the 10° to 20° row also holds a financial report that stands on its head: which way up it is was not found, and it is 90% wrong before and after. The 5° to 10° row holds a curved page of a book (42.8 → 45.4%, its scan 16.5%), which a turn does not flatten.
+
+**Defects that are only reported**: blur is Gaussian blur and noise is Gaussian noise, the number being the standard deviation (pixels, grey levels). In brackets, how many of the nine pages were given the defect.
+
+| Made worse by | `blur` / `noise` measured (median of `pp-ocr`) | `pp-ocr` | `apple-vision` |
+| :--- | ---: | ---: | ---: |
+| Blur 2 | 0.05 | 4.7% (0) | 7.7% (2) |
+| Blur 3 | 0.08 | 6.2% (3) | 16.9% (9) |
+| Blur 4 | 0.11 | 10.7% (9) | 37.3% (9) |
+| Blur 5 | 0.14 | 21.9% (9) | 64.3% (9) |
+| Page reduced to 50%, then blur 1.5 | 0.06 | 6.6% (2) | 21.7% (8) |
+| Page reduced to 50%, then blur 2 | 0.10 | 12.2% (8) | 37.9% (9) |
+| Noise 70 | 0.15 | 4.8% (0) | 7.5% (0) |
+| Noise 100 | 0.22 | 4.9% (1) | 9.2% (5) |
+| Noise 140 | 0.32 | 8.8% (8) | 17.4% (9) |
+| Page reduced to 40%, then noise 20 | 0.06 | 5.0% (0) | 8.9% (1) |
+| Page reduced to 40%, then noise 35 | 0.10 | 6.8% (1) | 10.9% (8) |
+| Page reduced to 40%, then noise 50 | 0.15 | 9.1% (9) | 18.0% (9) |
+
+**The limits** (`LIMITS` in `services/ocr/src/pipeline/quality.py`) are those of the engine that reads the page; each cell is "no loss / clearly worse". The score runs in a straight line between the two and is that of the worst measure; a measure below 0.5 is listed in `defects`.
+
+| Measure | `pp-ocr`, `hybrid-ocr` | `apple-vision` | Defect |
+| :--- | ---: | ---: | :--- |
+| `text_height` (pixels) | 12 / 9 | 22 / 15 | `text_too_small` |
+| `blur` | 0.07 / 0.11 | 0.04 / 0.08 | `blurry` |
+| `contrast` | 0.07 / 0.03 | 0.06 / 0.02 | `faint`; `dark` where the paper is below 0.5 |
+| `noise` × 32 ÷ `text_height` | 0.12 / 0.24 | 0.09 / 0.20 | `noisy` |
+| `cut_off` | 0 / 0.2 | 0 / 0.2 | `text_cut_off`; chosen, not measured |
+
+- **Noise is graded for the size of the writing**: the same noise hurts small writing first (noise 50 gives 4.7% on lines 43 pixels high and 9.1% on lines of 21), so it is multiplied by 32 ÷ line height before it is graded; the `noise` reported is the value as measured.
+- **The limits follow the settings**: the `contrast` of the table was measured with `full_range` on. With it off a page is read as it came, and one of contrast 0.2 is read badly, so the limits for a page read as it came apply (`AS_IT_CAME`): 0.28 / 0.15 for `pp-ocr` and 0.10 / 0.05 for `apple-vision`, from the two uncorrected columns above. `hybrid-ocr` finds its lines and makes its first reading as `pp-ocr` does and is graded by the same limits; they were not measured again for it.
+- **Corrections not adopted**: sharpening (unsharp mask, radius 2, amount 1.5) took `pp-ocr` on the pages of blur 3, 4 and 5 from 6.2, 10.7 and 21.9% to 5.1, 8.0 and 16.9%, which is little, and there are no really blurred pages here to confirm it on. Four kinds of denoising were tried and none adopted: on pages with lines about 40 pixels high `pp-ocr` loses nothing up to noise 100 as it is; on the pages with small writing (reduced to 40%, noise 35 and 50: 6.8 and 9.1%) a 3 × 3 median filter gives 20.6 and 26.6%, a Gaussian blur of 0.8 gives 7.1 and 9.6%, non-local means of strength 20 gives 11.6 and 15.4%, and only non-local means of strength 10 and a bilateral filter are a little better (5.9 and 8.6%, 6.1 and 8.6%), by less than a point. Uneven light, down to a fifth in one corner, costs nothing either (5.6%).
+- **Real pages**: none of the 152 pages and photos of the Traditional Chinese part of MDPBench sets off the correction of the levels or of small writing (lowest contrast 0.165, lowest line height 16 pixels); `apple-vision` reads the same text and the same line boxes as before, and so does `pp-ocr` but for the 18 pages that are turned. `pp-ocr` names no defect on any of them and `apple-vision` on 2 (one text cut off, one text too small). So the corrections of levels and of small writing and the limits have so far been checked on synthetic degradation only: there are no really faded, dark or small documents here to confirm them on.
+- **What photographs lose is not one of the six defects**: a photograph against the scan of the same page, grouped by the conditions its file name states, has a median of +22.3 points for taken aslant (+5.8 once turned), +17.0 for the dark without a flashlight (4 photos, 2 of them also aslant; +10.9 once turned), +5.1 for wrinkles, +0.9 for shadow, +0.2 for creases, +0.2 for the reflection of a screen (10 photos) and −1.5 with the flashlight on (8 photos). So no measure of glare was added. The 9 photos labelled blurred have a measured `blur` of 0.02 at most and edges that are sharp to the eye; they have 5.8 points more errors than their scans (14.1 before pages were turned), but some of them are also aslant, in the dark or lying on their side, and how much of it is the blur cannot be told, so they cannot confirm the limits of blur. The 4 dark photos have a contrast of 0.17 to 0.22, far above the limit of `faint`, and no defect is named on them.
+- **Time**: measuring the quality takes a median of 4 ms a page and 22 ms at most; checking whether the levels are to be spread takes 0.5 ms.
+
 ## Method
 
 The 74 handwriting images are composed from a public [Traditional Chinese handwritten character set](https://github.com/AI-FREE-Team/Traditional-Chinese-Handwriting-Dataset) (CC BY-NC-SA 4.0, not included here) into lines, columns, forms and pages with known text. Photos are simulated with tilt, uneven light, blur, noise and JPEG compression. "Touching characters" overlap each other, the closest thing to joined-up writing in the set. The printed pages are synthetic documents and pages of a public government publication rendered to images, degraded the same way.
@@ -195,4 +306,10 @@ The 74 handwriting images are composed from a public [Traditional Chinese handwr
 services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --full-page
 ```
 
-`labels.jsonl` has one image per line: `{"image": "page.png", "text": "the full ground truth"}`.
+`labels.jsonl` has one image per line: `{"image": "page.png", "text": "the full ground truth"}`. A page has its levels spread out before it is read, as the service does.
+
+The limits of the [image quality](#image-quality) were found on synthetic degradation. To see whether they hold for your documents, add `--quality`: it runs `pp-ocr` alone and lists how many pages were given each defect and the error rate of those pages, and for each measure its lowest, median and highest value on these pages beside its limits. It prints numbers only: no name of a file and nothing that was read.
+
+```bash
+services/ocr/.venv/bin/python services/ocr/src/evaluate.py labels.jsonl --quality
+```

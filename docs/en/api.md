@@ -69,7 +69,7 @@ Options inside `extra_body`:
 curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=pp-ocr -F file=@scan.pdf -F pages=0-2 -F 'extra_body={"task": "json", "dpi": 300}'
 ```
 
-One request reads up to `OCR_SYNC_MAX_PAGES` ([5](configuration.md#settingsenv)) pages; more gets a 413. Send them in batches with `pages`, or give the whole file to the [Documents API](documents-api.md). A request may be up to 32 MB counted after base64, so an uploaded file up to about 24 MB.
+One request reads up to `OCR_SYNC_MAX_PAGES` ([5](configuration.md#settingsenv)) pages; more gets a 413. Send them in batches with `pages`, or give the whole file to the [Documents API](documents-api.md). The pages of a request are read at the same time, as many as the pool that reads them has processes, and the answer keeps them in page order; each page takes its own place in the queue, and when one finds none or cannot be read, the request gets that error. A request may be up to 32 MB counted after base64, so an uploaded file up to about 24 MB.
 
 ### What comes back
 
@@ -244,7 +244,7 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
-PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
+PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. Transparency is laid on white, or on black when what is shown is light; grey levels of 16 bits or floating point are brought down to 8 bits; CMYK, palettes and 1 bit images are converted as usual. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
 
 ### Response
 
@@ -290,7 +290,8 @@ A standard `chat.completion`; the recognition result is in `choices[0].message.c
 | `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
 | `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr`; `pp-ocr` has `review` only |
 | `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
-| `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
+| `skew_degrees`, `rotation` | The skew preprocessing removed (a page lying aslant is turned by the lines found on it, 45 degrees at most); how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
+| `quality` | What the page is like to read from: `score`, `defects` and the measures, as in [Image quality](document-format.md#image-quality); `null` for a blank page | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
 | `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image`, `note` for a sticky note, and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
 | `fields` | Form fields: `key`, `value`, `confidence`, `bbox`, `review`; the rules are in [Fields of a form](#fields-of-a-form) | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
 | `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `repaired` means incomplete fields were left out, `invalid` that structured output does not match the schema | `sikadeer-ocr` and `kv` |

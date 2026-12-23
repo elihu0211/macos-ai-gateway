@@ -112,7 +112,7 @@ Limits of one request and one file:
 | Completion notifications (Textract SNS) | SSE | No webhooks: the server would have to call out |
 | A handwriting flag (Azure `isHandwritten`, Textract `TextType`, Document AI `styleInfo`) | None | Gap |
 | Page selection (the `pages` kind of parameter in Vision, Document AI, Azure, Mistral) | `pages` in `/v1/ocr` and the Documents API | Adopted |
-| Image quality scores (Document AI) | None | Gap; for now the confidence of each line and the review list |
+| Image quality scores (Document AI) | `quality` of each page: a score, defects (text too small, blurry, faint, dark, noisy, text cut off) and the measures | Adopted, measured without a model; pages that are faint, dark or small are corrected before they are read ([measured](ocr-evaluation.md#image-quality)). Glare and a document cut off as a whole are not measured |
 | Fields extracted by a prompt or schema (Mistral `document_annotation`) | `document_annotation_format` of `/v1/ocr` | The schema is adopted, but no language model writes the values: labels are matched with fields read on the page, so every value points back to its place. Prompts are not adopted |
 | Choosing a version (Azure `api-version`, Document AI processor version, Vision `model`) | Path `/v1`, model versions fixed by the deployment | No choosing; results carry `model_versions`, which tells what read them |
 
