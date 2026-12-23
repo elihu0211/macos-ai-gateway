@@ -136,7 +136,7 @@ CI 不放任何密鑰，因此需要授權下載的兩個 SikaDeer 模型不在�
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
-| `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經代理呼叫得通 |
+| `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經 Cloudflare Tunnel 呼叫得通 |
 | `scripts/` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
 
 ## 升級 LiteLLM
@@ -194,7 +194,7 @@ uv lock --project services/ocr
 1. 把它的設定加進 `config/defaults.env`（`NAME_PORT=8003`，沒人用的本機埠），型別加進 `lib/aigw/settings.py` 的一個群組，兩者都寫進[設定](configuration.md)頁。服務用 `load()` 讀取。
 2. 在 `gateway/config.yaml` 加它的模型，`api_base` 用 `gateway/run.sh` 匯出的變數。
 3. 執行 `scripts/setup.sh` 與 `scripts/service.sh install`。
-4. 提供的路徑不是 chat completions（例如 `/v1/embeddings`）時，在 `deploy/Caddyfile` 與 Tunnel 設定加上該路徑。
+4. 提供的路徑不是 chat completions（例如 `/v1/embeddings`）時，在 `deploy/cloudflared.example.yml` 的 `path` 加上該路徑，伺服器上的 `~/.cloudflared/config.yml` 也要改。
 
 ## 發佈到伺服器
 

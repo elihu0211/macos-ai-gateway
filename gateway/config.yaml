@@ -107,7 +107,7 @@ general_settings:
     exclude: [error_information]
   maximum_spend_logs_retention_period: 90d
   # clients connect directly, so the login rate limit uses their address
-  # (gateway/run.sh replaces this when TRUST_LOCAL_PROXY or PROXY_HOSTNAME is set)
+  # (gateway/run.sh replaces this when TRUST_LOCAL_PROXY is set)
   trusted_proxy_ranges: []
   # The documents API of the OCR service. A key may use it when its `allowed_routes` cover /v1/documents
   # (scripts/documents-key.sh). `auth: false` is not "open": the gateway still checks the key on every

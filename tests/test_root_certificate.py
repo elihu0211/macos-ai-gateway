@@ -1,10 +1,8 @@
-"""The root certificate of the bundled Caddy: the script that prints its fingerprint, and the examples that trust
-nothing else when they are given it. The client library has the same tests in test_client.py."""
-import hashlib
+"""The examples with a gateway whose certificate comes from an authority of its own: they trust nothing else when they
+are given its root. The client library has the same tests in test_client.py."""
 import importlib.util
 import os
 import pathlib
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -26,33 +24,6 @@ def load(path: pathlib.Path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-class Fingerprint(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.home = pathlib.Path(folder.name)
-
-    def run_script(self):
-        return subprocess.run(["bash", str(ROOT / "scripts/ca-fingerprint.sh")], capture_output=True, text=True, timeout=30,
-                              env={"PATH": os.environ["PATH"], "HOME": str(self.home), "USER": "tester",
-                                   "SETTINGS_FILE": str(self.home / "none")})
-
-    def test_it_is_the_one_of_caddys_root(self):
-        root, _ = authority(self.home, "caddy")
-        place = self.home / "Library/Application Support/Caddy/pki/authorities/local/root.crt"
-        place.parent.mkdir(parents=True)
-        place.write_bytes(root.read_bytes())
-        done = self.run_script()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(root.read_text())).hexdigest().upper()
-        self.assertEqual(done.stdout.strip().rpartition("=")[2].replace(":", ""), digest)
-
-    def test_without_a_root_it_says_where_one_comes_from(self):
-        done = self.run_script()
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("PROXY_HOSTNAME", done.stderr)
 
 
 class Examples(unittest.TestCase):

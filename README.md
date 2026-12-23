@@ -54,7 +54,7 @@ Each service is one folder under `services/`; see [Add a service](docs/en/develo
 
 ## 🏗️ Architecture
 
-<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Caddy or Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs the quick engines, the dual read and the full model in three process pools" width="100%">
+<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs the quick engines, the dual read and the full model in three process pools" width="100%">
 
 ## 👀 Demo
 

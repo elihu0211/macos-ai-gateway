@@ -4,8 +4,8 @@
     export OCR_API_KEY=sk-...   # a key that may use documents: scripts/documents-key.sh
     python3 services/ocr/examples/documents.py scan.pdf --format markdown
 
-Running it again after an interruption picks up the same document (Idempotency-Key). Over the bundled
-Caddy, give its root certificate with --ca-file: it is then the only one trusted.
+Running it again after an interruption picks up the same document (Idempotency-Key). For a gateway
+whose certificate comes from an authority of your own, give the root with --ca-file: it is then the only one trusted.
 """
 from __future__ import annotations  # also runs on the Python 3.9 that ships with macOS
 
@@ -102,7 +102,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", type=Path)
     parser.add_argument("--base", default=os.environ.get("OCR_BASE_URL", "http://127.0.0.1:4000"))
-    parser.add_argument("--ca-file", help="the only root certificate to trust, such as the one of the bundled Caddy")
+    parser.add_argument("--ca-file", help="the only root certificate to trust, for a gateway with an authority of your own")
     parser.add_argument("--client-cert", help="your certificate (PEM), for a gateway that asks for one")
     parser.add_argument("--client-key", help="its key, unless the same file holds both")
     parser.add_argument("--model", default="hybrid-ocr", choices=["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision"])

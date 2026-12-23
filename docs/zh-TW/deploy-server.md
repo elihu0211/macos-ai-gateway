@@ -201,115 +201,54 @@ cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hell
 
 ## 10. 讓其他機器連入
 
-閘道只聽本機。呼叫端都在伺服器上就跳過；否則在它前面加 TLS：
+閘道只聽本機。呼叫端都在伺服器上就跳過；其他機器經 Cloudflare Tunnel 連入：`cloudflared` 從伺服器往外連到 Cloudflare，不必開對內的埠。需要一個[由 Cloudflare 管理 DNS 的網域](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/)，以下以 `ai.example.com` 為例。
 
-| | Caddy（內附） | Cloudflare Tunnel |
-| :--- | :--- | :--- |
-| 範圍 | 區網或 VPN | 網際網路，不必開埠 |
-| 憑證 | Caddy 自己的 CA，呼叫端的程式要指定根憑證 | 公開憑證，不用裝任何東西 |
-| 資料路徑 | 留在自己的網路 | 經過 Cloudflare，並在那裡解密 |
-| 限制 | 自己定（32 MB） | Free、Pro 上傳 100 MB，125 秒內要回應（[Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，查證於 2026-12） |
+| | Cloudflare Tunnel（查證於 2026-12） |
+| :--- | :--- |
+| 憑證 | 公開憑證，呼叫端不用裝東西。[只涵蓋根網域與一層子網域](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/)，不要用 `api.ai.example.com` 這種兩層名稱 |
+| 資料路徑 | 經過 Cloudflare，並在那裡解密 |
+| 上限 | Free、Pro [上傳 100 MB](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)；[125 秒內要回應](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，否則回 524 |
+| 防火牆 | 只需[對外 7844 埠](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/)：UDP 走 QUIC，不通時改用 TCP |
 
-兩者擇一即可：用 Cloudflare Tunnel 就不必裝 Caddy。
+**不能讓第三方看到的文件不要走這裡。** 在伺服器上處理，或用步驟 8 的 SSH tunnel 呼叫 `http://127.0.0.1:4000`，內容到這台 Mac 才解開。
 
-### Caddy：區網
+### 建立 Tunnel
 
-```bash
-brew install caddy
-```
+在伺服器上執行。`login` 會印出網址，用自己電腦的瀏覽器打開、點選網域並按授權：
 
 ```bash
-mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOSTNAME=$(scutil --get LocalHostName).local" >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+brew install cloudflared
 ```
 
 ```bash
-cd ~/macos-ai-gateway && scripts/service.sh install
+cloudflared tunnel login
 ```
-
-在伺服器上確認：
 
 ```bash
-curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
+cloudflared tunnel create macos-ai-gateway
 ```
-
-#### 交付根憑證
-
-呼叫端用 `https://<名稱>.local/v1`，靠 Caddy 的根憑證認出這台伺服器。根憑證不是秘密，但不能在途中被換掉，所以檔案和指紋要走**不同的管道**：
-
-1. 在伺服器上讀出指紋：
 
 ```bash
-cd ~/macos-ai-gateway && scripts/ca-fingerprint.sh
+cloudflared tunnel route dns macos-ai-gateway ai.example.com
 ```
 
-2. 把 `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` 交給呼叫端，用什麼方式都可以。同一個資料夾的 `root.key` 是私鑰，不要交出去。
-3. 指紋另外給：寫進合約或交付文件、當面給，或打事先知道的電話號碼逐字核對。和檔案放在同一封信裡沒有用，能換掉檔案的人也能換掉指紋。
-4. 呼叫端對收到的檔案算一次，等號後面完全相同才使用：
+### 只公開呼叫路徑
 
 ```bash
-openssl x509 -in root.crt -noout -fingerprint -sha256
+cp ~/macos-ai-gateway/deploy/cloudflared.example.yml ~/.cloudflared/config.yml && chmod 600 ~/.cloudflared/config.yml
 ```
 
-5. 把檔案交給**程式**，不要裝進系統的信任區：[Python 客戶端](../../clients/python/README.md)用 `ca_file="root.crt"`，範例 `documents.py`、`redact.py` 用 `--ca-file root.crt`，OpenAI SDK 用 `SSL_CERT_FILE=root.crt`。
-
-程式只信任這張根憑證時，企業防火牆的 SSL 檢查無法冒充伺服器：連線會失敗，內容不會外洩。這時請對方的 IT 把這台主機排除在解密之外。裝進系統信任區就沒有這層保護，因為企業自己的根憑證也在那裡；而且拿到 `root.key` 的人能對那台電腦冒充任何網站。
-
-macOS 內建的 `curl` 即使加了 `--cacert` 仍會接受系統信任的憑證（查證於 2026-12），上面的 `curl` 只能確認連得上，不能證明途中沒有被檢查。
-
-根憑證的效期是 10 年，只需要核對一次。伺服器憑證的效期只有 12 小時，續期時連金鑰一起換，不要拿它的指紋來核對。
-
-#### 用戶端憑證（mTLS，選用）
-
-預設任何拿到金鑰的電腦都能呼叫。開啟之後，代理只接受出示你簽發憑證的電腦；沒有憑證或別人簽的，請求不會被讀取。
-
-1. 呼叫端在自己的電腦產生私鑰與請求檔，只把 `client.csr` 交給你，私鑰不傳出去：
+在 `~/.cloudflared/config.yml` 填入 `create` 印出的 UUID（兩處）、使用者名稱與主機名，再確認規則有效，而且管理介面對到 `http_status:404`：
 
 ```bash
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=alice-laptop" -keyout client.key -out client.csr && chmod 600 client.key
+cloudflared tunnel ingress validate
 ```
-
-`ec_param_enc:named_curve` 不能省：macOS 內建的 `openssl` 預設產生的格式，代理不收。
-
-2. 在伺服器上簽發，預設有效 365 天（第二個參數可改天數）：
 
 ```bash
-cd ~/macos-ai-gateway && scripts/client-cert.sh sign client.csr > client.pem
+cloudflared tunnel ingress rule https://ai.example.com/ui
 ```
 
-第一次執行會在 `settings.env` 旁邊建立簽發用的憑證機構 `client-ca/`，並印出要加進設定的那一行。把 `client.pem` 交回呼叫端。
-
-3. **每個呼叫端都拿到憑證之後**再開啟：把印出的 `PROXY_CLIENT_CA="…"` 加進 `settings.env`，然後重啟。一開啟，沒有憑證的呼叫端立刻連不上。
-
-```bash
-cd ~/macos-ai-gateway && scripts/service.sh restart
-```
-
-4. 呼叫端帶上憑證：Python 客戶端用 `client_cert="client.pem", client_key="client.key"`，範例 `documents.py`、`redact.py` 用 `--client-cert client.pem --client-key client.key`，`curl` 用 `--cert client.pem --key client.key`。OpenAI SDK 把同樣的設定交給它的 HTTP 客戶端（下面照 [openai-python 的 README](https://github.com/openai/openai-python#mutual-tls)，2026-12 查證，本專案未實測）：
-
-```python
-context = ssl.create_default_context(cafile="root.crt")
-context.load_cert_chain("client.pem", "client.key")
-client = OpenAI(base_url="https://<名稱>.local/v1", api_key=key,
-                http_client=DefaultHttpx2Client(verify=context, follow_redirects=False))
-```
-
-限制：
-
-- **只保護走 Caddy 的連線。** Cloudflare Tunnel 與本機（含 SSH tunnel）直接連閘道，不經過它。
-- **憑證沒有和金鑰綁在一起。** 偷到金鑰的人，加上任何一張有效的憑證就能呼叫。
-- **Caddy 不查撤銷清單。** 電腦遺失時停用那個人的虛擬金鑰；要讓憑證本身失效，只能刪掉 `client-ca/`、重建並全部重發。
-- `client-ca/ca.key` 能簽出任何憑證，不要複製給別人。憑證到期前要重新簽發。
-- 管理介面經 Caddy 開給 `PROXY_ADMIN_RANGES` 時，瀏覽器也需要憑證；或改用 SSH tunnel。
-
-#### 上限與開放的路徑
-
-文件上傳的大小上限另計（51 MB）。金鑰要用[文件 API](documents-api.md) 需另外授權。
-
-只有呼叫與健康檢查路徑對所有人開放。管理介面與管理路由只給 `PROXY_ADMIN_RANGES` 裡的來源，其他回 403；繼續用 SSH tunnel，或把自己電腦的位址加進去。
-
-### Cloudflare Tunnel：網際網路
-
-依 [Cloudflare 文件](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)建立 Tunnel 與 DNS 名稱，複製 `deploy/cloudflared.example.yml`、改成自己的主機名，再用它執行 `cloudflared`。範本只公開呼叫路徑，管理介面不上網際網路。另外告訴閘道本機有代理：
+告訴閘道本機有代理，讓它採用轉送來的來源位址：
 
 ```bash
 mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOCAL_PROXY=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
@@ -321,9 +260,57 @@ cd ~/macos-ai-gateway && scripts/service.sh restart
 
 不要在 `settings.env` 設 LiteLLM 的 `PROXY_BASE_URL`：設了之後，經 SSH tunnel 登入管理介面會被導到對外網址。
 
-呼叫端用 `https://你的主機名/v1`。端點現在任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。
+### 設成常駐服務
 
-Cloudflare 會解開 TLS，看得到檔案、金鑰與結果。不能讓第三方看到的文件改走 VPN 加 Caddy，TLS 到這台 Mac 才解開。
+```bash
+cloudflared service install
+```
+
+不要加 `sudo`：加了會改讀 `/etc/cloudflared`。不加時它在登入後啟動，和閘道一樣。
+
+`cloudflared` 2026.12.2 沒有把 `tunnel run` 寫進服務定義，服務會一直重啟，紀錄寫著 ``use `cloudflared tunnel run` to start tunnel``（查證於 2026-12）。補上這兩個參數，只做一次，再重新載入：
+
+```bash
+plist=~/Library/LaunchAgents/com.cloudflare.cloudflared.plist; plutil -insert ProgramArguments -string tunnel -append "$plist" && plutil -insert ProgramArguments -string run -append "$plist"
+```
+
+```bash
+launchctl bootout gui/$(id -u)/com.cloudflare.cloudflared; sleep 2; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+```
+
+紀錄在 `~/Library/Logs/com.cloudflare.cloudflared.err.log`，出現四行 `Registered tunnel connection` 就是連上了。之後改了 `config.yml`，用 `launchctl kickstart -k gui/$(id -u)/com.cloudflare.cloudflared` 重啟。
+
+`~/.cloudflared/` 裡有兩份憑證（[權限說明](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/)）：
+
+| 檔案 | 能做什麼 | 怎麼處理 |
+| :--- | :--- | :--- |
+| `cert.pem` | 管理帳號裡**所有** Tunnel，至少 10 年有效 | 執行時用不到，建好就刪；要再管理時重新 `login`。外洩時到 Cloudflare 的 **My Profile → API Tokens** 刪掉 Cloudflare Tunnel API Token |
+| `<UUID>.json` | 只能執行這一個 Tunnel | 留在伺服器，不要外傳 |
+
+### Cloudflare 的設定
+
+在該網域底下設定。前兩項只影響這個主機名：
+
+| 設定 | 做法 | 原因 |
+| :--- | :--- | :--- |
+| HTTP 轉 HTTPS | **Rules → Create rule → Redirect Rule**，Wildcard pattern：`http://ai.example.com/*` → `https://ai.example.com/${1}`，301，保留 query string（[官方範例](https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-admin-https/)） | 預設 `http://` 也連得到。轉址擋不住第一個請求：金鑰已經以明文送出，要換掉 |
+| 關閉 Browser Integrity Check | **Rules → Create rule → Configuration Rule**，條件 `http.host eq "ai.example.com"`，關閉 **Browser Integrity Check**（[官方說明](https://developers.cloudflare.com/waf/tools/browser-integrity-check/)） | 預設開啟，會擋掉 Python `urllib` 的預設 User-Agent，回 403 `error code: 1010` |
+| 不要開 Bot Fight Mode | 維持關閉 | 它可能擋下 API 呼叫，而且[不能用規則排除](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) |
+| 最低 TLS 版本 | **SSL/TLS → Edge Certificates → Minimum TLS Version** 選 1.2 | 預設是 1.0，Cloudflare 對企業內部應用[建議 1.2](https://developers.cloudflare.com/ssl/reference/protocols/)。**會影響整個網域**；單一主機名要付費的 Advanced Certificate Manager |
+
+### 確認
+
+從另一台電腦執行，依序要得到 401 與 404：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/v1/models
+```
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/ui
+```
+
+呼叫端用 `https://ai.example.com/v1`。這個位址任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。只想讓特定機器連入時，可以在 Cloudflare 加 [Access 服務權杖](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)或[用戶端憑證](https://developers.cloudflare.com/ssl/client-certificates/)（本專案未實測）。
 
 ## 11. 驗收
 

@@ -6,7 +6,7 @@ Settings, scripts, secrets and file locations. What callers see is in the [API r
 
 ## settings.env
 
-Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Run `scripts/service.sh restart` after a change, or `install` after setting `PROXY_HOSTNAME` or `LOG_DIR` or changing `AUTO_UPDATE`.
+Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Run `scripts/service.sh restart` after a change, or `install` after setting `LOG_DIR` or changing `AUTO_UPDATE`.
 
 Every setting and its default is in [`config/defaults.env`](../../config/defaults.env), which is also the example to copy lines from. The scripts and the Python services both read it, and no default is written anywhere else. For each setting the first of these that has a value counts:
 
@@ -28,15 +28,9 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
 | `KEY_MAX_PARALLEL_REQUESTS` | 16 | Requests at a time for a new API key made without a limit of its own; more get a 429. 0 is no limit. Existing keys keep what they have |
 | `KEY_RPM_LIMIT` | 600 | The same for requests a minute |
-| `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
-| `PROXY_PORT` | 443 | Caddy's port |
-| `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
-| `PROXY_CLIENT_CA` | unset | A CA certificate file; Caddy then answers only callers showing a certificate it signed, see [client certificates](deploy-server.md#client-certificates-mtls-optional) |
-| `PROXY_MAX_BODY_MB` | The larger of `OCR_MAX_BODY_MB` and `REDACT_MAX_BODY_MB` | Largest request Caddy accepts |
-| `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Largest document upload Caddy accepts |
 | `REQUIRE_CI` | `true` | `update.sh` deploys only commits that passed CI; `false` skips the check, except with `--release` |
 | `AUTO_UPDATE` | unset | `true` deploys the newest signed version tag every day at 04:30, see [Automatic updates](operations.md#automatic-updates) |
-| `TRUST_LOCAL_PROXY` | unset | `true` when `cloudflared` or another proxy on this machine forwards to the gateway; `PROXY_HOSTNAME` implies it |
+| `TRUST_LOCAL_PROXY` | unset | `true` when Cloudflare Tunnel (`cloudflared`) forwards to the gateway, which then takes the caller's address from it |
 | `API_DOCS` | unset | `true` serves the API reference and `/openapi.json` without login |
 | `DISABLE_ENV_LOGIN` | unset | `true` disables the shared bootstrap account |
 | `UI_USERNAME` | `admin` | Name of the bootstrap account |
@@ -119,7 +113,6 @@ See the [Documents API](documents-api.md).
 | `config/defaults.env` | Every setting of `settings.env` with its default |
 | `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, no error texts in the database, usage records kept 90 days |
 | `services/<name>/service.env` | Which setting is the service's loopback port |
-| `deploy/Caddyfile` | TLS, size limit, which paths are public |
 | `deploy/cloudflared.example.yml` | Ingress rules to copy for Cloudflare Tunnel |
 
 ## Scripts
@@ -136,9 +129,6 @@ See the [Documents API](documents-api.md).
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `scripts/update.sh --release` | Like `update.sh`, but deploys only the newest version tag, which needs a trusted signature; used by the `update` job |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
-| `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
-| `scripts/ca-fingerprint.sh` | Prints the SHA-256 fingerprint of Caddy's root certificate, to compare when you [hand it out](deploy-server.md#hand-out-the-root-certificate) |
-| `scripts/client-cert.sh sign` | Signs a caller's [client certificate](deploy-server.md#client-certificates-mtls-optional) |
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
 | `services/redact/evaluate.py` | Measures the [recall](redact-spec.md#recall) of de-identification: `generate` draws pages of invented data, `score` counts per kind |
@@ -152,7 +142,6 @@ See the [Documents API](documents-api.md).
 
 | Default port | Service | Listens on |
 | :--- | :--- | :--- |
-| 443 | Caddy, when enabled | All interfaces |
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
 | 8001 | OCR service | Always `127.0.0.1` |
 | 8002 | Redact service | Always `127.0.0.1` |
@@ -179,4 +168,4 @@ See the [Documents API](documents-api.md).
 | `~/Library/Logs/macos-ai-gateway/` | One log per job; rotated above 20 MB by the backup job |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | Who may sign versions for [automatic updates](operations.md#automatic-updates); you create it |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | Job definitions generated by `service.sh` |
-| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | Root certificate [given to the calling programs](deploy-server.md#hand-out-the-root-certificate) when Caddy is used |
+| `~/.cloudflared/` | The tunnel's `config.yml` and `<UUID>.json`, the credential that runs it; the service definition is `~/Library/LaunchAgents/com.cloudflare.cloudflared.plist` |

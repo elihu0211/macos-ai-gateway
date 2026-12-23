@@ -171,7 +171,7 @@ def refused_client_certificate(error: BaseException) -> bool:
 class OcrClient:
     """base_url: where `/v1/chat/completions` lives, without the path.
 
-    ca_file: the root certificate (PEM) of a gateway with its own authority, such as the bundled Caddy. It is then
+    ca_file: the root certificate (PEM) of a gateway whose certificate comes from an authority of your own. It is then
     the only one trusted: not the certificates of the system, nor SSL_CERT_FILE and SSL_CERT_DIR, so a firewall that
     inspects TLS cannot stand in for the gateway even on a computer that trusts the firewall's own root.
     client_cert: the certificate (PEM) of this caller, for a gateway that asks for one (mutual TLS). client_key: its

@@ -13,7 +13,6 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `service.sh install` prints `Bootstrap failed` | The account is not logged in to the desktop | Log in through Screen Sharing and run it again |
 | `User interaction is not allowed` | The Keychain is locked in SSH | `security unlock-keychain` |
 | `error: database litellm exists but the Keychain has no LITELLM_SALT_KEY` | Different account, or the item was deleted | Put the original value back as in [Move to another machine](operations.md#move-to-another-machine) |
-| `error: PROXY_HOSTNAME is set but caddy is missing` | Caddy not installed | `brew install caddy` |
 | The gateway keeps restarting | It cannot reach the database at start | Start PostgreSQL; launchd retries |
 | `/ui` returns 404 | A LiteLLM version without the Admin UI | Run `scripts/setup.sh` again with the locked versions |
 | Downloading weights answers 401 or 403, or `SikaDeer-Flash-OCR was not downloaded` appears | The terms on the model page are not accepted, or the token cannot read gated repositories | Accept the terms and make the token as in [deployment step 6](deploy-server.md#6-download-the-sikadeer-weights), then download again |
@@ -29,9 +28,11 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| Certificate error, or `Untrusted` from the Python client | The program was not given Caddy's root, the server has a new authority, or a firewall on the way inspects TLS | [Give the root to the program](deploy-server.md#hand-out-the-root-certificate). If it has it, see on the caller who issued the certificate received (`openssl s_client -connect <name>.local:443 -servername <name>.local </dev/null 2>/dev/null \| openssl x509 -noout -issuer`): if that is the company's authority, ask IT to exclude this host from decryption. Never turn verification off |
-| 403 `Forbidden` on `/ui` through Caddy | Your address is not in `PROXY_ADMIN_RANGES` | Use an SSH tunnel to port 4000, or add the address |
-| 524 through Cloudflare | No answer within 125 seconds | Send smaller pages, lower concurrency, or call over the LAN |
+| Certificate error, or `Untrusted` from the Python client | A firewall on the way inspects TLS, or the hostname is more than one level below the domain and the certificate does not cover it | On the caller, [see who issued the certificate](security.md#3-how-do-callers-know-the-certificate-is-the-real-one): if that is the company's authority, ask IT to exclude this host from decryption. Use a hostname of one level, such as `ai.example.com`. Never turn verification off |
+| 403 with `error code: 1010` | Cloudflare's Browser Integrity Check refuses the caller's User-Agent, such as the default one of Python's `urllib` | [Turn it off for this hostname](deploy-server.md#settings-at-cloudflare), or have the program send a `User-Agent` of its own |
+| `cloudflared` keeps restarting and logs ``use `cloudflared tunnel run` to start tunnel`` | The service definition written by `cloudflared service install` lacks `tunnel run` | [Add the two arguments](deploy-server.md#run-it-as-a-service) |
+| 404 on `/ui` at the public address | The tunnel publishes only the calling paths | Use the [SSH tunnel](deploy-server.md#8-issue-keys) to port 4000 |
+| 524 through Cloudflare | No answer within 125 seconds | Use the [Documents API](documents-api.md), send smaller pages, or lower concurrency |
 
 ## Status codes
 

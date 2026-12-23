@@ -54,7 +54,7 @@
 
 ## 🏗️ 架構
 
-<img src="docs/assets/architecture.zh-TW.png" alt="應用程式直接或經由 Caddy、Cloudflare Tunnel 呼叫 LiteLLM 閘道，閘道轉給只聽本機的模型服務；OCR 服務用三個行程池分別跑快速引擎、雙讀與完整版" width="100%">
+<img src="docs/assets/architecture.zh-TW.png" alt="應用程式直接或經由 Cloudflare Tunnel 呼叫 LiteLLM 閘道，閘道轉給只聽本機的模型服務；OCR 服務用三個行程池分別跑快速引擎、雙讀與完整版" width="100%">
 
 ## 👀 範例
 

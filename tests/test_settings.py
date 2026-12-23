@@ -184,16 +184,6 @@ class Scripts(unittest.TestCase):
             self.assertIn("LITELLM_LOG must be", output)
             self.assertNotIn("--port", output)
 
-    def test_the_proxy_lets_through_what_the_services_take(self):
-        self.stub("caddy")
-        code, output, env = self.script("scripts/proxy.sh", PROXY_HOSTNAME="ai.example.com")
-        limits = "PROXY_PORT", "PROXY_MAX_BODY_MB", "PROXY_MAX_DOCUMENT_MB", "PROXY_ADMIN_RANGES", "GATEWAY_PORT"
-        self.assertEqual((code, [env[name] for name in limits]), (0, ["443", "32", "51", "127.0.0.1/32 ::1/128", "4000"]), output)
-        for name in re.findall(r"\{\$(\w+)\}", (ROOT / "deploy/Caddyfile").read_text()):
-            self.assertTrue(env.get(name), f"deploy/Caddyfile reads {name}, which scripts/proxy.sh does not give")
-        _, _, env = self.script("scripts/proxy.sh", PROXY_HOSTNAME="ai.example.com", REDACT_MAX_BODY_MB="64", DOCUMENTS_MAX_MB="80")
-        self.assertEqual((env["PROXY_MAX_BODY_MB"], env["PROXY_MAX_DOCUMENT_MB"]), ("64", "81"))
-
     def test_the_backup_keeps_as_many_as_asked(self):
         self.stub("pg_dump", '#!/bin/bash\nwhile [ "$1" != -f ]; do shift; done\necho new >"$2"\n')
         for keep, expected, left in (("2", 0, [4]), ("none", 1, [1, 2, 3, 4])):
@@ -246,15 +236,18 @@ class Lists(unittest.TestCase):
             self.assertNotIn("model_info", chat)
         self.assertFalse([entry for entry in listed if "order" in entry["litellm_params"]])
 
-    def test_both_proxies_let_the_same_calls_through(self):
-        caddy = re.search(r"@api path (.+)", (ROOT / "deploy/Caddyfile").read_text())
+    def test_the_tunnel_publishes_the_calling_paths_only(self):
         tunnel = re.search(r"path: (\^.+)", (ROOT / "deploy/cloudflared.example.yml").read_text())
-        assert caddy and tunnel
-        paths = caddy[1].split()
-        self.assertIn("/v1/ocr", paths)
-        # the tunnel leaves out /health/readiness, which tells about the database
-        refused = [path for path in paths if not re.search(tunnel[1], path.replace("*", "doc_1"))]
-        self.assertEqual(refused, ["/health/readiness"])
+        assert tunnel
+        for path in ("/v1/chat/completions", "/v1/ocr", "/v1/models", "/v1/documents", "/health/liveliness",
+                     "/v1/documents/doc_0123456789abcdef01234567"):
+            self.assertRegex(path, tunnel[1])
+        for path in ("/result", "/events", "/deletion-record"):
+            self.assertRegex("/v1/documents/doc_0123456789abcdef01234567" + path, tunnel[1])
+        # cloudflared matches the path as it was sent, so a pattern with .* would pass these on to the gateway
+        for path in ("/v1/documents/../ui", "/v1/documents/x/../../key/info", "/v1/documents/doc_1/../../ui", "/ui",
+                     "/key/generate", "/health/readiness"):  # readiness tells about the database
+            self.assertNotRegex(path, tunnel[1])
 
     def test_the_manual_has_every_setting(self):
         for language in ("en", "zh-TW"):
