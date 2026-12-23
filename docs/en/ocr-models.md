@@ -33,7 +33,7 @@ PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling l
 | :--- | :--- |
 | `apple-vision`, `pp-ocr` | No |
 | `hybrid-ocr`, lines where the readers agree or one clearly wins | No |
-| `hybrid-ocr`, disputed lines that are mostly Chinese | Yes, but it only sees that line; it stays marked unless it agrees with a CTC reading, and a number neither reader saw is ignored |
+| `hybrid-ocr`, disputed lines that are mostly Chinese | Yes, but it only sees that line and only confirms: the mark goes when it reads the same as PP-OCRv6, and its own text never enters the result |
 | `hybrid-ocr`, disputed codes and numbers | No, they stay marked for a person |
 | `sikadeer-ocr`, `kv` | Yes |
 

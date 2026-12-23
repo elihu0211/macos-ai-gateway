@@ -36,7 +36,7 @@ flowchart TB
   read -->|"一致或分得出"| LINES
   read -->|"中文爭議行"| T
   read -->|"編號、數字爭議行"| MK
-  T -->|"附和任一讀法"| LINES
+  T -->|"與 PP-OCRv6 相同"| LINES
   T -->|"其他"| MK
   MK --> LINES
   LINES -->|"text"| RES

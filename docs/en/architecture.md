@@ -36,7 +36,7 @@ flowchart TB
   read -->|"agree or settled"| LINES
   read -->|"disputed Chinese line"| T
   read -->|"disputed code or number"| MK
-  T -->|"backs a reader"| LINES
+  T -->|"same as PP-OCRv6"| LINES
   T -->|"otherwise"| MK
   MK --> LINES
   LINES -->|"text"| RES

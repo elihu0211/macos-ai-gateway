@@ -2,9 +2,9 @@
 
 PP-OCRv6 gives the place of every character along its line (the CTC frames). Here that place becomes a
 four-point polygon on the original image, by cutting the line's own polygon across its long axis. The boxes
-follow the line's final text, whichever reader it came from: a character the arbiter or the decoder put in
-place of one PP-OCRv6 read takes that character's place, and a character PP-OCRv6 missed shares the place of
-its neighbours. Every line that has text has a box for every character of it.
+follow the line's final text, whichever reader it came from: a character the arbiter put in place of
+one PP-OCRv6 read takes that character's place, and a character PP-OCRv6 missed shares the place of its
+neighbours. Every line that has text has a box for every character of it.
 """
 from __future__ import annotations
 
