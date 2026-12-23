@@ -128,6 +128,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine、機器會睡眠或 PostgreSQL 不驗密碼時提出警告（不算失敗） |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
+| `scripts/release.sh v1.2.3 [帳號@伺服器]` | 在開發機簽章並[發布 `main` 最新的提交](operations.md#發布版本)；指定伺服器就立刻部署並回報結果 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |

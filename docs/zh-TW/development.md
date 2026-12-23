@@ -118,7 +118,7 @@ uv tool install pre-commit && pre-commit install
 gh workflow run ci.yml --ref <你的分支>
 ```
 
-合併到 `main` 時會再全部跑一次，伺服器只部署 `ci` 通過的提交。
+合併到 `main` 時會再全部跑一次，伺服器只部署 `ci` 通過的提交。`main` 只跑最新的提交：再合併一次，前一次還沒跑完的就取消，所以版本也只從最新的提交[發布](operations.md#發布版本)。
 
 GitHub 的 macOS 機器不夠時，工作等 15 分鐘沒分到就會被取消，和程式無關。[`rerun-ci.yml`](../../.github/workflows/rerun-ci.yml) 會自動重跑這些工作，最多 3 次；有工作真的失敗、被人手動取消，或同一分支已有更新的執行時，不重跑。3 次都分不到，就等一段時間再手動重跑：
 

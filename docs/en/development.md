@@ -118,7 +118,7 @@ The `install` job needs a clean machine, so a change to the setup scripts, launc
 gh workflow run ci.yml --ref <your-branch>
 ```
 
-The merge to `main` runs everything again, and the server deploys only a commit whose `ci` passed.
+The merge to `main` runs everything again, and the server deploys only a commit whose `ci` passed. Only the newest commit of `main` is run: the next merge cancels a run that has not ended, so a [release](operations.md#release-a-version) is made from the newest commit only.
 
 When GitHub is short of macOS machines, a job that got none within 15 minutes is cancelled, whatever the code. [`rerun-ci.yml`](../../.github/workflows/rerun-ci.yml) runs those jobs again, up to 3 times. It does nothing when a job really failed, when someone cancelled it, or when the branch has a newer run. If all 3 get no machine, wait a while and run them again yourself:
 

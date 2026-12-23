@@ -105,19 +105,15 @@ Work in the project folder on the development machine. The first time, name the 
 git config gpg.format ssh && git config user.signingKey ~/.ssh/aigw_release
 ```
 
-Once the pull request is merged and CI passed on `main`, sign a tag on the newest commit of `main` and push it:
+Once the pull request is merged and CI passed on `main`, release and deploy at once:
 
 ```bash
-git switch main && git pull --ff-only
+scripts/release.sh v1.0.0 <user>@<server>
 ```
 
-```bash
-git tag -s v1.0.0 -m "v1.0.0"
-```
+It signs a tag on the newest commit of `main`, pushes it, starts the server's `update` job over SSH and prints the result when the job ends. The signature is the approval, and the passphrase of the signing key is all it asks for: launchd runs the job in the login session, which can read the keychain. It makes no tag when CI has not passed, the version is not higher or no signing key is set. It needs the GitHub CLI (`gh`).
 
-```bash
-git push origin v1.0.0
-```
+Without a server it only releases, and the server deploys at 04:30.
 
 The server only looks at the tag with the highest version. Names such as `v1.0.0-rc1` or `client-v0.1.0` do not count. A `v*` tag cannot be moved or deleted once it is pushed; to correct a mistake, release the next version number.
 
