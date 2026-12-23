@@ -71,7 +71,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `escalated` stays 0 in `hybrid-ocr` while many lines are disputed | No full weights, `full.escalate` is `false`, or the `full` queue is usually full | Check `full` and `rejected` in `/health` |
 | `sikadeer-ocr` makes many errors on small text of a full page | Long edge resized to 1280 px | Use `hybrid-ocr` |
 | Full-width punctuation becomes half-width | Model behaviour | Apply NFKC normalization before comparing |
-| Simplified characters appear | Behaviour of `apple-vision`; or `OCR_LANGUAGES` lists Simplified Chinese or Japanese | Use `pp-ocr` or `hybrid-ocr`, with only Traditional Chinese and English in `OCR_LANGUAGES` |
+| Simplified characters appear | `apple-vision`, and requests whose whole page the full model reads (`sikadeer-ocr`, `kv`), are not held to Traditional; or `OCR_LANGUAGES` lists Simplified Chinese or Japanese | Use `pp-ocr` or `hybrid-ocr`, with only Traditional Chinese and English in `OCR_LANGUAGES` |
 | `finish_reason` is `length` | The model output repeated or ran too long | Review that page by hand |
 
 ## Documents API

@@ -72,10 +72,10 @@ class Pipeline(unittest.TestCase):
                          (shipped.cpu.reader_a_threads, shipped.models.structure, shipped.arbiter))
 
     def test_the_settings_of_the_machine_come_after_the_file(self):
-        mine = self.config("cpu: {fast_workers: 2}\nrecognizer: {a_traditional_only: false}",
+        mine = self.config("cpu: {fast_workers: 2}\nrecognizer: {traditional_only: false}",
                            OCR_FAST_WORKERS="3", PPOCR_MODEL_DIR="/other")
         self.assertEqual((mine.cpu.fast_workers, mine.models.ppocr), (3, pathlib.Path("/other")))
-        self.assertFalse(mine.recognizer.a_traditional_only)  # nobody set OCR_LANGUAGES
+        self.assertFalse(mine.recognizer.traditional_only)  # nobody set OCR_LANGUAGES
         for value, enabled in (("", True), ("false", False)):
             self.assertEqual(self.config("coreml: {enabled: true}", OCR_COREML=value).coreml.enabled, enabled, value)
 

@@ -129,7 +129,7 @@ def settled(result, readings, decoder, banned=""):
     decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
     if readings:
         texts, versions = zip(*readings)
-        result = apply_third_readings(result, list(texts), banned)
+        result = apply_third_readings(result, list(texts), banned, config.recognizer.traditional_only)
         result["model_versions"] = {**result.get("model_versions", {}), "sikadeer_full": versions[0]}
     result = attach(finalise(result))
     result.update(escalated=len(readings or []), decoder=decoder)
