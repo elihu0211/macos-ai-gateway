@@ -5,8 +5,9 @@ spacing together where projection-profile segmentation would break it apart.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import cv2
 import numpy as np
@@ -19,6 +20,25 @@ from pipeline.versions import version_of
 
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+# Where the lines stand as close as the characters in them, the detector cannot tell rows from columns: its patches run
+# both ways and grow together. Pressed together from the sides, the characters of a row are closer than the rows
+TANGLED = 2.5  # times as wide as its own strokes: a line is as wide as its stroke, two joined lines three times
+SQUEEZE = (0.5, 0.4)  # of the width of the page (of the height, among columns): looked at again until none is left
+CUT = 0.6  # the probability that parts lines still joined then: what joins them is less sure than they are
+SOLVED = 0.7  # of the tangled area may be left by another look, or what was there stands
+
+Side = Literal["width", "height"]
+
+
+@dataclass(frozen=True)
+class Patch:
+    """A connected patch of the probability map."""
+
+    outline: np.ndarray  # contour, in page coordinates
+    polygon: np.ndarray  # the line it stands for, in page coordinates
+    line: bool  # sure enough to be a line
+    tangled: bool  # rows and columns grown together, not a line
 
 
 def cpu_session(model: Path, threads: int) -> onnxruntime.InferenceSession:
@@ -79,27 +99,91 @@ class TextDetector:
 
     def __call__(self, image: np.ndarray) -> list[np.ndarray]:
         """RGB page -> polygons (4, 2) in page coordinates, in no particular order."""
+        patches = self.patches(image)
+        side = direction(patches)
+        for squeeze in SQUEEZE:
+            if any(patch.tangled for patch in patches):
+                patches = untangled(patches, self.patches(image, side, squeeze), image.shape)
+        return [patch.polygon for patch in patches if patch.line]
+
+    def patches(self, image: np.ndarray, side: Side = "width", squeeze: float = 1) -> list[Patch]:
+        """What the detector finds on the page with one side pressed together."""
         height, width = image.shape[:2]
         scale = min(1.0, self.max_side / max(height, width))
-        size = (max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32))
+        across, down = (scale * (squeeze if side == pressed else 1) for pressed in ("width", "height"))
+        size = (max(32, round(width * across / 32) * 32), max(32, round(height * down / 32) * 32))
         pixels = (cv2.resize(image[:, :, ::-1], size).astype(np.float32) / 255 - MEAN) / STD
         probability = self.probability_map(pixels)
+        to_page = np.array([width / size[0], height / size[1]], np.float32)
         mask = (probability > self.threshold).astype(np.uint8)
+        found = self.outlined(probability, mask, to_page)
+        joined = [np.round(patch.outline / to_page).astype(np.int32) for patch in found if patch.tangled]
+        if joined and squeeze < 1:
+            within = cv2.fillPoly(np.zeros_like(mask), joined, 1)
+            found = self.outlined(probability, mask & ((within == 0) | (probability > CUT)), to_page)
+        return found
+
+    def outlined(self, probability: np.ndarray, mask: np.ndarray, to_page: np.ndarray) -> list[Patch]:
+        """The patches of a mask over the probability map."""
+        depth = cv2.distanceTransform(mask, cv2.DIST_L2, 3)  # half the width of a stroke, in its middle
         contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        polygons = []
+        found = []
         for contour in contours[:self.max_candidates]:
             center, (w, h), angle = cv2.minAreaRect(contour)
             if min(w, h) < 3:
                 continue
             x, y, box_width, box_height = cv2.boundingRect(contour)
+            at = np.s_[y:y + box_height, x:x + box_width]
             inside = np.zeros((box_height, box_width), np.uint8)
             cv2.fillPoly(inside, [contour - (x, y)], 1)
-            if cv2.mean(probability[y:y + box_height, x:x + box_width], inside)[0] < self.box_threshold:
+            line = cv2.mean(probability[at], inside)[0] >= self.box_threshold
+            tangled = min(w, h) > TANGLED * 2 * cv2.minMaxLoc(depth[at], inside)[1]
+            if not (line or tangled):
                 continue
             grow = w * h * self.unclip / (2 * (w + h))  # DB "unclip": area * ratio / perimeter
             points = cv2.boxPoints((center, (w + 2 * grow, h + 2 * grow), angle))
-            polygons.append(order_corners(points * np.array([width / size[0], height / size[1]], np.float32)))
-        return polygons
+            outline = (contour[:, 0] * to_page).astype(np.float32)
+            found.append(Patch(outline, order_corners(points * to_page), line, tangled))
+        return found
+
+
+def direction(patches: list[Patch]) -> Side:
+    """The side of a page to press together: its width, unless what stands clear of the tangles on it is columns."""
+    tangles = [(patch.outline.min(0), patch.outline.max(0)) for patch in patches if patch.tangled]
+    wide = tall = 0.0
+    for patch in patches:
+        low, high = patch.outline.min(0), patch.outline.max(0)
+        reach = 2 * (high - low).min()  # the lines beside a tangle may run the wrong way too
+        if patch.line and not any((low - reach < t_high).all() and (high + reach > t_low).all()
+                                  for t_low, t_high in tangles):
+            wide, tall = wide + float(high[0] - low[0]), tall + float(high[1] - low[1])
+    return "height" if tall > wide else "width"
+
+
+def untangled(first: list[Patch], second: list[Patch], shape: tuple[int, ...]) -> list[Patch]:
+    """The first look; what is tangled in it, and all that touches that, from the second where that is better."""
+    ground = np.zeros(shape[:2], np.uint8)
+    for patch in first + second:
+        cv2.fillPoly(ground, [np.round(patch.outline).astype(np.int32)], 1)
+    groups = cv2.connectedComponents(ground)[1]
+
+    def group(patch: Patch) -> int:
+        x, y = np.round(patch.outline[0]).astype(int)
+        return int(groups[min(y, shape[0] - 1), min(x, shape[1] - 1)])
+
+    def tangled(patches: list[Patch]) -> dict[int, float]:
+        """The area that is tangled in each group."""
+        areas: dict[int, float] = {}
+        for patch in patches:
+            if patch.tangled:
+                areas[group(patch)] = areas.get(group(patch), 0) + cv2.contourArea(patch.outline)
+        return areas
+
+    lines = {group(patch) for patch in second if patch.line and not patch.tangled}
+    left = tangled(second)
+    solved = {key for key, area in tangled(first).items() if key in lines and left.get(key, 0) <= SOLVED * area}
+    return [patch for patch in first if group(patch) not in solved] + [
+        patch for patch in second if group(patch) in solved]
 
 
 def order_corners(points: np.ndarray) -> np.ndarray:

@@ -55,6 +55,7 @@ If nothing may be generated, set `full.escalate: false` in `services/ocr/config/
 | :--- | :--- |
 | Joined-up or touching handwriting has the highest error rate | Review it; [fine-tune](../../services/ocr/docs/ARCHITECTURE.md#8-微調) on your own data |
 | Text the detector misses does not appear | If nothing may be missed, compare with `sikadeer-ocr` |
+| Rows whose characters stand clearly further apart than the lines are read as columns; where [both are about the same](ocr-evaluation.md#pages-with-their-lines-close-together) most are read right | Review them, or compare with `sikadeer-ocr` |
 | The `text` task gives lines and boxes only, no fields | Use `markdown`: tables and "label: value" lines become [fields](api.md#fields-of-a-form). For other layouts use `kv` |
 | `kv` can still drop values or misread characters | Review important fields |
 | Blue, black or very faint stamps, stamps on a greyscale scan, stamps over red pen: not taken off, and no reason for a review mark | Scan in colour; review important fields |
