@@ -242,7 +242,7 @@ for page in reply.pages:
 | `model_versions` | 讀這一頁的模型與版本，見[模型版本](#模型版本) | 全部 |
 | `lines[].text`、`confidence`、`bbox` | 單行文字、信心值、像素框 `[x0, y0, x1, y1]`（左上原點） | `apple-vision`、`pp-ocr`、`hybrid-ocr` |
 | `lines[].polygon`、`vertical` | 四點多邊形、是否直書 | `pp-ocr`、`hybrid-ocr` |
-| `lines[].chars` | 有 `char_boxes` 時：該行每個字一筆 `{text, confidence, polygon}`，依閱讀順序，座標是原圖的。`chars` 與該行最終的 `text` 逐字對應，不論文字來自哪個讀取器。位置由 PP-OCRv6 讀法中各字的位置沿行的多邊形切出：仲裁或解碼器換掉的字取被換掉那個字的位置，PP-OCRv6 漏掉的字與相鄰的字平分那一段（其 `confidence` 是該行的） | `pp-ocr`、`hybrid-ocr` |
+| `lines[].chars` | 有 `char_boxes` 時：該行每個字一筆 `{text, confidence, polygon}`，依閱讀順序，座標是原圖的。`chars` 與該行最終的 `text` 逐字對應，不論文字來自哪個讀取器。位置由 PP-OCRv6 讀法中各字的位置沿行的多邊形切出：仲裁換掉的字取被換掉那個字的位置，PP-OCRv6 漏掉的字與相鄰的字平分那一段（其 `confidence` 是該行的） | `pp-ocr`、`hybrid-ocr` |
 | `lines[].marked`、`status`、`agreement` | 覆核標記、`agreed`／`resolved`／`review`、兩讀一致度 | `hybrid-ocr` |
 | `lines[].readings` | 各讀取器的原始讀法：`pp_ocrv6`、`sikadeer_flash`（含不確定字的位置），送第三讀的行另有 `sikadeer_decoder` | `hybrid-ocr` |
 | `lines[].differences` | 不一致的片段與兩邊信心 | `hybrid-ocr` |
@@ -255,7 +255,7 @@ for page in reply.pages:
 
 上面三行都正確，分數全是 0.5。Vision 只回報 0.3、0.5、1.0 三檔，不能拿 `confidence` 當及格線。
 
-`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：雙讀爭議為 `⟦PP-OCRv6|Flash⟧`，解碼器與雙讀都不同時為 `⟦雙讀結果|解碼器⟧`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。
+`⟦…⟧` 是要人工核對的位置。`hybrid-ocr`：爭議寫成 `⟦PP-OCRv6|Flash⟧`。解碼器與 PP-OCRv6 讀得相同時該行定案、去掉標記；讀得不同時標記不變，它的讀法在 `readings.sikadeer_decoder`。`kv` 的欄位值對不上時為 `⟦值|?⟧`，其 `bbox` 用 0 到 999 的相對座標。`pp-ocr` 與 `sikadeer-ocr` 的 `text` 任務不帶標記。
 
 ### 範例
 

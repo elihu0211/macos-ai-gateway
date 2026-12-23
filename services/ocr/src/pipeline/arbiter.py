@@ -1,13 +1,13 @@
 """Stage 4: align the two readings character by character and decide, or ask a person.
 
 No guessing: where the two CTC readers differ without a clear winner, both readings are written out
-as ⟦A|B⟧. A third reading (the full model's decoder, for those lines only) settles a line when it
-agrees with one of them, and otherwise stays marked for a person.
+as ⟦A|B⟧. A third reading (the full model's decoder, for those lines only) settles a line when it is
+what reader A, PP-OCRv6, read; otherwise the line stays as the two readers left it, marked for a person.
 """
 from __future__ import annotations
 
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -55,10 +55,6 @@ def simplified(text: str) -> int:
     return sum(map(is_simplified, text))
 
 
-def digits(text: str) -> list[str]:
-    return [c for c in unicodedata.normalize("NFKC", text) if c in "0123456789"]
-
-
 def for_decoder(line: dict) -> bool:
     """Is this line worth a third reading? Only a disputed line that is mostly Chinese: the decoder generates
     its text, and on codes and numbers it swaps O and 0 and drops digits, so those stay marked for a person."""
@@ -88,74 +84,36 @@ def align(a: str, b: str) -> list[tuple[int | None, int | None]]:
     return pairs[::-1]
 
 
-def mark_between(first: str, second: str) -> tuple[str, tuple[Difference, ...]]:
-    """`second`, with every stretch where the two differ written as ⟦first|second⟧."""
-    marked: list[str] = []
-    differences: list[Difference] = []
-    x: list[str] = []
-    y: list[str] = []
+def confirms(third: str, first: str) -> bool:
+    """Does the decoder's reading settle a disputed line in favour of PP-OCRv6's?
 
-    def flush() -> None:
-        a, b = "".join(x), "".join(y)
-        x.clear()
-        y.clear()
-        if not a.strip() and not b.strip():
-            marked.append(b)
-        else:
-            marked.append(f"⟦{a}|{b}⟧")
-            differences.append(Difference(a, b, None, None, b, True))
+    Nothing else it says counts. Measured on real pages (docs/en/ocr-evaluation.md), a line it settled with reader B,
+    or with a mix of the two, was wrong three times as often as one it settled with PP-OCRv6; and its own text, which is
+    generated, was further from the page than what the two CTC readers had left."""
+    def plain(text: str) -> str:
+        return "".join(normal(text).split())
 
-    for i, j in align(first, second):
-        if i is not None and j is not None and normal(first[i]) == normal(second[j]):
-            flush()
-            marked.append(second[j])
-        else:
-            x.append(first[i] if i is not None else "")
-            y.append(second[j] if j is not None else "")
-    flush()
-    return "".join(marked), tuple(differences)
-
-
-def third_opinion(verdict: Verdict, a: str, b: str, third: str) -> Verdict:
-    """Apply the decoder's reading to a line the two CTC readers could not settle."""
-    def same(x: str, y: str) -> bool:
-        return "".join(normal(x).split()) == "".join(normal(y).split())
-
-    if not third.strip() or len(third) > 2 * max(len(a), len(b)) + 5:
-        return verdict  # nothing, or far longer than what either reader saw: a decoder running away
-    if digits(third) not in (digits(a), digits(b)):
-        return verdict  # a number that neither reader saw is not evidence
-    for reading in (b, a):
-        if same(reading, third) and not simplified(reading):
-            return Verdict(reading, reading, RESOLVED, verdict.confidence, verdict.agreement, verdict.differences)
-    marked, differences = mark_between(verdict.text, third)
-    if not differences:  # the decoder confirms the arbiter's own best reading
-        return Verdict(third, third, RESOLVED, verdict.confidence, verdict.agreement, verdict.differences)
-    return Verdict(third, marked, REVIEW, verdict.confidence, verdict.agreement, differences)
+    return bool(plain(third)) and plain(third) == plain(first) and not simplified(first)
 
 
 def apply_third_readings(result: dict, readings: list[str], banned: str = "", traditional_only: bool = False) -> dict:
     """Fold the third reader's texts into the lines of for_decoder(), in the order first_pass() gave their crops.
 
     banned: characters the caller does not want; traditional_only: nor any Simplified form. The decoder generates
-    text and cannot be held to a list, so a reading that holds one counts for nothing and the line stays as the two
-    CTC readers left it."""
+    text and cannot be held to a list, so a reading that holds one is not reported."""
     disputed = [line for line in result["lines"] if for_decoder(line)]
     for line, reading in zip(disputed, readings):
-        first, second = (line["readings"][name]["text"] for name in ("pp_ocrv6", "sikadeer_flash"))
+        first = line["readings"]["pp_ocrv6"]["text"]
         rejected = ("banned_chars" if any(character in banned for character in reading) else
                     "simplified" if traditional_only and simplified(reading) else None)
-        verdict = third_opinion(line.pop("verdict"), first, second, "" if rejected else reading)
-        line.update(text=verdict.text, marked=verdict.marked, status=verdict.status,
-                    differences=[asdict(d) for d in verdict.differences])
+        if not rejected and confirms(reading, first):
+            line.update(text=first, marked=first, status=RESOLVED)
         line["readings"]["sikadeer_decoder"] = {"text": "", "rejected": rejected} if rejected else {"text": reading}
     return finalise(result)
 
 
 def finalise(result: dict) -> dict:
-    """Page text and review count from the lines; internal fields removed."""
-    for line in result["lines"]:
-        line.pop("verdict", None)
+    """Page text and review count from the lines."""
     result["text"] = "\n".join(line["marked"] for line in result["lines"])
     result["review"] = sum(line["status"] == REVIEW for line in result["lines"])
     return result

@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- |
 | O1 | 辨識全部在本機完成 | 推論服務只聽 `127.0.0.1`，不抓網址；模型只從設定檔載入，管理介面不能加 | [`gateway/config.yaml`](../../gateway/config.yaml) 的 `store_model_in_db: false` 與各服務的啟動位址 |
 | O2 | 沒把握的字看得出來 | `hybrid-ocr` 兩個讀取器比對，分不出的寫成 `⟦甲\|乙⟧` 並列入待覆核 | `tests/test_arbiter.py`、[實測](ocr-evaluation.md) |
-| O3 | 預設路徑不讓語言模型改寫整頁 | 只有中文為主的爭議行交給完整版；它寫出兩讀都沒有的數字就不採用 | `tests/test_arbiter.py`、[第三讀只看中文行](ocr-evaluation.md#第三讀只看中文行) |
+| O3 | 預設路徑不讓語言模型改寫整頁 | 只有中文為主的爭議行交給完整版，而且只用來確認 PP-OCRv6 的讀法；它寫的字不會進入結果 | `tests/test_arbiter.py`、[實測](ocr-evaluation.md#第三讀只用來確認-pp-ocrv6) |
 | O4 | 結果指得回頁面上的位置 | `apple-vision`、`pp-ocr`、`hybrid-ocr` 每行有框；後兩者另有多邊形與可選的逐字框 | `tests/test_char_boxes.py` |
 | O5 | 長文件不綁住呼叫端的連線 | 文件 API 立即回 `202`，背景逐頁讀 | `services/ocr/tests/test_documents_api.py` |
 | O6 | 重送不重做 | `Idempotency-Key` | 同上 |
