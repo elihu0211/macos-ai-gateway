@@ -134,20 +134,33 @@ Page direction: on another six synthetic documents turned by 90, 180 and 270 deg
 
 ## Pages with their lines close together
 
-When the lines stand about as close as the characters in them, the detection model cannot tell rows from columns: its boxes grow together both ways and the paragraph comes out as nonsense. Where `pp-ocr` and `hybrid-ocr` find such a tangle, they look at the page again pressed to half its width (half its height, on a page that is mostly columns) and exchange that part only; what is still tangled gets one more look at 40% (`services/ocr/src/pipeline/detector.py`). Wrong characters with `pp-ocr` (2026-12-23):
+When the lines stand about as close as the characters in them, spacing alone does not tell rows from columns: the detection model puts boxes around columns that are none, or its boxes grow together both ways, and the paragraph comes out as nonsense. `pp-ocr` and `hybrid-ocr` deal with that in four steps:
 
-| Pictures | With a tangle | Characters | Wrong, before → after |
+1. **A tangle is looked at again**: the page is pressed to half its width (half its height, on a page that is mostly columns) and that part is exchanged; what is still tangled gets one more look at 40% (`services/ocr/src/pipeline/detector.py`).
+2. **The words decide the direction**: what PP-OCRv6 read is put together both ways, and the word splitter built into macOS counts the characters that stand in words. Read the right way most of them do, read the wrong way few (`services/ocr/src/pipeline/direction.py`).
+3. **Lines that run the wrong way are cut and read again**, and a column found in pieces becomes one. A label down the side of a table makes words of its own and is left alone, and cells beside each other are not joined.
+4. **Two lines one under the other never count as one row** when the lines are put in order (`services/ocr/src/pipeline/layout.py`).
+
+Wrong characters with `pp-ocr` (2026-12-23). "Changed" are the pictures that any of these steps changed; characters and errors are of those only:
+
+| Pictures | Changed | Characters | Wrong, before → after |
 | :--- | ---: | ---: | ---: |
-| The slide that showed the problem, in three qualities | all 3 | 1,011 | 593 → **44** |
-| 392 pages of 60 government PDFs in three qualities, 1,176 pictures | 24 | 13,297 | 1,089 → **459** |
-| Traditional Chinese part of MDPBench, 531 pictures | 32 | 17,004 | 8,673 → **8,187** |
-| Another 211 pages of the same PDFs, 633 pictures, tested after the method was fixed | 13 | 7,014 | 1,309 → **1,277** |
+| Government pages not used for choosing the method: 143 pages of 34 PDFs, 425 pictures | 64 | 41,174 | 2,688 → 654 |
+| Of these, from the slide deck with the hardest slides, 113 pictures | 23 | 5,621 | 2,215 → 187 |
+| The 4 hardest slides, each clean, scanned and photographed | 12 | 5,313 | 2,582 → 164 |
+| Traditional Chinese part of MDPBench, 531 pictures | 67 | 43,700 | 23,745 → 19,307 |
 
-- **Most of it is one slide deck**: 10 of the 24 government pictures are from it and went from 821 wrong characters to 207; the other 14 only from 268 to 252. Six MDPBench pictures got slightly worse, by 44 characters together. The press and the limits were chosen on the first three rows, so these figures are optimistic; the last row had no part in the choice.
-- **The last row hardly improves**: 1,206 of its 1,309 wrong characters are on one slide (three qualities), which is a case of "not solved" below and still has 1,191; the other 10 pictures went from 103 to 86.
-- **Other pages stay as they were**: without a tangle the detector does not run again, and boxes and text are the same as before.
-- **Time**: such a page takes one or two more detections, and detection then takes about 1.5 times as long (one more, 5 pictures) or 1.9 times (two more, 4 pictures). Old and new were timed in turns on a busy machine.
-- **Not solved**: rows whose characters stand clearly further apart than the lines. The model then gives whole columns, which look just like vertical writing, so they are still read as columns (the slide just mentioned, and one in MDPBench). Photos are harder too: the characters are distorted, and some paragraphs stay tangled.
+The method was chosen on the last two rows and on the table below, so those figures are optimistic. On the pages not used before, nearly all of the gain is in that one deck; in the 312 pictures of the other 33 PDFs not one line was turned, and the errors went from 473 to 467. In MDPBench 10 pictures got worse, by 80 characters together; 8 of them were looked at one by one: they are photos, the characters are the same, and lines side by side come in another order.
+
+Whole pages drawn with real sentences, the space between characters and between lines each from 2% to 70% of the height of a character, 100 pages:
+
+| Direction | Characters | Wrong, before → after |
+| :--- | ---: | ---: |
+| Rows | 7,911 | 49.0% → 1.7% |
+| Columns | 7,682 | 37.3% → 5.7% |
+
+- **Time**: finding the direction takes about 1% of the time of a page. Where a page is looked at again, detection takes about 1.5 times (one more look) to 1.9 times (two more) as long; lines that are read again come on top.
+- **Not solved**: with fewer than 8 Chinese characters in a paragraph, or without words (numbers, codes, other languages), there is nothing to go by and the detection model's direction stands. On photos with distorted characters or bent lines some paragraphs stay tangled.
 
 ## Method
 

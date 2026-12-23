@@ -53,6 +53,11 @@ class Columns(unittest.TestCase):
 class Rows(unittest.TestCase):
     """What only looks like columns is read row by row, as it was."""
 
+    def test_lines_that_reach_into_each_other_are_still_one_under_the_other(self):
+        """Close-set and a little aslant, the box of a line holds the middle of the next one."""
+        page = [{"name": f"r{i}", "text": PROSE, "bbox": [40 - 10 * i, 100 + 22 * i, 640, 145 + 22 * i]} for i in range(4)]
+        self.assertEqual(names(page), "r0 r1 r2 r3")
+
     def test_labels_and_their_values(self):
         page = []
         for i, (label, value) in enumerate((("Name", "Wang"), ("Address", "a long street address in a city"),
