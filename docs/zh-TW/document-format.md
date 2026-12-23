@@ -149,8 +149,8 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | :--- | :--- |
 | `amounts_do_not_multiply` | 數量 × 單價與該列金額 |
 | `amounts_do_not_add_up` | 明細加總與合計 |
-| `amount_in_words_differs` | 國字大寫與阿拉伯數字 |
-| `sheet_amounts_differ` | 疊在一起的單據之間的金額 |
+| `amount_in_words_differs` | 總計的國字大寫與阿拉伯數字 |
+| `sheet_amounts_differ` | 疊在一起的單據之間，實付或實收的金額與另一張的總計 |
 | `sheet_dates_differ` | 疊在一起的單據之間的日期 |
 
 ### 疊在一起的單據

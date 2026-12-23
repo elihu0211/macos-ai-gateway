@@ -149,8 +149,8 @@ With `task` set to `markdown` or `json`, `warnings` has what the [checks of amou
 | :--- | :--- |
 | `amounts_do_not_multiply` | Quantity × unit price and the amount of the row |
 | `amounts_do_not_add_up` | The items and the total |
-| `amount_in_words_differs` | The amount in Chinese words and in figures |
-| `sheet_amounts_differ` | The amounts of sheets that overlap |
+| `amount_in_words_differs` | The total in Chinese words and in figures |
+| `sheet_amounts_differ` | The amount paid or received on one of the sheets that overlap and the total on the other |
 | `sheet_dates_differ` | The dates of sheets that overlap |
 
 ### Sheets that overlap

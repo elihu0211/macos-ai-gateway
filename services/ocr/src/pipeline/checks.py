@@ -4,7 +4,9 @@ A wrong digit that every reader is sure of shows up here: the lines of an invoic
 Chinese capitals is another one, or a receipt and the bill it lies on name different sums. Nothing is corrected. What
 does not agree is named in a warning, and the lines are marked for a person, who sees which of them is wrong.
 
-Only what can be read as a whole is compared. An amount, a date or a label that is not clear gives no warning.
+Only what can be read as a whole is compared. An amount, a date or a label that is not clear gives no warning. A page
+names many sums that have nothing to do with one another, a premium and the sum insured, a total and a deposit, so an
+amount is only held against another one when its label says that both are the same.
 """
 from __future__ import annotations
 
@@ -27,7 +29,13 @@ _QUANTITY, _PRICE, _SUM = re.compile("數量"), re.compile("單價"), re.compile
 _SUBTOTAL = re.compile("銷售額合計|未稅|小計")
 _TAX = re.compile("營業稅|稅額")
 _TOTAL = re.compile("總計|總額|總金額|合計|總保險費|[應實]?[收付繳]金額|應[收付繳]總額")
+_PAID = re.compile("(?<!應)[收付繳]金額")
 _PAID_ON = re.compile("(?:繳費|收費|繳款|收款|付款|交易|消費)日期")
+# what may stand between a label and its amount in capitals: brackets, the currency, 大寫 and the same amount in figures
+_BETWEEN = r"(?:[():\d,.元圓整]|新[台臺]幣|NT\$?|TWD|\$|中文|國字|大寫)*"
+_NAMED_TOTAL = re.compile(f"(?:{_TOTAL.pattern}|^金額(?=.*大寫)|^(?=.*大寫)){_BETWEEN}$")
+_NO_NAME = re.compile(_BETWEEN)
+_AFTER_CAPITALS = re.compile(r"[元圓][整正]?(?:\(.*|\))?。?")
 
 
 class Labelled(NamedTuple):
@@ -75,15 +83,19 @@ def capitals(text: str) -> Decimal | None:
         return None
     total = section = 0
     digit: int | None = None
-    for character in found[0]:
+    for at, character in enumerate(found[0]):
         if character in _DIGITS:
             if digit:
                 return None  # two digits in a row: a unit is missing between them
             digit = _DIGITS[character]
         elif character in _UNITS:
-            section += (1 if digit is None and character == "拾" else digit or 0) * _UNITS[character]
+            if digit is None and character != "拾":
+                return None  # the digit before this unit is missing: 佰萬
+            section += (1 if digit is None else digit) * _UNITS[character]
             digit = None
         else:
+            if at == 0:
+                return None
             section += digit or 0
             total = total + section * 10 ** 4 if character == "萬" else (total + section) * 10 ** 8
             section, digit = 0, None
@@ -137,19 +149,52 @@ def _under(lines: Sequence[Line], places: Sequence[int], head: int) -> list[int]
                   key=lambda at: lines[at]["bbox"][1])
 
 
-def _items(lines: Sequence[Line], places: Sequence[int]) -> tuple[list[Finding], list[Labelled]]:
+def _names(text: str) -> bool:
+    """Whether a text says what an amount is, and is not just a currency, brackets or figures."""
+    return not _NO_NAME.fullmatch(text) or "大寫" in text
+
+
+def _name_beside(lines: Sequence[Line], places: Sequence[int], at: int) -> str | None:
+    """What names an amount in the lines to its left: the nearest one that says something."""
+    beside = [other for other in places if lines[other]["bbox"][2] <= lines[at]["bbox"][0] + 2
+              and _same_row(lines[at], lines[other])]
+    written = (_written(lines[other]) for other in sorted(beside, key=lambda other: -lines[other]["bbox"][2]))
+    return next(filter(_names, written), None)
+
+
+def _is_the_total(lines: Sequence[Line], places: Sequence[int], at: int) -> bool:
+    """Whether an amount in capitals is named as the total: by the label before it on its line, else by the nearest one
+    to its left, else by the amount or the label right above it."""
+    text = _written(lines[at])
+    found = _CAPITALS.search(text)
+    if not found or not _AFTER_CAPITALS.fullmatch(text[found.end():]):
+        return False  # 陸仟元以上
+    before = text[:found.start()]
+    name = before if _names(before) else _name_beside(lines, places, at)
+    if name is None:
+        left, top, right, bottom = lines[at]["bbox"]
+        above = [other for other in places if lines[other]["bbox"][0] < right and lines[other]["bbox"][2] > left
+                 and -2 <= top - lines[other]["bbox"][3] <= 2 * (bottom - top)]
+        if above:
+            nearest = max(above, key=lambda other: lines[other]["bbox"][3])
+            name = _written(lines[nearest])
+            name = name if _names(name) else _name_beside(lines, places, nearest)
+    return name is not None and _NAMED_TOTAL.search(name) is not None
+
+
+def _items(lines: Sequence[Line], places: Sequence[int]) -> tuple[list[Finding], list[Labelled], list[int]]:
     """The rows of an invoice under 數量, 單價 and 金額 -> (rows that do not multiply out, the sum of each row, or none
-    when one of the rows cannot be read)."""
+    when one of the rows cannot be read, and what else stands under 金額: a discount, the postage, a tax)."""
     heads = [[at for at in places if name.search(_written(lines[at])) and len(_written(lines[at])) <= 8]
              for name in (_QUANTITY, _PRICE, _SUM)]
     row = next(([quantity, price, total] for quantity in heads[0] for price in heads[1] for total in heads[2]
                 if _same_row(lines[quantity], lines[price]) and _same_row(lines[price], lines[total])
                 and lines[quantity]["bbox"][0] < lines[price]["bbox"][0] < lines[total]["bbox"][0]), None)
     if row is None:
-        return [], []
+        return [], [], []
     quantity, price, total = row
     columns = [_under(lines, places, head) for head in row]
-    findings, sums, complete = [], [], True
+    findings, sums, complete, used = [], [], True, set(row)
     for at in columns[0]:
         count = amount(_written(lines[at]))
         if count is None:
@@ -166,10 +211,12 @@ def _items(lines: Sequence[Line], places: Sequence[int]) -> tuple[list[Finding],
             complete = False
             continue
         sums.append(Labelled(_written(lines[total]), whole, (beside[1],)))
+        used.update((at, *beside))
         if abs(count * each - whole) >= 1:  # a unit price is often rounded
             findings.append(Finding("amounts_do_not_multiply", tuple(_written(lines[head]) for head in row),
                                     (at, *beside)))
-    return findings, sums if complete else []
+    others = [at for at in columns[2] if at not in used and any(map(str.isdigit, _written(lines[at])))]
+    return findings, sums if complete else [], others
 
 
 def _finding(code: str, *groups: Iterable[Labelled]) -> Finding:
@@ -180,34 +227,38 @@ def _finding(code: str, *groups: Iterable[Labelled]) -> Finding:
 
 def of_sheet(lines: Sequence[Line], places: Sequence[int]) -> list[Finding]:
     """What does not add up on one sheet."""
-    findings, items = _items(lines, places)
+    findings, items, others = _items(lines, places)
     subtotals = _amounts(lines, places, _SUBTOTAL)
     taken = {part.lines for part in subtotals}
     totals = [part for part in _amounts(lines, places, _TOTAL) if part.lines not in taken]
     taxes = _amounts(lines, places, _TAX)
     stated = subtotals or totals
-    if items and stated and sum(part.value for part in items) not in {part.value for part in (*subtotals, *totals)}:
-        findings.append(_finding("amounts_do_not_add_up", items, stated))
+    values = {part.value for part in (*subtotals, *totals)}
+    if items and stated and sum(part.value for part in items) not in values:
+        first = min(lines[part.lines[-1]]["bbox"][1] for part in stated)
+        if not any(lines[at]["bbox"][3] <= first for at in others):  # else the total is not of the items alone
+            findings.append(_finding("amounts_do_not_add_up", items, stated))
     if len(subtotals) == 1 and len(taxes) == 1 and totals:
         if subtotals[0].value + taxes[0].value not in {part.value for part in totals}:
             findings.append(_finding("amounts_do_not_add_up", subtotals, taxes, totals))
     if totals:
         for at in places:
             spelled = capitals(_written(lines[at]))
-            if spelled is not None and spelled not in {part.value for part in totals}:
+            if spelled is not None and spelled not in values and _is_the_total(lines, places, at):
                 findings.append(_finding("amount_in_words_differs", totals, [Labelled("中文大寫", spelled, (at,))]))
     return findings
 
 
 def between(lines: Sequence[Line], sheets: Sequence[Sequence[int]]) -> list[Finding]:
-    """What the sheets of one page state differently: the total, and the day it was paid."""
+    """What the sheets of one page state differently: the amount that was paid, and the day. Two receipts that only have
+    a total each are two purchases."""
     findings = []
     totals = [_amounts(lines, places, _TOTAL) for places in sheets]
     named = [part for part in totals if part]
-    if len(named) > 1:
-        for first, second in zip(named, named[1:]):
-            if not {part.value for part in first} & {part.value for part in second}:
-                findings.append(_finding("sheet_amounts_differ", first, second))
+    for first, second in zip(named, named[1:]):
+        paid = any(_PAID.search(part.label) for part in (*first, *second))
+        if paid and not {part.value for part in first} & {part.value for part in second}:
+            findings.append(_finding("sheet_amounts_differ", first, second))
     days = [{day for at in places for day in dates(_text(lines[at]))} for places in sheets]
     for number, places in enumerate(sheets):
         for at in places:

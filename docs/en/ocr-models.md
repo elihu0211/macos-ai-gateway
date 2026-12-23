@@ -55,7 +55,8 @@ Writing in the margin that runs from the bottom up, such as a note printed sidew
 With `task` set to `markdown` or `json`, rules check the numbers that were read: quantity × unit price against the amount, the items against the total, an amount in Chinese words against its figures, and the amounts and dates of sheets that overlap (years of the Republic of China are converted).
 
 - **They warn and never change a value.** The lines and fields of a mismatch are for review, and `warnings` names the kind ([codes](document-format.md#warnings-of-the-checks)).
-- A mismatch does not have to be a misreading: the receipt itself can be wrong. No warning does not prove the values right either; nothing is added up when a row has a number that could not be read.
+- **Only amounts whose labels mean the same money are compared.** An amount in Chinese words has to be named as the total, by a label on its line, to its left or right above it; a sum insured, a deposit or a fine is not compared. Between two sheets, one of them has to state the amount paid or received: two receipts that each have a total are two purchases.
+- A mismatch does not have to be a misreading: the receipt itself can be wrong. No warning does not prove the values right either: nothing is added up when a row has a number that could not be read, or when the amount column also has a discount, postage or a tax.
 
 ## Where a language model is involved
 
