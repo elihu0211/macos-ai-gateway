@@ -156,7 +156,7 @@ curl -s "http://127.0.0.1:4000/v1/documents/$ID/result?format=markdown" -H "Auth
 | 欄位 | 意義 |
 | :--- | :--- |
 | `decoder` | `hybrid-ocr` 的爭議行怎麼處理：`used`（送了解碼器）、`not-needed`、`off`（設定關閉）、`absent`（沒有完整版權重） |
-| `parse_status` | 結構化 `task` 的解析結果，`invalid` 表示 `text` 不是合法結構 |
+| `parse_status` | 結構化 `task` 的解析結果，`repaired` 表示拿掉了不完整的欄位，`invalid` 表示 `text` 不是合法結構 |
 | `review` | 這一頁要人工看的處數 |
 
 [`model_versions`](api.md#模型版本) 逐頁記：讀到一半時服務更新過的文件，各頁的版本可能不同。沒讀成的頁沒有這個欄位。

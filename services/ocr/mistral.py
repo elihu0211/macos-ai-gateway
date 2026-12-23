@@ -7,6 +7,7 @@ An option this service does not have is refused when the answer would lack a who
 """
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
@@ -14,9 +15,11 @@ from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+from annotation import Annotation
+
 _INDEXES = re.compile(r"\s*\d{1,9}(\s*-\s*\d{1,9})?\s*(,\s*\d{1,9}(\s*-\s*\d{1,9})?\s*)*")
-# what a language model would write about the page; nothing here makes up text
-ANNOTATIONS = ("document_annotation_format", "bbox_annotation_format")
+# what a language model would write about a picture; nothing here makes up text
+DESCRIPTIONS = "bbox_annotation_format"
 # `blocks` are in every answer that has a layout, and `id` only names the request
 KEPT = ("include_blocks", "id")
 
@@ -51,9 +54,9 @@ def one_based(pages: str | int | list[int] | None) -> str | None:
 def without_effect(options: Mapping[str, Any]) -> list[str]:
     """The options of a request this service does not have. A default counts as not given."""
     asked = [name for name, value in options.items() if value and name not in KEPT and value != {"type": "text"}]
-    for name in ANNOTATIONS:
-        if name in asked:
-            raise HTTPException(400, f"{name} is not supported; task kv returns the fields of a form")
+    if DESCRIPTIONS in asked:
+        raise HTTPException(400, f"{DESCRIPTIONS} is not supported: pictures are not described; "
+                                 "document_annotation_format returns the fields of a form")
     return asked
 
 
@@ -64,7 +67,8 @@ def _block(block: Mapping[str, Any], texts: Mapping[str, str]) -> dict[str, Any]
             **({"image_id": block["id"]} if block["type"] == "image" else {})}
 
 
-def answer(document: Mapping[str, Any], dpi: int, size: int, ignored: Sequence[str]) -> dict[str, Any]:
+def answer(document: Mapping[str, Any], dpi: int, size: int, ignored: Sequence[str],
+           annotation: Annotation | None = None) -> dict[str, Any]:
     """`document.v1` with the fields of Mistral's answer; `ignored` are the options that had no effect."""
     read: Sequence[Mapping[str, Any]] = document["pages"]
     pages: list[dict[str, Any]] = []
@@ -76,5 +80,10 @@ def answer(document: Mapping[str, Any], dpi: int, size: int, ignored: Sequence[s
                       "blocks": [_block(block, texts) for block in page["blocks"]],
                       "dimensions": {"dpi": dpi, "width": page["width"], "height": page["height"]}})
     warnings = [*document["warnings"], *({"page": read[0]["page"], "code": f"ignored_{name}"} for name in ignored)]
-    return {**document, "pages": pages, "warnings": warnings, "document_annotation": None,
+    annotated = None
+    if annotation:
+        filled, noted = annotation.fill(read)
+        annotated = json.dumps(filled, ensure_ascii=False)  # a string there too
+        warnings += noted
+    return {**document, "pages": pages, "warnings": warnings, "document_annotation": annotated,
             "usage_info": {"pages_processed": len(pages), "doc_size_bytes": size}}

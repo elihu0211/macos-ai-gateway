@@ -86,11 +86,19 @@ class Api(unittest.TestCase):
     def test_calls_through_the_gateway_carry_the_key_and_direct_ones_do_not(self):
         without = {name for name, item, auth in requests()
                    if auth["type"] == "noauth" and item["request"]["url"]["raw"].startswith("{{gateway}}")}
-        self.assertEqual({"閘道是否就緒", "401 沒有金鑰"}, without)
+        self.assertEqual({"閘道是否活著", "401 沒有金鑰"}, without)
         for name, item, auth in requests():
             if not item["request"]["url"]["raw"].startswith("{{gateway}}"):
                 with self.subTest(name):
                     self.assertEqual("noauth", auth["type"])
+
+    def test_every_call_through_the_gateway_is_open_from_outside(self):
+        tunnel: Any = yaml.safe_load((ROOT / "deploy" / "cloudflared.example.yml").read_text())
+        public = re.compile(tunnel["ingress"][0]["path"])
+        for name, item, _ in requests():
+            if item["request"]["url"]["raw"].startswith("{{gateway}}"):
+                with self.subTest(name):
+                    self.assertRegex(path(item["request"]).replace("{document_id}", "doc_0a1b"), public)
 
     def test_the_ocr_bodies_are_ones_the_service_takes(self):
         checked = 0

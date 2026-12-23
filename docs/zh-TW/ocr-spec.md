@@ -113,7 +113,7 @@ stateDiagram-v2
 | 手寫旗標（Azure 的 `isHandwritten`、Textract 的 `TextType`、Document AI 的 `styleInfo`） | 沒有 | 缺口 |
 | 選頁（Vision、Document AI、Azure、Mistral 的 `pages` 類參數） | `/v1/ocr` 與文件 API 的 `pages` | 採用 |
 | 影像品質分數（Document AI） | 沒有 | 缺口；目前靠每行信心值與待覆核 |
-| 用說明文字或 schema 抽欄位（Mistral 的 `document_annotation`） | `task=kv`，不收自訂 schema | 不採用：那是語言模型寫的內容，指不回頁面上的位置 |
+| 用說明文字或 schema 抽欄位（Mistral 的 `document_annotation`） | `/v1/ocr` 的 `document_annotation_format` | 採用 schema，值不由語言模型寫：用標籤對應頁面上讀到的欄位，每個值都指得回位置。說明文字（prompt）不採用 |
 | 指定版本（Azure 的 `api-version`、Document AI 的 processor version、Vision 的 `model`） | 路徑 `/v1`，模型版本由部署固定 | 不能指定；結果帶 `model_versions`，查得出是哪一版讀的 |
 
 ## 上限與失敗

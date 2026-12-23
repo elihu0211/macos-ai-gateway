@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pipeline import form_fields
 from pipeline.detector import MEAN, STD, cpu_session, infer, read_yaml
 from pipeline.preprocessor import quarter_turn
 from pipeline.versions import version_of
@@ -167,9 +168,9 @@ def ruled_cells(image: np.ndarray, text_height: float) -> list[Cell]:
     return sorted(cells, key=lambda c: (c.row, c.bbox[0]))
 
 
-def fill(cells: list[Cell], lines: list[dict]) -> tuple[list[list[str]], list[dict]]:
-    """Put every line into the cell that holds most of it. -> (text of each cell's lines, lines left over)."""
-    texts: list[list[str]] = [[] for _ in cells]
+def fill(cells: list[Cell], lines: list[dict]) -> tuple[list[list[dict]], list[dict]]:
+    """Put every line into the cell that holds most of it. -> (each cell's lines, lines left over)."""
+    held: list[list[dict]] = [[] for _ in cells]
     left = []
     for line in lines:
         shares = [overlap(line["bbox"], cell.bbox) for cell in cells]
@@ -177,16 +178,17 @@ def fill(cells: list[Cell], lines: list[dict]) -> tuple[list[list[str]], list[di
         if best is None or shares[best] == 0:
             left.append(line)
         else:
-            texts[best].append(line["text"])
-    return texts, left
+            held[best].append(line)
+    return held, left
 
 
-def table_html(cells: list[Cell], texts: list[list[str]]) -> str:
+def table_html(cells: list[Cell], held: list[list[dict]]) -> str:
     rows: dict[int, list[str]] = {}
-    for cell, parts in zip(cells, texts):
+    for cell, lines in zip(cells, held):
         span = "".join(f' {name}="{value}"' for name, value in (("colspan", cell.colspan), ("rowspan", cell.rowspan))
                        if value > 1)
-        rows.setdefault(cell.row, []).append(f"<td{span}>{html.escape(''.join(parts), quote=False)}</td>")
+        rows.setdefault(cell.row, []).append(
+            f"<td{span}>{html.escape(''.join(line['text'] for line in lines), quote=False)}</td>")
     return "<table>" + "".join(f"<tr>{''.join(rows[r])}</tr>" for r in sorted(rows)) + "</table>"
 
 
@@ -203,22 +205,25 @@ class Structure:
         self.table = Table(folder / "table", threads)
 
     def describe(self, image: np.ndarray, result: dict) -> dict:
-        """The page as sent and what was read on it -> the same result, its text now Markdown, plus regions.
+        """The page as sent and what was read on it -> the same result, its text now Markdown, plus regions and fields.
 
-        Disputed characters keep their marks. Boxes stay in the coordinates of the image as sent.
+        Disputed characters keep their marks; a field has the chosen reading and `review` instead. Boxes stay in the
+        coordinates of the image as sent.
         """
         turn = result.get("rotation", 0)
         upright = quarter_turn(turn, image.shape[1], image.shape[0])
-        lines = [{"text": line.get("marked") or line["text"], "bbox": move(line["bbox"], upright)}
+        lines = [{"text": line.get("marked") or line["text"], "plain": line["text"],
+                  "review": line.get("status") == "review", "confidence": line.get("confidence"),
+                  "bbox": move(line["bbox"], upright)}
                  for line in result["lines"]]
         document = self(np.ascontiguousarray(np.rot90(image, turn // 90)), lines)
         back = np.linalg.inv(upright)
-        for region in document["regions"]:
-            region["bbox"] = move(region["bbox"], back)
-        return {**result, "text": document["markdown"], "regions": document["regions"]}
+        for part in (*document["regions"], *document["fields"]):
+            part["bbox"] = move(part["bbox"], back)
+        return {**result, "text": document["markdown"], "regions": document["regions"], "fields": document["fields"]}
 
     def __call__(self, image: np.ndarray, lines: list[dict]) -> dict:
-        """Upright RGB page and its lines (bbox in page coordinates) -> {markdown, regions}."""
+        """Upright RGB page and its lines (bbox in page coordinates) -> {markdown, regions, fields}."""
         regions = self.layout(image)
         owner: dict[int, list[dict]] = {i: [] for i in range(len(regions))}
         loose = []
@@ -230,6 +235,7 @@ class Structure:
             else:
                 owner[best].append(line)
         blocks = []
+        outside, fields = list(loose), []  # the lines outside every table; what the tables hold
         for i, region in enumerate(regions):
             block = {"type": region.type, "bbox": [round(v) for v in region.bbox], "score": round(region.score, 2)}
             if region.type == "table":
@@ -242,18 +248,23 @@ class Structure:
                     cells = ruled_cells(crop, heights[len(heights) // 2] if heights else 24) or self.table(crop)
                 local = [{**line, "bbox": [line["bbox"][0] - x0, line["bbox"][1] - y0,
                                            line["bbox"][2] - x0, line["bbox"][3] - y0]} for line in owner[i]]
-                texts, left = fill(cells, local)
-                block["html"] = table_html(cells, texts)
+                held, left = fill(cells, local)
+                block["html"] = table_html(cells, held)
+                for field in form_fields.of_table([form_fields.Place(cell.bbox, cell.row, cell.rowspan, inside)
+                                                   for cell, inside in zip(cells, held)]):
+                    x, y, right, bottom = field["bbox"]
+                    fields.append({**field, "bbox": [x + x0, y + y0, right + x0, bottom + y0]})
                 # nothing that was read may disappear because the table model missed a cell
                 block["text"] = "\n".join(line["text"] for line in left)
             else:
                 block["text"] = "\n".join(line["text"] for line in owner[i])
+                outside += owner[i]
             blocks.append(block)
         for line in loose:  # outside every region: keep its place from top to bottom
             at = next((n for n, b in enumerate(blocks) if b["bbox"][1] > line["bbox"][1]), len(blocks))
             blocks.insert(at, {"type": "text", "bbox": [round(v) for v in line["bbox"]], "score": 0.0,
                                "text": line["text"]})
-        return {"markdown": markdown(blocks), "regions": blocks}
+        return {"markdown": markdown(blocks), "regions": blocks, "fields": form_fields.of_lines(outside) + fields}
 
 
 def markdown(blocks: list[dict]) -> str:

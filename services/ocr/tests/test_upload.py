@@ -187,8 +187,37 @@ class MistralFormat(Served):
 
     async def test_what_a_language_model_would_write_is_refused(self):
         with self.assertRaises(HTTPException) as raised:
-            await self.ask(file_of("PNG"), "image/png", document_annotation_format={"type": "json_object"})
+            await self.ask(file_of("PNG"), "image/png", bbox_annotation_format={"type": "json_schema"})
         self.assertEqual(raised.exception.status_code, 400)
+
+    async def test_a_schema_is_filled_from_the_fields(self):
+        schema = {"type": "object", "properties": {"name": {"type": "string", "title": "姓名"}, "重量": {"type": "number"}}}
+        asked = {"type": "json_schema", "json_schema": {"name": "form", "schema": schema}}
+        fields = [{"key": "姓名", "value": "王小明", "confidence": 0.4, "bbox": [1, 1, 9, 9], "review": True}]
+        read = {"width": 9, "height": 9, "engine": "pp-ocr", "text": "", "lines": [], "regions": [], "fields": fields}
+        with mock.patch.object(worker, "read_one", mock.AsyncMock(return_value=read)):
+            out = await self.ask(file_of("PNG"), "image/png", document_annotation_format=asked)
+        self.assertEqual(json.loads(out["document_annotation"]), {"name": "王小明", "重量": None})
+        self.assertEqual(out["pages"][0]["fields"], fields)
+        self.assertEqual(out["warnings"], [{"page": 1, "code": "annotation_review", "field": "name"},
+                                           {"page": 1, "code": "annotation_missing", "field": "重量"}])
+
+    async def test_a_schema_needs_a_task_that_finds_fields(self):
+        asked = {"type": "json_schema", "json_schema": {"name": "form", "schema": {"type": "object"}}}
+        source = mistral.Source(type="image_url", image_url="data:,")
+        for model, task in (("pp-ocr", "markdown"), ("sikadeer-ocr", "kv")):
+            body = worker.OcrRequest(model=model, document=source, document_annotation_format=asked)
+            self.assertEqual(body.chat().task, task)
+        with mock.patch.object(worker, "read_one") as reading:
+            for model, task in (("apple-vision", None), ("pp-ocr", "text"), ("sikadeer-ocr", "markdown")):
+                with self.assertRaises(HTTPException) as raised:
+                    await self.ask(file_of("PNG"), "image/png", model=model, task=task, document_annotation_format=asked)
+                self.assertEqual(raised.exception.status_code, 400)
+            with self.assertRaises(HTTPException) as raised:
+                uri = "data:image/png;base64," + base64.b64encode(file_of("PNG")).decode()
+                await post(json.dumps({"file": uri, "document_annotation_format": asked}).encode(), "application/json")
+            self.assertEqual(raised.exception.status_code, 400)
+            reading.assert_not_called()
 
     async def test_an_address_and_two_files_are_refused(self):
         address = {"type": "document_url", "document_url": "https://example.com/a.pdf"}

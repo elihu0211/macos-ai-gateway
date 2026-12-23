@@ -156,7 +156,7 @@ Each item of `pages[]` has `page`, `status`, `error`, `text`, `width`, `height`,
 | Field | Meaning |
 | :--- | :--- |
 | `decoder` | What happened to the disputed lines of `hybrid-ocr`: `used` (sent to the decoder), `not-needed`, `off` (by configuration), `absent` (no full weights) |
-| `parse_status` | For structured tasks; `invalid` means `text` is not a valid structure |
+| `parse_status` | For structured tasks; `repaired` means incomplete fields were left out, `invalid` that `text` is not a valid structure |
 | `review` | Places on this page a person should look at |
 
 [`model_versions`](api.md#model-versions) is recorded per page: a document whose reading an update of the service fell into may have pages of different versions. A page that was not read has none.
