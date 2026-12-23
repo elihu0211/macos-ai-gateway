@@ -7,11 +7,9 @@ Runs four setups on one Mac, beside the installed services, and writes one resul
 | setup | code | CoreML |
 | :-- | :-- | :-- |
 | `cpu` | main | off |
-| `main-gpu` | main | on, one set of sessions in every `fast` process, half as many of them |
+| `main-gpu` | main | on, one set of sessions in every process, so fewer of them |
 | `port-gpu-det` | this branch | one inference process, detector and recogniser on the GPU |
 | `port-cpu-det` | this branch | one inference process, recogniser on the GPU, detector on every worker's CPU |
-
-`cpu-x2` runs when `--setups` names it: `cpu` with twice as many `fast` processes, for a Mac with cores to spare.
 
 ## Run it on the test host
 

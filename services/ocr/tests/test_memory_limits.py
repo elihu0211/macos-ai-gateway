@@ -126,5 +126,21 @@ class Pools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.memory_limits(chosen), {"fast": 6000, "dual": 0, "full": 0})
 
 
+class Processes(unittest.TestCase):
+    def test_a_pool_fills_the_cores_and_stays_within_the_memory(self):
+        for cores, memory, coreml, fast, dual in (
+                (18, 48, False, 9, 4), (18, 36, False, 9, 4), (18, 48, True, 9, 4), (8, 24, False, 4, 2),
+                (8, 24, True, 2, 2),
+                (4, 16, False, 2, 1), (8, 8, False, 1, 1)):
+            with self.subTest(cores=cores, memory=memory, coreml=coreml):
+                self.assertEqual([worker.processes(pool, cores, memory, coreml) for pool in ("fast", "dual")],
+                                 [fast, dual])
+
+    def test_every_process_that_was_asked_for_can_work(self):
+        for workers, cores in ((9, 18), (12, 18), (30, 18), (1, 4)):
+            with self.subTest(workers=workers, cores=cores):
+                self.assertGreaterEqual(cores // worker.cost("fast", workers, cores), min(workers, cores))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,13 +1,9 @@
 """Compare where the OCR service does its work, beside the installed services and without touching them.
 
     cpu           main, CoreML off
-    main-gpu      main, CoreML on: every fast process has its own GPU sessions, half as many of them
+    main-gpu      main, CoreML on: every process has its own GPU sessions, so there are fewer of them
     port-gpu-det  this branch: one inference process holds all GPU sessions, the detector's included
     port-cpu-det  this branch: the inference process reads the lines, every worker detects on its CPU
-
-Only when --setups names it:
-
-    cpu-x2        cpu with twice as many fast processes, what the GPU has to beat on a Mac with cores to spare
 
 Each setup gets its own service on a loopback port of its own, its own CoreML cache and documents folder under
 --work, and reads the installed models without writing to them. The full SikaDeer-OCR is never loaded. Phases:
@@ -46,10 +42,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from accuracy import SETS, page_files, score
-from measure import (LOCAL, Limits, Neighbour, Sampler, busy_reasons, free_percent, health, host, others_cpu,
-                     pressure, processes, roles)
-from report import render
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+
+from accuracy import SETS, page_files, score  # noqa: E402
+from aigw.settings import memory_gb, performance_cores  # noqa: E402
+from measure import (LOCAL, Limits, Neighbour, Sampler, busy_reasons, free_percent, health, host,  # noqa: E402
+                     others_cpu, pressure, processes, roles)
+from report import render  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -64,17 +63,14 @@ class Setup:
     coreml: bool
     inference: bool
     det_shapes: list[list[int]] | None = None  # None: what the tree ships with
-    times: float = 1  # fast processes, times what the service decides; main's documentation says half for its GPU option
 
 
 SETUPS = {
     "cpu": Setup("main", False, False),
-    "main-gpu": Setup("main", True, False, times=0.5),
+    "main-gpu": Setup("main", True, False),
     "port-gpu-det": Setup("port", True, True, PAGE_SHAPES),
     "port-cpu-det": Setup("port", True, True, []),
-    "cpu-x2": Setup("main", False, False, times=2),
 }
-STANDARD = ("cpu", "main-gpu", "port-gpu-det", "port-cpu-det")
 
 
 class Failed(Exception):
@@ -240,9 +236,8 @@ class Run:
         for folder in ("steps", "readings", "logs", "config", "documents"):
             (self.work / folder).mkdir(parents=True, exist_ok=True)
         self.machine = host()
-        cores = self.machine["performance_cores"] or self.machine["cores"]
-        self.fast = args.workers or min(8, max(1, cores // 2))  # as services/ocr/worker.py decides
-        self.dual = max(1, cores // 4)
+        self.cores, self.memory = performance_cores(), memory_gb()
+        self.dual = max(1, self.cores // 4)
         self.limits = Limits(args.min_free, int((args.max_gb or self.machine["ram_gb"] * 0.6) * 1e9))
         self.pages = page_files(self.data, args.limit)
         flash = self.models / "sikadeer-flash-ocr"
@@ -294,7 +289,9 @@ class Run:
                 "minutes": self.args.soak_minutes if phase == "soak" else None}
 
     def workers(self, setup: Setup) -> int:
-        return max(1, int(self.fast * setup.times))
+        """Fast processes, as services/ocr/worker.py of that tree decides."""
+        each, once = (6, 0) if setup.tree == "main" and setup.coreml else (3, 9 if setup.coreml else 0)
+        return self.args.workers or max(1, min(self.cores // 2, (self.memory - 8 - once) // each))
 
     def environment(self, name: str, flash: bool) -> dict[str, str]:
         """Only what is named here: nothing of the caller's OCR_ settings reaches the test service."""
@@ -531,7 +528,7 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--out", type=Path, help="the results file (default: <work>/results.md)")
     parser.add_argument("--models", type=Path, default=Path("~/macos-ai-gateway/models"),
                         help="models of the installed service, only read (default: %(default)s)")
-    parser.add_argument("--setups", default=",".join(STANDARD), help=f"of {', '.join(SETUPS)}; default: %(default)s")
+    parser.add_argument("--setups", default=",".join(SETUPS), help="default: %(default)s")
     parser.add_argument("--phases", default=",".join(PHASES), help="default: %(default)s")
     parser.add_argument("--workers", type=int, help="fast processes (default: as the service decides)")
     parser.add_argument("--rounds", type=int, default=2, help="timing rounds (default: %(default)s)")

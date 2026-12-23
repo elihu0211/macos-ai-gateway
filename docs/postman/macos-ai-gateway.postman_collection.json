@@ -2608,7 +2608,7 @@
         }
        ],
        "cookie": [],
-       "body": "{\n  \"status\": \"ok\",\n  \"fast\": \"ready\",\n  \"dual\": \"ready\",\n  \"full\": \"absent\",\n  \"lanes\": {\n    \"fast\": {\n      \"slots\": 2,\n      \"queue\": 64,\n      \"pending\": 0,\n      \"done\": 28,\n      \"rejected\": 0,\n      \"seconds\": 0.066\n    },\n    \"dual\": {\n      \"slots\": 2,\n      \"queue\": 32,\n      \"pending\": 0,\n      \"done\": 0,\n      \"rejected\": 0,\n      \"seconds\": 1.0\n    },\n    \"full\": {\n      \"slots\": 1,\n      \"queue\": 16,\n      \"pending\": 0,\n      \"done\": 0,\n      \"rejected\": 0,\n      \"seconds\": 1.0\n    }\n  },\n  \"bodies\": {\n    \"budget_mb\": 2048,\n    \"used_mb\": 0,\n    \"requests\": 0,\n    \"rejected\": 0\n  },\n  \"merged_jobs\": 0,\n  \"documents\": {\n    \"unfinished\": 0\n  }\n}"
+       "body": "{\n  \"status\": \"ok\",\n  \"fast\": \"ready\",\n  \"dual\": \"ready\",\n  \"full\": \"absent\",\n  \"lanes\": {\n    \"fast\": {\n      \"slots\": 2,\n      \"queue\": 64,\n      \"pending\": 0,\n      \"done\": 28,\n      \"rejected\": 0,\n      \"seconds\": 0.066\n    },\n    \"dual\": {\n      \"slots\": 2,\n      \"queue\": 32,\n      \"pending\": 0,\n      \"done\": 0,\n      \"rejected\": 0,\n      \"seconds\": 1.0\n    },\n    \"full\": {\n      \"slots\": 1,\n      \"queue\": 16,\n      \"pending\": 0,\n      \"done\": 0,\n      \"rejected\": 0,\n      \"seconds\": 1.0\n    }\n  },\n  \"cores\": {\n    \"total\": 4,\n    \"used\": 0\n  },\n  \"bodies\": {\n    \"budget_mb\": 2048,\n    \"used_mb\": 0,\n    \"requests\": 0,\n    \"rejected\": 0\n  },\n  \"merged_jobs\": 0,\n  \"documents\": {\n    \"unfinished\": 0\n  }\n}"
       }
      ]
     },

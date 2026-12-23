@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 from aigw import queueing  # noqa: E402
 from aigw.memory import MB, footprint  # noqa: E402
 from aigw.queueing import (  # noqa: E402
-    Abandoned, Bodies, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool)
+    Abandoned, Bodies, Cores, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool)
 
 kept = []  # what the jobs below leave in memory
 
@@ -175,6 +175,71 @@ class BodiesTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(bodies.used(), 200)
 
 
+class Holder:
+    """A job that holds cores until it is told to end."""
+
+    def __init__(self, cores, pool, cost, started):
+        self.end = asyncio.Event()
+        self.task = asyncio.create_task(self.run(cores, pool, cost, started))
+
+    async def run(self, cores, pool, cost, started):
+        async with cores.hold(pool, cost):
+            started()
+            await self.end.wait()
+
+
+class CoresTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.cores, self.started = Cores(8), []
+
+    async def start(self, pool, cost, name=None):
+        job = Holder(self.cores, pool, cost, lambda: self.started.append(name or pool))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        return job
+
+    async def finish(self, *jobs):
+        for job in jobs:
+            job.end.set()
+        await asyncio.gather(*(job.task for job in jobs))
+        await asyncio.sleep(0)
+
+    async def test_a_pool_alone_gets_every_core_and_no_more(self):
+        jobs = [await self.start("fast", 2) for _ in range(5)]
+        self.assertEqual((len(self.started), self.cores.stats()), (4, {"total": 8, "used": 8}))
+        await self.finish(jobs[0])
+        self.assertEqual(len(self.started), 5)
+        await self.finish(*jobs[1:])
+        self.assertEqual(self.cores.stats()["used"], 0)
+
+    async def test_the_first_job_of_a_pool_never_waits_for_another_pool(self):
+        busy = [await self.start("dual", 4) for _ in range(2)]
+        quick = await self.start("fast", 2)
+        self.assertEqual(self.started, ["dual", "dual", "fast"])
+        await self.finish(quick, *busy)
+
+    async def test_a_waiting_job_starts_when_its_pool_has_none_left_though_no_core_is_free(self):
+        slow = [await self.start("dual", 4), await self.start("fast", 2), await self.start("fast", 2)]
+        waiting = await self.start("dual", 4, "second dual")
+        await self.finish(slow[1])
+        self.assertNotIn("second dual", self.started)
+        more = await self.start("fast", 2, "behind it")
+        self.assertNotIn("behind it", self.started)  # though two cores are free
+        await self.finish(slow[0])
+        self.assertEqual(self.started[-2:], ["second dual", "behind it"])
+        await self.finish(slow[2], waiting, more)
+
+    async def test_one_that_is_cancelled_gives_its_place_back(self):
+        jobs = [await self.start("dual", 4) for _ in range(3)]
+        behind = await self.start("fast", 2)
+        jobs[2].task.cancel()  # still waiting
+        jobs[1].task.cancel()  # running
+        await asyncio.gather(jobs[1].task, jobs[2].task, return_exceptions=True)
+        self.assertEqual(self.cores.stats()["used"], 6)
+        await self.finish(jobs[0], behind)
+        self.assertEqual((self.cores.stats()["used"], len(self.cores.waiting)), (0, 0))
+
+
 class FootprintTest(unittest.TestCase):
     def test_it_grows_with_the_memory_a_process_uses(self):
         before = footprint(os.getpid())
@@ -250,6 +315,20 @@ class WorkerPoolTest(unittest.IsolatedAsyncioTestCase):
         results = await asyncio.gather(*(pool.run(double, [n, n], batch=True) for n in (1, 2, 3)))
         await busy
         self.assertEqual([part[0][1] for part in results], [2, 2, 2])
+
+    async def test_pools_that_share_the_cores_start_one_job_more_than_fits_at_most(self):
+        cores, most = Cores(4), 0
+        pools = [WorkerPool(size, timeout=20, share=(cores, name, cost))
+                 for name, size, cost in (("fast", 4, 1), ("dual", 2, 2))]
+        for pool in pools:
+            self.addAsyncCleanup(pool.close)
+        await asyncio.gather(*(pool.run(pid_of, None) for pool in pools for _ in range(8)))  # all started
+        jobs = [asyncio.create_task(pool.run(sleep, 0.2)) for pool in pools for _ in range(6)]
+        while not all(job.done() for job in jobs):
+            most = max(most, cores.used)
+            await asyncio.sleep(0.01)
+        self.assertEqual([await job for job in jobs], [0.2] * 12)
+        self.assertEqual((most, cores.used), (6, 0))  # four jobs of fast, and the one dual may always run
 
     async def test_hung_job_is_killed_without_affecting_the_other_process(self):
         pool = await self.pool(size=2, timeout=3)

@@ -7,11 +7,9 @@
 | 配置 | 程式 | CoreML |
 | :-- | :-- | :-- |
 | `cpu` | main | 關 |
-| `main-gpu` | main | 開，每個 `fast` 行程各有一套 session，行程數減半 |
+| `main-gpu` | main | 開，每個行程各有一套 session，所以行程較少 |
 | `port-gpu-det` | 本分支 | 單一推論行程，偵測與辨識都在 GPU |
 | `port-cpu-det` | 本分支 | 單一推論行程，辨識在 GPU，偵測在各 worker 的 CPU |
-
-`cpu-x2` 要用 `--setups` 指名才跑：`fast` 行程加倍的 `cpu`，給核心有餘的 Mac。
 
 ## 在測試主機執行
 

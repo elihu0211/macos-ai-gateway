@@ -383,6 +383,7 @@ Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
  "lanes": {"fast": {"slots": 4, "queue": 64, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "dual": {"slots": 2, "queue": 32, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0},
            "full": {"slots": 1, "queue": 16, "pending": 0, "done": 0, "rejected": 0, "seconds": 1.0}},
+ "cores": {"total": 8, "used": 0},
  "bodies": {"budget_mb": 2048, "used_mb": 0, "requests": 0, "rejected": 0},
  "merged_jobs": 0}
 ```
@@ -393,6 +394,7 @@ Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
 | `slots`, `queue` | Worker processes, and places to wait |
 | `pending`, `done`, `rejected` | In the service now; finished and turned away since start |
 | `seconds` | Moving average of one job |
+| `cores` | Cores the `fast` and `dual` pools share, and how many their jobs count for now; `used` can exceed `total`, because each pool may always run one job |
 | `bodies` | Memory set aside for request bodies, how many requests hold it, and how many were turned away since start |
 | `merged_jobs` | Requests whose disputed lines shared a decoder call |
 | `inference` | Only with `OCR_COREML` on: the process that holds the GPU sessions is `running` or `down`. While it is down the workers read on their CPU, so the status stays `ok` |

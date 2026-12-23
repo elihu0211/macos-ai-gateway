@@ -256,7 +256,23 @@ Apple Vision runs one recognition at a time inside a process, so more threads ad
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Pages per minute | 210 | 390 | 700 | 960 | 1160 |
 
-Each process takes about 0.5 GB. The default is half the performance cores, which leaves the rest to the gateway, the database and decoding.
+Each process takes about 0.5 GB.
+
+### Two pools share the cores
+
+`fast` and `dual` each have processes for the whole machine: one per 2 cores and one per 4, efficiency cores not counted. A job counts for that many cores and starts when they are free, first come, first served. So one kind of work alone gets the whole machine, and two kinds together do not start more than the machine can run. Each pool may always run one job, so a small image never waits for a long page of the other pool. The cores are counted, not bound: macOS places the threads. `full` is not counted, because it computes on the GPU.
+
+Pages per minute by the number of `fast` + `dual` processes, on an M5 Max with 18 cores and 48 GB (40 phone photos and scans, 8 to 24 callers at once, checked 2026-12):
+
+| Processes | 3 + 1 | 6 + 3 | 9 + 4 |
+| :--- | ---: | ---: | ---: |
+| `apple-vision` alone | 490 | 870 | 1200 |
+| `pp-ocr` alone | 41 | 56 | 54 |
+| `hybrid-ocr` alone | 15 | 28 | 29 |
+| `pp-ocr` + `hybrid-ocr` together | 34 + 10 | 31 + 12 | 37 + 10 |
+| Peak memory of the whole service, the three `pp-ocr` and `hybrid-ocr` loads | 9.6 GB | 15.5 GB | 19.4 GB |
+
+The first column is what the formula gave when it counted only the 6 fastest cores. `pp-ocr` and `hybrid-ocr` read the same text in all three. With one caller at a time, a page takes as long as before: 5 seconds with `pp-ocr`, 9 with `hybrid-ocr`. Two kinds together gain little, because 3 + 1 processes already kept 14 of the 18 cores busy. With 9 + 4 processes that did not share, the peak was 22 GB instead of 18, at about the same speed (2 threads per process).
 
 ### Pixels go to Vision directly
 
@@ -308,7 +324,7 @@ The Neural Engine is not used. ONNX Runtime keeps the FP32 of the model and Core
 | `fast`, `markdown` included | 2.1 GB | 2.7 GB | 4 GB |
 | `dual` | 2.4 GB | 2.9 GB | 5 GB |
 
-Measured on an M5 Max with macOS 27.3 and `coreml:` off, checked 2026-12. With the default numbers of processes, all of them at their peak at once take about 16 GB on a machine with 6 performance cores and the full model on the GPU, and about 23 GB with 8 performance cores and the full model on the CPU. What a page takes, on top of the 0.3 to 1 GB between pages:
+Measured on an M5 Max with macOS 27.3 and `coreml:` off, checked 2026-12. With the default numbers of processes, the most that can be at its peak at once takes about 36 GB on a machine with 18 cores and the full model on the GPU (9 `fast` and 1 `dual` at work, 3 `dual` idle), and about 23 GB with 8 performance cores and the full model on the CPU. On a machine with less memory for its cores there are fewer processes: 8 GB are left for the full model and the other programs, and each process counts for 3 GB. What a page takes, on top of the 0.3 to 1 GB between pages:
 
 - **Text detection**: 1.3 GB for a page of 2048 × 1536 pixels and up to 2 GB for a square one. A larger page is first scaled down to 2048 pixels a side.
 - **SikaDeer-Flash, by the area of the piece it reads**: attention grows with the square of the area. A line of text takes a few MB, a box of 768 × 768 pixels 1.3 GB and one of 1280 × 1280 10 GB. The detector sometimes draws such a box around part of a picture. So a piece of more than 768 × 768 pixels is scaled down to that area, and pieces of more than 512 × 512 are read one at a time.
