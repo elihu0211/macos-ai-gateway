@@ -3,7 +3,7 @@
 `Bodies` decides whether there is memory for the body of a request, before it is read.
 `Lane` decides whether a request may come in.
 `WorkerPool` feeds worker processes from one queue, merges compatible jobs, and replaces a process
-that hangs, dies or takes too much memory without disturbing the others.
+that hangs, dies, takes too much memory or cannot load what it needs without disturbing the others.
 """
 import asyncio
 import collections
@@ -27,6 +27,8 @@ log = logging.getLogger("uvicorn.error")
 
 # seconds between two looks at the memory of a process that is working
 WATCH_EVERY = 0.1
+# seconds before a process that could not load what it needs is started again: one number for each further try
+RELOAD_AFTER = (5.0, 30.0)
 
 
 class Overloaded(Exception):
@@ -46,7 +48,9 @@ class Rejected(Exception):
 
 
 class WorkerFailed(Exception):
-    """A worker process hung, exited or took too much memory. It has been replaced, so the request can be retried."""
+    """A worker process hung, exited or took too much memory. It has been replaced, so the request can be retried.
+
+    A job raises it, or a kind of it, when a process it started itself did: the worker stays then."""
 
 
 class _TooLarge(Exception):
@@ -206,14 +210,17 @@ def _die_with_parent() -> None:
 class _Process:
     """One worker process. Its own executor, so that a crash or a kill affects nothing else."""
 
-    def __init__(self, preload: Callable[[], object] | None) -> None:
+    def __init__(self, preload: Callable[[], object] | None, retried: bool) -> None:
         self.executor = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
                                             initializer=_die_with_parent)
         self.state = "absent"
+        self.retried = retried  # whether another process is started in its place if this one cannot load
+        self.loading: Future[object] | None = None
         if preload:
             # load whatever it needs now so that the first requests do not wait for it
             self.state = "loading"
-            self.executor.submit(preload).add_done_callback(self._loaded)
+            self.loading = self.executor.submit(preload)
+            self.loading.add_done_callback(self._loaded)
 
     def _loaded(self, future: Future[object]) -> None:
         if future.cancelled():
@@ -222,6 +229,18 @@ class _Process:
         self.state = "failed" if error else "ready"
         if error:
             log.error("worker failed to start: %s", error)
+
+    async def failed_to_load(self, timeout: float | None = None) -> bool:
+        """Wait for what it loads when it starts. True when that failed; False when it worked, when there is
+        nothing to load, or when it is not over after `timeout` seconds."""
+        if not self.loading:
+            return False
+        waiting = asyncio.wrap_future(self.loading)
+        try:
+            done, _ = await asyncio.wait([waiting], timeout=timeout)
+            return bool(done) and (waiting.cancelled() or waiting.exception() is not None)
+        finally:
+            waiting.cancel()
 
     def _children(self) -> dict[int, Any]:
         # before Python 3.14 there is no public way to reach the child of an executor
@@ -255,13 +274,21 @@ class WorkerPool:
 
     A process that takes more than `memory_limit` bytes while it works is killed like one that hangs, because a
     small file can unfold into gigabytes. The limit covers the models too; 0 is no limit.
+
+    A process whose `preload` fails is "failed" until another is started in its place, after a while and as often as
+    RELOAD_AFTER says. Till then it leaves the jobs to processes that are not "failed"; when there is none it runs
+    them itself, and one that succeeds makes it "ready" but does not call the new start off: not every job uses what
+    could not load. After the last try it takes jobs like any other.
     """
 
     def __init__(self, size: int, preload: Callable[[], object] | None = None, batch_limit: int = 0,
                  timeout: float = 300, record: Callable[[float], None] | None = None, memory_limit: int = 0) -> None:
         self.preload, self.batch_limit, self.timeout, self.memory_limit = preload, batch_limit, timeout, memory_limit
         self.record = record  # called with the duration of the call, once per job, waiting time excluded
-        self.processes = [_Process(preload) for _ in range(size)]
+        self.working = [asyncio.Lock() for _ in range(size)]  # held while the process in that place runs a job
+        self.reloading = asyncio.Lock()
+        self.reloads: set[asyncio.Task[None]] = set()
+        self.processes = [self._start(index) for index in range(size)]
         self.jobs: collections.deque[_Job] = collections.deque()
         self.arrived = asyncio.Event()
         self.merged = 0
@@ -288,9 +315,10 @@ class WorkerPool:
         return await job.future
 
     async def close(self) -> None:
-        for task in self.tasks:
+        tasks = [*self.tasks, *self.reloads]
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         for process in self.processes:
             process.kill()
 
@@ -299,15 +327,24 @@ class WorkerPool:
         states = {process.state for process in self.processes}
         return next(state for state in ("ready", "loading", "absent", "failed") if state in states)
 
-    async def _next(self) -> _Job:
-        while not self.jobs:
-            self.arrived.clear()
-            await self.arrived.wait()
+    def _leaves_jobs(self, index: int) -> bool:
+        """Whether the process in this place is to be replaced and another one may serve meanwhile."""
+        process = self.processes[index]
+        return (process.retried and process.state == "failed"
+                and any(other.state != "failed" for other in self.processes))
+
+    async def _next(self, index: int) -> _Job:
+        while not self.jobs or self._leaves_jobs(index):
+            if self.jobs:
+                await asyncio.sleep(WATCH_EVERY)  # look again: there may be another process in this place by then
+            else:
+                self.arrived.clear()
+                await self.arrived.wait()
         return self.jobs.popleft()
 
-    async def _take(self) -> list[_Job]:
-        """The next job, plus the neighbours that can share its call."""
-        batch = [await self._next()]
+    async def _take(self, index: int) -> list[_Job]:
+        """The next job for the process in this place, plus the neighbours that can share its call."""
+        batch = [await self._next(index)]
         first = batch[0]
         if first.batch and self.batch_limit:
             size = len(first.payload)
@@ -326,10 +363,35 @@ class WorkerPool:
             wanted.append(job)
         return wanted
 
+    def _start(self, index: int) -> _Process:
+        """A process for one place in the pool, watched until it has loaded."""
+        process = _Process(self.preload, bool(RELOAD_AFTER))
+        if self.preload:
+            task = asyncio.create_task(self._reload(index, process))
+            self.reloads.add(task)
+            task.add_done_callback(self.reloads.discard)
+        return process
+
     def _replace(self, index: int) -> _Process:
         self.processes[index].kill()
-        self.processes[index] = _Process(self.preload)
+        self.processes[index] = self._start(index)
         return self.processes[index]
+
+    async def _reload(self, index: int, process: _Process) -> None:
+        """While the process in this place cannot load what it needs, start another after a while, a few times."""
+        for retry, delay in enumerate(RELOAD_AFTER, 1):
+            if not await process.failed_to_load():
+                return
+            await asyncio.sleep(delay)
+            # one at a time: processes that failed while loading together must not meet again
+            async with self.reloading:
+                async with self.working[index]:  # never under a job
+                    if self.processes[index] is not process:
+                        return  # a job has had it replaced
+                    log.warning("starting the worker process again, retry %d of %d", retry, len(RELOAD_AFTER))
+                    process.kill()
+                    process = self.processes[index] = _Process(self.preload, retry < len(RELOAD_AFTER))
+                await process.failed_to_load(self.timeout)
 
     def _too_large(self, process: _Process) -> bool:
         used = process.footprint() if self.memory_limit else 0
@@ -352,51 +414,55 @@ class WorkerPool:
 
     async def _serve(self, index: int) -> None:
         while True:
-            jobs = await self._take()
-            if not jobs:
-                continue
-            payload = jobs[0].payload
-            if jobs[0].batch:
-                payload = list(itertools.chain.from_iterable(job.payload for job in jobs))
-                self.merged += len(jobs) - 1
-            process = self.processes[index]
-            started = time.perf_counter()
+            jobs = await self._take(index)
+            if jobs:
+                async with self.working[index]:
+                    await self._call(index, jobs)
+
+    async def _call(self, index: int, jobs: list[_Job]) -> None:
+        """Run the jobs as one call in the process of this place, and give each its answer."""
+        payload = jobs[0].payload
+        if jobs[0].batch:
+            payload = list(itertools.chain.from_iterable(job.payload for job in jobs))
+            self.merged += len(jobs) - 1
+        process = self.processes[index]
+        started = time.perf_counter()
+        try:
             try:
-                try:
-                    future = process.executor.submit(jobs[0].function, payload)
-                except BrokenProcessPool:
-                    # it died while idle: nothing has run yet, so replace it and carry on
-                    log.error("worker process exited while idle, replacing it")
-                    process = self._replace(index)
-                    future = process.executor.submit(jobs[0].function, payload)
-                result = await self._result(process, future)
-            except (TimeoutError, BrokenProcessPool, _TooLarge) as error:
-                reason = ("timed out" if isinstance(error, TimeoutError) else
-                          "took too much memory" if isinstance(error, _TooLarge) else "exited")
-                log.error("worker process %s, replacing it", reason)
-                self._replace(index)
-                self._fail(jobs, WorkerFailed(f"worker process {reason} and was restarted, please retry"))
-            except Exception as error:  # the job itself failed; the process is still usable
-                if not isinstance(error, Rejected):
-                    kind = type(error).__name__
-                    log.error("job failed: %s at %s", kind, _where(error))
-                    error = JobFailed(kind)
-                self._fail(jobs, error)
-            else:
-                process.state = "ready"
-                if self.record:
-                    for _ in jobs:
-                        self.record(time.perf_counter() - started)
-                start = 0
-                for job in jobs:
-                    if job.batch:
-                        part, start = result[start:start + len(job.payload)], start + len(job.payload)
-                    else:
-                        part = result
-                    if not job.future.done():
-                        job.future.set_result(part)
-            if self._too_large(self.processes[index]):  # what this job left behind must not fail the next one
-                self._replace(index)
+                future = process.executor.submit(jobs[0].function, payload)
+            except BrokenProcessPool:
+                # it died while idle: nothing has run yet, so replace it and carry on
+                log.error("worker process exited while idle, replacing it")
+                process = self._replace(index)
+                future = process.executor.submit(jobs[0].function, payload)
+            result = await self._result(process, future)
+        except (TimeoutError, BrokenProcessPool, _TooLarge) as error:
+            reason = ("timed out" if isinstance(error, TimeoutError) else
+                      "took too much memory" if isinstance(error, _TooLarge) else "exited")
+            log.error("worker process %s, replacing it", reason)
+            self._replace(index)
+            self._fail(jobs, WorkerFailed(f"worker process {reason} and was restarted, please retry"))
+        except Exception as error:  # the job itself failed; the process is still usable
+            if not isinstance(error, (Rejected, WorkerFailed)):
+                kind = type(error).__name__
+                log.error("job failed: %s at %s", kind, _where(error))
+                error = JobFailed(kind)
+            self._fail(jobs, error)
+        else:
+            process.state = "ready"
+            if self.record:
+                for _ in jobs:
+                    self.record(time.perf_counter() - started)
+            start = 0
+            for job in jobs:
+                if job.batch:
+                    part, start = result[start:start + len(job.payload)], start + len(job.payload)
+                else:
+                    part = result
+                if not job.future.done():
+                    job.future.set_result(part)
+        if self._too_large(self.processes[index]):  # what this job left behind must not fail the next one
+            self._replace(index)
 
     @staticmethod
     def _fail(jobs: list[_Job], error: BaseException) -> None:

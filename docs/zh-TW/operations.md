@@ -158,7 +158,7 @@ git push origin v1.0.0
 
 ## 調整併發
 
-用自己的實際影像壓測。一次改一個設定（`apple-vision`、`pp-ocr` 改 `OCR_FAST_WORKERS`，`hybrid-ocr` 改 `OCR_DUAL_WORKERS`），重啟後再跑一次：
+用自己的實際影像壓測，金鑰的上限要高於壓測的量：新金鑰預設[同時 16 件](configuration.md#閘道與存取)。一次改一個設定（`apple-vision`、`pp-ocr` 改 `OCR_FAST_WORKERS`，`hybrid-ocr` 改 `OCR_DUAL_WORKERS`），重啟後再跑一次：
 
 ```bash
 read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
@@ -244,10 +244,15 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 3. 執行 `scripts/setup.sh`，複製舊機器的備份檔、`models/` 與 `settings.env`。
 4. 照[還原資料庫](#還原資料庫)匯入。虛擬金鑰、使用者與用量隨資料庫帶過去；`admin` 密碼是新機器產生的。
 
-用內附 Caddy 時，它的 CA 不在備份裡。新機器會自己產生一個，原本的呼叫端就全部連不上。二選一：
+有用 Cloudflare Tunnel 時，主機名與 Tunnel 都可以沿用，呼叫端不用改：
 
-- **沿用**：第一次執行 `scripts/service.sh install` 之前，把舊機器的 `~/Library/Application Support/Caddy/pki/` 整個用 SSH 複製到新機器的同一個位置，新機器確認可用後刪掉舊機器上的。裡面有 CA 的私鑰，不要經過雲端硬碟或 email。主機名不變，呼叫端就不用改。
-- **換新**：重新[交付根憑證](deploy-server.md#交付根憑證)與新的指紋。舊機器的私鑰可能外洩時一定要選這個。
+1. 用 SSH 把舊機器 `~/.cloudflared/` 的 `config.yml` 與 `<UUID>.json` 複製到新機器的同一個位置，改掉 `config.yml` 裡的使用者名稱。`<UUID>.json` 是憑證，不要經過雲端硬碟或 email。
+2. 新機器[設成常駐服務](deploy-server.md#設成常駐服務)。
+3. 確認可用後，在舊機器停掉並刪除 `~/.cloudflared/`。兩台同時執行時，請求會分到任一台：
+
+```bash
+cloudflared service uninstall
+```
 
 ## 升級相依
 
@@ -264,3 +269,5 @@ scripts/service.sh uninstall
 ```bash
 scripts/service.sh uninstall --documents
 ```
+
+這也會刪掉[刪除紀錄](documents-api.md#刪除紀錄)與簽章金鑰，而被解除安裝刪掉的文件本身不會有紀錄。紀錄要留存時，先把文件資料夾裡的 `documents.db*` 與 `record-key*` 複製到別處。

@@ -13,11 +13,13 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `service.sh install` prints `Bootstrap failed` | The account is not logged in to the desktop | Log in through Screen Sharing and run it again |
 | `User interaction is not allowed` | The Keychain is locked in SSH | `security unlock-keychain` |
 | `error: database litellm exists but the Keychain has no LITELLM_SALT_KEY` | Different account, or the item was deleted | Put the original value back as in [Move to another machine](operations.md#move-to-another-machine) |
-| `error: PROXY_HOSTNAME is set but caddy is missing` | Caddy not installed | `brew install caddy` |
 | The gateway keeps restarting | It cannot reach the database at start | Start PostgreSQL; launchd retries |
 | `/ui` returns 404 | A LiteLLM version without the Admin UI | Run `scripts/setup.sh` again with the locked versions |
+| Downloading weights answers 401 or 403, or `SikaDeer-Flash-OCR was not downloaded` appears | The terms on the model page are not accepted, or the token cannot read gated repositories | Accept the terms and make the token as in [deployment step 6](deploy-server.md#6-download-the-sikadeer-weights), then download again |
+| Starting PostgreSQL by hand with `pg_ctl` fails: `postmaster became multithreaded during startup` | No valid locale | Use `brew services start postgresql@18`, which sets `LC_ALL`, or set `LC_ALL` yourself first |
 | Adding a model in the Admin UI says `Set 'STORE_MODEL_IN_DB='True'`, or models added there are gone | Models are loaded from `gateway/config.yaml` only | Do not set the variable; [change that file](operations.md#change-settings) on a development machine, then update the server |
 | Services are gone after a reboot | Nobody has logged in | See [Server deployment](deploy-server.md#2-decide-how-to-recover-after-a-reboot) |
+| `/health` answers 503 with `failed`, and the log says `worker failed to start: …` | A worker process could not load its models when it started | The service replaces the process and tries twice more, after 5 and 30 s (`starting the worker process again` in the log). If it stays `failed`, fix what follows `worker failed to start:`, then run `scripts/service.sh restart` |
 | With `OCR_COREML=true`, the first start takes a minute or two, and a request in that time may time out | Core ML compiles reader A for 6 shapes once, 6 to 12 s each on a cold macOS cache; `/health` shows `loading` for the pool meanwhile | Wait for `CoreML: rec on the GPU for 6 of 6 shapes` in `ocr.log`, then retry. A request waits at most 300 s, the smoke test's included, and `HEALTH_TRIES` does not change that: `/health` answers while the pool is still loading. Shapes already compiled are kept in `var/coreml`, so a second try is shorter and later starts just load them |
 | With `OCR_COREML=true` the machine swaps or worker processes are killed | Each `fast` process takes about 2 GB more, and more still with extra shapes or a larger batch in `coreml:` (see it with `footprint`; the resident size does not show GPU memory) | Halve `OCR_FAST_WORKERS` in `settings.env`, or remove `OCR_COREML` if that is not enough, and run `scripts/service.sh restart` |
 | `ocr.log` says `CoreML: … stays on the CPU` or `no CoreML provider` | A shape did not compile, or ONNX Runtime has no Core ML provider | The CPU does that work and the results are valid, only slower; delete `var/coreml` and restart to build again, or set `OCR_COREML=false` to stop trying |
@@ -26,9 +28,11 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
-| Certificate error, or `Untrusted` from the Python client | The program was not given Caddy's root, the server has a new authority, or a firewall on the way inspects TLS | [Give the root to the program](deploy-server.md#hand-out-the-root-certificate). If it has it, see on the caller who issued the certificate received (`openssl s_client -connect <name>.local:443 -servername <name>.local </dev/null 2>/dev/null \| openssl x509 -noout -issuer`): if that is the company's authority, ask IT to exclude this host from decryption. Never turn verification off |
-| 403 `Forbidden` on `/ui` through Caddy | Your address is not in `PROXY_ADMIN_RANGES` | Use an SSH tunnel to port 4000, or add the address |
-| 524 through Cloudflare | No answer within 125 seconds | Send smaller pages, lower concurrency, or call over the LAN |
+| Certificate error, or `Untrusted` from the Python client | A firewall on the way inspects TLS, or the hostname is more than one level below the domain and the certificate does not cover it | On the caller, [see who issued the certificate](security.md#3-how-do-callers-know-the-certificate-is-the-real-one): if that is the company's authority, ask IT to exclude this host from decryption. Use a hostname of one level, such as `ai.example.com`. Never turn verification off |
+| 403 with `error code: 1010` | Cloudflare's Browser Integrity Check refuses the caller's User-Agent, such as the default one of Python's `urllib` | [Turn it off for this hostname](deploy-server.md#settings-at-cloudflare), or have the program send a `User-Agent` of its own |
+| `cloudflared` keeps restarting and logs ``use `cloudflared tunnel run` to start tunnel`` | The service definition written by `cloudflared service install` lacks `tunnel run` | [Add the two arguments](deploy-server.md#run-it-as-a-service) |
+| 404 on `/ui` at the public address | The tunnel publishes only the calling paths | Use the [SSH tunnel](deploy-server.md#8-issue-keys) to port 4000 |
+| 524 through Cloudflare | No answer within 125 seconds | Use the [Documents API](documents-api.md), send smaller pages, or lower concurrency |
 
 ## Status codes
 
@@ -38,9 +42,16 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | 400 `cannot decode image` | Not PNG, JPEG, TIFF, WebP or BMP (HEIC, for example), or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
 | 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
-| 400 `Invalid model name passed in` | Misspelled `model` when calling with the master key | Fix the name |
+| 400 `Invalid model name passed in` | Misspelled `model` with a key that is not limited to certain models, the master key included | Fix the name |
+| `task`, `dpi` or `char_boxes` of `/v1/ocr` has no effect and gives no error | It is at the top level of the request, where the gateway drops it | Put it inside [`extra_body`](api.md#what-to-send) |
+| `/v1/ocr` read the page after the one you wanted | `pages` counts from 0 through the gateway | Subtract 1; only the [Documents API](documents-api.md) counts from 1 |
+| 400 `invalid provider: openai` | `/v1/ocr` was called with `redact` | De-identify through [Chat Completions](redact-api.md) |
+| 413 `… pages; this endpoint reads up to …` | More pages than `/v1/ocr` reads at once | Send batches with `pages`, or use the Documents API |
+| 415 `not a PDF, PNG, …` | `/v1/ocr` got another format or a broken file | Convert it to a supported format |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
 | 429 `request bodies already take …` | The requests being served hold as many megabytes as `OCR_BODY_BUDGET_MB` or `REDACT_BODY_BUDGET_MB` allows | Back off and retry, send smaller images, or lower concurrency; raise the setting if there is memory to spare |
+| 429 `Rate limit exceeded for api_key …` | The key is at its limit of requests at a time or a minute, which the message names | Lower the caller's concurrency, or raise the limits of that key in the Admin UI; the default for new keys is [a setting](configuration.md#gateway-and-access) |
+| A failed request has no error text on the **Logs** page | It is not stored in the database, on purpose | Search `gateway.log` for the time of the request |
 | 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
 | 503 `Worker at capacity` | The gateway holds `GATEWAY_MAX_REQUESTS` requests; a client that was still uploading may see a broken connection instead | Lower the callers' concurrency; if memory allows, raise [the setting](configuration.md#gateway-and-access) |
 | 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh` for PP-OCRv6, layout, table and Flash, do [step 6](deploy-server.md#6-download-the-sikadeer-weights) for the full model, then restart |
@@ -60,7 +71,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `escalated` stays 0 in `hybrid-ocr` while many lines are disputed | No full weights, `full.escalate` is `false`, or the `full` queue is usually full | Check `full` and `rejected` in `/health` |
 | `sikadeer-ocr` makes many errors on small text of a full page | Long edge resized to 1280 px | Use `hybrid-ocr` |
 | Full-width punctuation becomes half-width | Model behaviour | Apply NFKC normalization before comparing |
-| Simplified characters appear | Behaviour of `apple-vision`; or `OCR_LANGUAGES` lists Simplified Chinese or Japanese | Use `pp-ocr` or `hybrid-ocr`, with only Traditional Chinese and English in `OCR_LANGUAGES` |
+| Simplified characters appear | `apple-vision`, and requests whose whole page the full model reads (`sikadeer-ocr`, `kv`), are not held to Traditional; or `OCR_LANGUAGES` lists Simplified Chinese or Japanese | Use `pp-ocr` or `hybrid-ocr`, with only Traditional Chinese and English in `OCR_LANGUAGES` |
 | `finish_reason` is `length` | The model output repeated or ran too long | Review that page by hand |
 
 ## Documents API

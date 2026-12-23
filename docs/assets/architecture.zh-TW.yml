@@ -13,7 +13,7 @@ bands:
     name: 入口
     note: 選用
     rows:
-      - - {id: entry, at: [7, 15], text: [Caddy 或 Cloudflare Tunnel, 給其他機器的 TLS]}
+      - - {id: entry, at: [7, 15], text: [Cloudflare Tunnel, 給其他機器的 TLS]}
   - color: purple
     name: 閘道
     note: 4000 埠

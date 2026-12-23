@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STORED = ("documents.db", "documents.db-wal", "documents.db-shm", "files/doc_1/source", "incoming/half")
+STORED = ("documents.db", "documents.db-wal", "documents.db-shm", "files/doc_1/source", "incoming/half",
+          "record-key", "record-key.pub")
 
 
 class Scripts(unittest.TestCase):
@@ -44,7 +45,7 @@ class Uninstall(Scripts):
 
     def test_says_that_documents_stay_and_how_to_delete_them(self):
         code, output = self.uninstall()
-        self.assertEqual((code, len(self.left())), (0, 6), output)
+        self.assertEqual((code, len(self.left())), (0, 8), output)
         self.assertIn(str(self.documents), output)
         self.assertIn("uninstall --documents", output)
 
@@ -62,7 +63,7 @@ class Uninstall(Scripts):
 
     def test_a_mistyped_option_deletes_nothing(self):
         code, _ = self.uninstall("--document")
-        self.assertEqual((code, len(self.left())), (1, 6))
+        self.assertEqual((code, len(self.left())), (1, 8))
 
 
 class Advice(Scripts):
@@ -80,8 +81,10 @@ class Advice(Scripts):
         path.write_text(text)
         path.chmod(0o755)
 
-    def check(self, filevault, backup, sleep):
-        for name, body in (("curl", ""), ("fdesetup", f"exit {filevault}"), ("tmutil", f"echo '[{backup}]  x'"),
+    def check(self, filevault, backup, sleep, open_to="nobody"):
+        # open_to: the connection that PostgreSQL takes without a password
+        takes = f'[ "$PGPASSFILE" = /dev/null ] && [ -z "${{PGPASSWORD:-}}" ] && case "$*" in *{open_to}*) exit 0 ;; esac; exit 2'
+        for name, body in (("curl", ""), ("psql", takes), ("fdesetup", f"exit {filevault}"), ("tmutil", f"echo '[{backup}]  x'"),
                            ("pmset", f"echo ' displaysleep 10'; echo ' sleep                {sleep} (sleep prevented by x)'")):
             self.write(self.tmp / "gateway/.venv/bin" / name, f"#!/bin/bash\n{body}\n")
         return self.run_script(self.tmp / "scripts/healthcheck.sh")
@@ -94,6 +97,13 @@ class Advice(Scripts):
         self.assertEqual((code, output.count("warning:")), (0, 3), output)
         for word in ("FileVault", "tmutil addexclusion", "sleep"):
             self.assertIn(word, output)
+
+    def test_a_database_that_asks_no_password_is_named(self):
+        # as the superuser over TCP, as the gateway over TCP, and as the gateway over the socket
+        for open_to in ('"-h 127.0.0.1 -U "*" -d postgres "', '"-h 127.0.0.1 -U litellm "', '"-w -U litellm "'):
+            code, output = self.check(0, "Excluded", 0, open_to)
+            self.assertEqual((code, output.count("warning:")), (0, 1), f"{open_to}: {output}")
+            self.assertIn("without a password", output)
 
 
 if __name__ == "__main__":

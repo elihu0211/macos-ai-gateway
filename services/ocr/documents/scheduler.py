@@ -12,6 +12,7 @@ import logging
 from typing import Protocol
 
 from aigw.queueing import JobFailed, Rejected, WorkerFailed
+from documents.render import select_pages
 
 from documents.store import Store
 
@@ -104,9 +105,10 @@ class Scheduler:
         try:
             if kind == "split":
                 count = await self.reader.count_pages(job)
-                if not 0 < count <= self.max_pages:
-                    raise Rejected(413, f"{count} pages; a document may have 1 to {self.max_pages}")
-                self.store.set_pages(job_id, count)
+                numbers = select_pages(job.get("page_selection"), count)
+                if not 0 < len(numbers) <= self.max_pages:
+                    raise Rejected(413, f"{len(numbers)} pages; a document may have 1 to {self.max_pages}")
+                self.store.set_pages(job_id, numbers)
             else:
                 self.store.page_done(job_id, page, await self.reader.read_page(job, page))
                 self.lost.pop(job_id, None)

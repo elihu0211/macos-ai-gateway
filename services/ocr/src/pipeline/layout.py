@@ -1,6 +1,19 @@
 """Reading order of detected lines."""
 from __future__ import annotations
 
+import statistics
+from bisect import bisect_right
+from itertools import groupby
+
+# What it takes to read a page column by column. Read that way, a table or a form comes apart, so only what is
+# clearly running text set side by side is taken for columns; anything else is read row by row
+MIN_LINES = 3  # in each column
+MIN_CHARS = 10  # of the median line of each; the labels and cells of a form or a table are shorter
+MIN_FILL = 0.75  # of the width of its column, taken by the median line
+MIN_BALANCE = 0.6  # the narrowest column against the widest; a margin note or a label beside its value is narrower
+MAX_SPACE = 2.2  # under the median line, in line heights; PP-OCR gives 2 at double spacing, a roomy table 2.4 up
+WIDE = 0.6  # a line that takes this much of the text runs across the columns
+
 
 def is_column(line: dict) -> bool:
     """A column of vertical text: tall, and more than one character (a single narrow glyph is tall too)."""
@@ -8,15 +21,85 @@ def is_column(line: dict) -> bool:
     return y1 - y0 > 1.5 * (x1 - x0) and len(line["text"]) > 1
 
 
-def reading_order(lines: list[dict]) -> list[dict]:
-    """Mostly columns: right to left. Otherwise rows top to bottom, left to right within a row."""
-    if sum(map(is_column, lines)) * 2 > len(lines):
-        return sorted(lines, key=lambda line: -line["bbox"][0])
+def _middle(line: dict) -> float:
+    return (line["bbox"][1] + line["bbox"][3]) / 2
+
+
+def _rows(lines: list[dict]) -> list[dict]:
+    """Rows top to bottom, left to right within a row."""
     rows: list[list[dict]] = []
-    for line in sorted(lines, key=lambda line: (line["bbox"][1] + line["bbox"][3]) / 2):
-        center = (line["bbox"][1] + line["bbox"][3]) / 2
-        if rows and rows[-1][0]["bbox"][1] <= center <= rows[-1][0]["bbox"][3]:
+    for line in sorted(lines, key=_middle):
+        if rows and rows[-1][0]["bbox"][1] <= _middle(line) <= rows[-1][0]["bbox"][3]:
             rows[-1].append(line)
         else:
             rows.append([line])
     return [line for row in rows for line in sorted(row, key=lambda line: line["bbox"][0])]
+
+
+def _gutters(lines: list[dict]) -> list[float]:
+    """The middles of the upright strips that hardly a line crosses, with text on both sides of them."""
+    if not lines:
+        return []
+    left, right = min(line["bbox"][0] for line in lines), max(line["bbox"][2] for line in lines)
+    narrow = [line["bbox"] for line in lines if line["bbox"][2] - line["bbox"][0] <= WIDE * (right - left)]
+    crossing = len(narrow) // 8  # a centred heading or a page number may stand in the way
+    starts, ends = sorted(box[0] for box in narrow), sorted(box[2] for box in narrow)
+    edges = sorted({*starts, *ends})
+    gutters: list[float] = []
+    start, text_before = None, False
+    for a, b in zip(edges, edges[1:]):
+        if bisect_right(starts, a) - bisect_right(ends, a) > crossing:  # the lines that reach from a to b
+            if start is not None:
+                gutters.append((start + a) / 2)
+                start = None
+            text_before = True
+        elif text_before and start is None:
+            start = a
+    return gutters
+
+
+def _close_set(column: list[dict]) -> bool:
+    """Do its lines follow one another as the lines of a paragraph do?"""
+    boxes = [line["bbox"] for line in sorted(column, key=_middle)]
+    space = statistics.median(lower[1] - upper[3] for upper, lower in zip(boxes, boxes[1:]))
+    return space <= MAX_SPACE * statistics.median(box[3] - box[1] for box in boxes)
+
+
+def _set_side_by_side(columns: list[list[dict]]) -> bool:
+    if any(len(column) < MIN_LINES for column in columns):
+        return False
+    widths = [max(line["bbox"][2] for line in column) - min(line["bbox"][0] for line in column) for column in columns]
+    return min(widths) >= MIN_BALANCE * max(widths) and all(
+        _close_set(column)
+        and statistics.median(len(line["text"].strip()) for line in column) >= MIN_CHARS
+        and statistics.median(line["bbox"][2] - line["bbox"][0] for line in column) >= MIN_FILL * width
+        for column, width in zip(columns, widths))
+
+
+def reading_order(lines: list[dict]) -> list[dict]:
+    """Mostly columns of vertical text: right to left. Otherwise rows top to bottom, left to right within a row;
+    but where the page is set in columns, one column after the other, between the lines that run across them.
+
+    Characters are counted, not lines: beside vertical text the detector often finds the punctuation marks as lines
+    of their own, more of them than there are columns."""
+    if sum(len(line["text"]) for line in lines if is_column(line)) * 2 > sum(len(line["text"]) for line in lines):
+        return sorted(lines, key=lambda line: -line["bbox"][0])
+    gutters = _gutters(lines)
+    if not gutters:
+        return _rows(lines)
+
+    def crosses(line: dict) -> bool:
+        return any(line["bbox"][0] < gutter < line["bbox"][2] for gutter in gutters)
+
+    ordered: list[dict] = []
+    for across, part in groupby(sorted(lines, key=_middle), key=crosses):
+        stretch = list(part)
+        columns: list[list[dict]] = [[] for _ in range(len(gutters) + 1)]
+        if not across:
+            for line in stretch:
+                columns[sum(gutter < (line["bbox"][0] + line["bbox"][2]) / 2 for gutter in gutters)].append(line)
+        if not across and _set_side_by_side(columns):
+            ordered += [line for column in columns for line in _rows(column)]
+        else:
+            ordered += _rows(stretch)
+    return ordered

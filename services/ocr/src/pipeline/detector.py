@@ -15,6 +15,7 @@ import yaml
 
 from config import Coreml, Detector as DetectorOptions
 from pipeline.inference import on_gpu
+from pipeline.versions import version_of
 
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
@@ -56,6 +57,7 @@ class TextDetector:
         self.unclip = options.unclip_ratio if options.unclip_ratio is not None else shipped["unclip_ratio"]
         self.max_candidates = shipped.get("max_candidates", 3000)
         self.max_side = options.max_side
+        self.version = version_of(folder / "inference.onnx")
         self.session = cpu_session(folder / "inference.onnx", threads)
         # a page is padded up to one of a few sizes, and the GPU reads it; larger pages and the rest stay on the CPU
         self.gpu = on_gpu(folder / "inference.onnx", self.session, [(1, 3, h, w) for h, w in coreml.det_shapes],

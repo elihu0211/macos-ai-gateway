@@ -13,7 +13,8 @@ from config import Coreml
 from pipeline.detector import cpu_session, infer, read_yaml, split_wide
 from pipeline.fixed_shapes import best_frames
 from pipeline.inference import on_gpu
-from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
+from pipeline.versions import version_of
+from recognizers.base import LineRead, banned_indices, frames_to_text, simplified_indices
 
 
 class PPOCRv6Reader:
@@ -24,6 +25,7 @@ class PPOCRv6Reader:
         characters = read_yaml(folder / "inference.yml")["PostProcess"]["character_dict"]
         self.table = [""] + [str(c) for c in characters] + [" "]
         self.height, self.max_ratio, self.batch = height, max_ratio, batch
+        self.version = version_of(folder / "inference.onnx")
         self.session = cpu_session(folder / "inference.onnx", threads)
         # The GPU takes `rec_batch` lines a call, at one of the widths, so that it sees a handful of shapes only. Core ML
         # keeps buffers for every shape that grow with the batch, and a larger batch hardly reads a line any faster.
@@ -31,7 +33,7 @@ class PPOCRv6Reader:
         self.gpu = on_gpu(folder / "inference.onnx", self.session,
                           [(self.gpu_batch, 3, height, w) for w in coreml.rec_widths], coreml) if coreml else None
         # the model is multilingual and writes Simplified forms on poor Traditional pages
-        self.banned = [i for i, c in enumerate(self.table) if traditional_only and len(c) == 1 and is_simplified(c)]
+        self.banned = simplified_indices(self.table) if traditional_only else []
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
 
     def classes(self, banned: str) -> list[int]:

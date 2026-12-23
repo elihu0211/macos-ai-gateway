@@ -21,18 +21,17 @@ Install it pinned to a tag: `macos-ai-gateway-client @ git+https://github.com/<o
 What stays with the application, because it depends on the application's data and policy: the cache by image
 hash, the budget per case, the circuit breaker, what an unreadable page means, and the audit record.
 
-## A gateway with its own authority
+## From another machine
 
-Behind the bundled Caddy the gateway has a certificate of its own authority. Give the client the root certificate,
-after [comparing its fingerprint](../../docs/en/deploy-server.md#hand-out-the-root-certificate):
+Use the address published through [Cloudflare Tunnel](../../docs/en/deploy-server.md#10-let-other-machines-in):
 
 ```python
-client = OcrClient("https://<name>.local", api_key, ca_file="root.crt")
+client = OcrClient("https://ai.example.com", api_key)
 ```
 
-That root is then the only one trusted. A firewall that inspects TLS cannot stand in for the gateway, even on a
-computer that trusts the firewall's root: the call fails with `Untrusted` before the key or the page is sent.
-`SSL_CERT_FILE=root.crt` is weaker: certificates in the folder of `SSL_CERT_DIR`, or in OpenSSL's default one, are still trusted.
+Its certificate is public and checked against the system's trust store; a certificate that does not verify raises
+`Untrusted` before the key or the page is sent. For a gateway behind a proxy of your own, `ca_file` names the only root
+to trust, and `client_cert` and `client_key` are the certificate to show.
 
 ## Errors
 
@@ -41,7 +40,7 @@ computer that trusts the firewall's root: the call fails with `Untrusted` before
 | `RateLimited` | 429 | yes, honouring `Retry-After` |
 | `Unavailable` | 502, 503, 504, 524, no connection, timeout | yes |
 | `Untrusted` | the certificate did not verify; nothing was sent | no |
-| `Unauthorized` | 401, 403 | no |
+| `Unauthorized` | 401, 403; or the client certificate was not accepted | no |
 | `Rejected` | other 4xx | no |
 | `InvalidResponse` | 200 with a body that is not the documented result | no |
 

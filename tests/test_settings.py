@@ -72,10 +72,10 @@ class Pipeline(unittest.TestCase):
                          (shipped.cpu.reader_a_threads, shipped.models.structure, shipped.arbiter))
 
     def test_the_settings_of_the_machine_come_after_the_file(self):
-        mine = self.config("cpu: {fast_workers: 2}\nrecognizer: {a_traditional_only: false}",
+        mine = self.config("cpu: {fast_workers: 2}\nrecognizer: {traditional_only: false}",
                            OCR_FAST_WORKERS="3", PPOCR_MODEL_DIR="/other")
         self.assertEqual((mine.cpu.fast_workers, mine.models.ppocr), (3, pathlib.Path("/other")))
-        self.assertFalse(mine.recognizer.a_traditional_only)  # nobody set OCR_LANGUAGES
+        self.assertFalse(mine.recognizer.traditional_only)  # nobody set OCR_LANGUAGES
         for value, enabled in (("", True), ("false", False)):
             self.assertEqual(self.config("coreml: {enabled: true}", OCR_COREML=value).coreml.enabled, enabled, value)
 
@@ -150,15 +150,39 @@ class Scripts(unittest.TestCase):
         self.assertIn("--port 4100", output)
         self.assertEqual((env["OCR_API_BASE"], env["REDACT_REQUEST_TIMEOUT"]), ("http://127.0.0.1:9001/v1", "1800"))
 
-    def test_the_proxy_lets_through_what_the_services_take(self):
-        self.stub("caddy")
-        code, output, env = self.script("scripts/proxy.sh", PROXY_HOSTNAME="ai.example.com")
-        limits = "PROXY_PORT", "PROXY_MAX_BODY_MB", "PROXY_MAX_DOCUMENT_MB", "PROXY_ADMIN_RANGES", "GATEWAY_PORT"
-        self.assertEqual((code, [env[name] for name in limits]), (0, ["443", "32", "51", "127.0.0.1/32 ::1/128", "4000"]), output)
-        for name in re.findall(r"\{\$(\w+)\}", (ROOT / "deploy/Caddyfile").read_text()):
-            self.assertTrue(env.get(name), f"deploy/Caddyfile reads {name}, which scripts/proxy.sh does not give")
-        _, _, env = self.script("scripts/proxy.sh", PROXY_HOSTNAME="ai.example.com", REDACT_MAX_BODY_MB="64", DOCUMENTS_MAX_MB="80")
-        self.assertEqual((env["PROXY_MAX_BODY_MB"], env["PROXY_MAX_DOCUMENT_MB"]), ("64", "81"))
+    def gateway_config(self, **environ):
+        """The settings file the gateway is started with."""
+        self.stub("litellm")
+        code, output, _ = self.script("gateway/run.sh", **environ)
+        self.assertEqual(code, 0, output)
+        found = re.search(r"--config (\S+)", output)
+        assert found, output
+        return cast("dict[str, Any]", yaml.safe_load((self.checkout / found[1]).read_text(encoding="utf-8")))
+
+    def test_a_new_key_gets_limits(self):
+        # as numbers: LiteLLM passes what it reads from the environment on as text, and the database refuses that
+        given = self.gateway_config()["litellm_settings"]["default_key_generate_params"]
+        self.assertEqual(given, {"max_parallel_requests": 16, "rpm_limit": 600})
+        given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="4", KEY_RPM_LIMIT="0", TRUST_LOCAL_PROXY="true")
+        self.assertEqual(given["litellm_settings"]["default_key_generate_params"], {"max_parallel_requests": 4})
+        self.assertEqual(given["general_settings"]["trusted_proxy_ranges"], ["127.0.0.1/32"])
+        given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="0", KEY_RPM_LIMIT="0")
+        self.assertFalse(given["litellm_settings"]["default_key_generate_params"])
+
+    def test_the_database_gets_no_error_texts(self):
+        kept_out = self.gateway_config()["general_settings"]["spend_logs_metadata_fields"]
+        self.assertEqual(kept_out, {"exclude": ["error_information"]})
+
+    def test_nothing_turns_on_the_recording_of_content(self):
+        self.stub("litellm")
+        self.settings.write_text("STORE_PROMPTS_IN_SPEND_LOGS=true\n")
+        code, output, env = self.script("gateway/run.sh", LITELLM_LOG="info")
+        self.assertEqual((code, env["STORE_PROMPTS_IN_SPEND_LOGS"], env["LITELLM_LOG"]), (0, "false", "info"), output)
+        for level in ("DEBUG", "debug", "verbose"):
+            code, output, _ = self.script("gateway/run.sh", LITELLM_LOG=level)
+            self.assertEqual(code, 1, output)
+            self.assertIn("LITELLM_LOG must be", output)
+            self.assertNotIn("--port", output)
 
     def test_the_backup_keeps_as_many_as_asked(self):
         self.stub("pg_dump", '#!/bin/bash\nwhile [ "$1" != -f ]; do shift; done\necho new >"$2"\n')
@@ -196,6 +220,34 @@ class Lists(unittest.TestCase):
         listed = cast("dict[str, Any]", yaml.safe_load((ROOT / "gateway/config.yaml").read_text(encoding="utf-8")))["model_list"]
         self.assertEqual({entry["model_name"] for entry in listed}, {*worker.MODELS, "redact"})
         self.assertEqual(set(get_args(Model)), set(worker.MODELS))
+
+    def test_an_ocr_model_has_one_entry_for_chat_and_one_for_the_ocr_route(self):
+        # Chat calls stay off the second entry because of its supported_endpoints; for /v1/ocr LiteLLM looks at the
+        # weights only. With `order` in place of weights a failed call would reach the service twice.
+        import worker
+
+        listed = cast("dict[str, Any]", yaml.safe_load((ROOT / "gateway/config.yaml").read_text(encoding="utf-8")))["model_list"]
+        for model in worker.MODELS:
+            chat, ocr = [entry for entry in listed if entry["model_name"] == model]
+            self.assertEqual((chat["litellm_params"]["model"], chat["litellm_params"]["weight"]), (f"openai/{model}", 0))
+            self.assertEqual((ocr["litellm_params"]["model"], ocr["litellm_params"]["weight"]), (f"mistral/{model}", 1))
+            self.assertEqual((ocr["model_info"]["supported_endpoints"], ocr["model_info"]["enforce_supported_endpoints"]),
+                             (["/v1/ocr"], True))
+            self.assertNotIn("model_info", chat)
+        self.assertFalse([entry for entry in listed if "order" in entry["litellm_params"]])
+
+    def test_the_tunnel_publishes_the_calling_paths_only(self):
+        tunnel = re.search(r"path: (\^.+)", (ROOT / "deploy/cloudflared.example.yml").read_text())
+        assert tunnel
+        for path in ("/v1/chat/completions", "/v1/ocr", "/v1/models", "/v1/documents", "/health/liveliness",
+                     "/v1/documents/doc_0123456789abcdef01234567"):
+            self.assertRegex(path, tunnel[1])
+        for path in ("/result", "/events", "/deletion-record"):
+            self.assertRegex("/v1/documents/doc_0123456789abcdef01234567" + path, tunnel[1])
+        # cloudflared matches the path as it was sent, so a pattern with .* would pass these on to the gateway
+        for path in ("/v1/documents/../ui", "/v1/documents/x/../../key/info", "/v1/documents/doc_1/../../ui", "/ui",
+                     "/key/generate", "/health/readiness"):  # readiness tells about the database
+            self.assertNotRegex(path, tunnel[1])
 
     def test_the_manual_has_every_setting(self):
         for language in ("en", "zh-TW"):

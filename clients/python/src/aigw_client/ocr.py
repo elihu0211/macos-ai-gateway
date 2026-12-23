@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import random
@@ -45,7 +46,8 @@ class Untrusted(GatewayError):
 
 
 class Unauthorized(GatewayError):
-    """401 or 403: the key is wrong or may not use the model."""
+    """401 or 403: the key is wrong or may not use the model. Or no HTTP status: the gateway did not accept the client
+    certificate, or asked for one that was not given."""
 
 
 class Rejected(GatewayError):
@@ -155,26 +157,48 @@ def retry_after(headers: Mapping[str, str] | Message[str, str] | None) -> float 
     return None
 
 
+NO_CLIENT_CERTIFICATE = "the gateway did not accept the client certificate, or none was given"
+
+
+def refused_client_certificate(error: BaseException) -> bool:
+    """The gateway's alert about our certificate, or about having none. TLS 1.3 sends it after the handshake, so it
+    can arrive while the answer is read, outside of URLError."""
+    cause = error.reason if isinstance(error, urllib.error.URLError) else error
+    alert = str(cause.reason) if isinstance(cause, ssl.SSLError) else ""
+    return "ALERT" in alert and ("CERTIFICATE" in alert or "UNKNOWN_CA" in alert)
+
+
 class OcrClient:
     """base_url: where `/v1/chat/completions` lives, without the path.
 
-    ca_file: the root certificate (PEM) of a gateway with its own authority, such as the bundled Caddy. It is then
+    ca_file: the root certificate (PEM) of a gateway whose certificate comes from an authority of your own. It is then
     the only one trusted: not the certificates of the system, nor SSL_CERT_FILE and SSL_CERT_DIR, so a firewall that
     inspects TLS cannot stand in for the gateway even on a computer that trusts the firewall's own root.
+    client_cert: the certificate (PEM) of this caller, for a gateway that asks for one (mutual TLS). client_key: its
+    key, unless the same file holds both.
     headers: sent with every request, for example the two of a Cloudflare Access service token.
     sleep and random: replaceable, so tests need no waiting."""
 
     def __init__(self, base_url: str, api_key: str, *, model: str = "hybrid-ocr", timeout: float = 600.0,
                  max_retries: int = 4, backoff: float = 1.0, headers: Mapping[str, str] | None = None,
                  ca_file: str | os.PathLike[str] | None = None,
+                 client_cert: str | os.PathLike[str] | None = None, client_key: str | os.PathLike[str] | None = None,
                  sleep: Callable[[float], None] = time.sleep, jitter: Callable[[], float] = random.random):
         if ca_file is not None and not base_url.lower().startswith("https://"):
             raise ValueError("ca_file needs an https:// base_url: without TLS there is no certificate to check")
+        if client_cert is not None and not base_url.lower().startswith("https://"):
+            raise ValueError("client_cert needs an https:// base_url: without TLS no certificate is shown")
+        if client_key is not None and client_cert is None:
+            raise ValueError("client_key needs client_cert")
         self.url = base_url.rstrip("/") + "/v1/chat/completions"
         self.api_key, self.model, self.timeout = api_key, model, timeout
         self.max_retries, self.backoff = max_retries, backoff
         self.headers = dict(headers or {})
-        self.context = None if ca_file is None else ssl.create_default_context(cafile=ca_file)
+        self.context = None
+        if ca_file is not None or client_cert is not None:
+            self.context = ssl.create_default_context(cafile=ca_file)
+            if client_cert is not None:
+                self.context.load_cert_chain(client_cert, client_key)
         self.sleep, self.jitter = sleep, jitter
 
     def request(self, image: bytes, media_type: str, banned_chars: str, char_boxes: bool, task: str) -> bytes:
@@ -199,13 +223,30 @@ class OcrClient:
                 return json.loads(reply.read())
         except urllib.error.HTTPError as error:
             raise self._error(error) from error
-        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError) as error:
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, ssl.SSLError) as error:
+            if refused_client_certificate(error):
+                raise Unauthorized(NO_CLIENT_CERTIFICATE) from error
+            if isinstance(getattr(error, "reason", error), (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError)):
+                self._ask_why()
             reason = getattr(error, "reason", None)
             if isinstance(reason, ssl.SSLCertVerificationError):
                 raise Untrusted(f"the certificate of the gateway did not verify: {reason.verify_message}") from error
             raise Unavailable(f"no answer from the gateway: {error}") from error
         except ValueError as error:
             raise InvalidResponse(f"the answer is not JSON: {error}") from error
+
+    def _ask_why(self) -> None:
+        """A gateway that refuses the client certificate closes while a large page is still on its way, and the alert
+        that says so is lost with it. Ask again with nothing to send, neither key nor page: the alert can be read then."""
+        if not self.url.lower().startswith("https://"):
+            return
+        try:
+            urllib.request.urlopen(urllib.request.Request(self.url, method="GET"),  # noqa: S310 - the same URL
+                                   timeout=self.timeout, context=self.context).close()
+        # an HTTP error is an OSError too: it means the certificate was not the problem
+        except (OSError, http.client.HTTPException) as error:
+            if refused_client_certificate(error):
+                raise Unauthorized(NO_CLIENT_CERTIFICATE) from error
 
     @staticmethod
     def _error(error: urllib.error.HTTPError) -> GatewayError:

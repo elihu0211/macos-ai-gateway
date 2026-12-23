@@ -2,24 +2,328 @@
 
 **English** · [繁體中文](../zh-TW/api.md)
 
-For client developers. The interface is OpenAI-compatible Chat Completions: point any OpenAI SDK at `<base>/v1`, where the base is `http://127.0.0.1:4000` on the server itself, or the `https://` address [published to other machines](deploy-server.md#10-let-other-machines-in). For OCR, see [Choosing a model](ocr-models.md); for removing personal data from images, the [De-identification API](redact-api.md).
+For client developers: which endpoint to call, what to send, what comes back and how to handle errors. Requests ready to import are in the [Postman collection](../postman/), and the machine-readable definitions in [OpenAPI](../openapi/).
 
-## Endpoints
+## Choose an endpoint
+
+All on the gateway, with one key:
+
+| To do this | Endpoint | Input | Result |
+| :--- | :--- | :--- | :--- |
+| Read an image or a short document, with positions, layout or Markdown | [`POST /v1/ocr`](#the-ocr-endpoint) | A file upload or base64; an image, PDF or multi-page TIFF, up to 5 pages by default | [`document.v1`](document-format.md), at once |
+| Read one image at a time from a program that already uses an OpenAI SDK | [`POST /v1/chat/completions`](#chat-completions) | Base64, one image | Text, or JSON with an entry per line, at once |
+| Read a long document without holding a connection open | [`/v1/documents`](documents-api.md) | A file upload; a whole PDF or multi-page TIFF | A job ID first, then poll or receive events |
+| Paint out the personal data in an image or PDF | [`POST /v1/chat/completions` with `model` `redact`](redact-api.md) | Base64, one image or a PDF of up to 20 pages | The painted file and the positions |
+
+For new programs use `/v1/ocr`: you do not split pages or encode base64 yourself, and the fields of the result are those of `document.v1` in the Documents API. For the model, see [Choosing a model](ocr-models.md).
+
+## Address and key
+
+| | |
+| :--- | :--- |
+| Address | `http://127.0.0.1:4000` on the server itself; from other machines, the `https://` address [published to them](deploy-server.md#10-let-other-machines-in). The `base_url` of an OpenAI SDK needs `/v1` added |
+| Key | `Authorization: Bearer <virtual key>`. Create one under **Virtual Keys** in the Admin UI, where it can be limited by model, budget, rate and expiry; for the Documents API, create it with [`scripts/documents-key.sh`](documents-api.md#1-let-a-key-use-the-documents-api) |
+| Models you may use | `GET /v1/models`. The list is empty for a key that belongs to a user not yet created in the Admin UI; the models still work |
+| Timeout | A request can take minutes with its time in the queue: set the client's timeout to 600 seconds |
+
+The public address has a public certificate; programs need no extra setting. A request through Cloudflare Tunnel has to be answered within 125 seconds: use the [Documents API](documents-api.md) for longer work.
+
+### Try it in Postman
+
+| File | Use |
+| :--- | :--- |
+| [`macos-ai-gateway.postman_collection.json`](../postman/macos-ai-gateway.postman_collection.json) | Every endpoint: requests, explanations (in Chinese), checks and example answers |
+| [`local.postman_environment.json`](../postman/local.postman_environment.json) | On the server itself |
+| [`server.postman_environment.json`](../postman/server.postman_environment.json) | From another machine; change `gateway` to your address first |
+
+Import the collection and one environment, select that environment at the top right, and put the key in the **current value** of `api_key` (an initial value is exported with the file). Start with folder 0, which checks the connection. Requests that upload need you to pick the file. All sample data is invented.
+
+## The OCR endpoint
+
+`POST /v1/ocr` reads one file and answers with the result. The request is compatible with Mistral's OCR API; the answer is `document.v1` with the fields of that API added.
+
+```bash
+curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=apple-vision -F file=@samples/form.png
+```
+
+### What to send
+
+Either a file upload (`multipart/form-data`) or JSON:
+
+| Field | Upload | JSON | Content |
+| :--- | :--- | :--- | :--- |
+| `model` | Required | Required | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
+| `file` | Required | | PNG, JPEG, TIFF, WebP, BMP or PDF, recognised by content |
+| `document` | | Required | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`, or `image_url` for an image. No `http(s)` addresses |
+| `pages` | Optional | Optional | Pages to read, **counted from 0**: `0-2,4` or `[0, 1]`, up to 1,000 characters or numbers; all of them if omitted |
+| `extra_body` | Optional, a JSON string | Optional, an object | The options below |
+
+Options inside `extra_body`:
+
+| Option | Values | Effect |
+| :--- | :--- | :--- |
+| `task` | `markdown`, `text`, `json`, `kv` | `markdown` if omitted; `apple-vision` has only `text` and uses it. Which engine supports what: [below](#request) |
+| `dpi` | 72 to 300, default 200 | Resolution PDF pages are rendered at |
+| `banned_chars`, `char_boxes` | | As in [Chat Completions](#request) |
+
+> [!IMPORTANT]
+> The gateway silently drops these options at the top level of the request: no error, and no effect. Always put them inside `extra_body`.
+
+```bash
+curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=pp-ocr -F file=@scan.pdf -F pages=0-2 -F 'extra_body={"task": "json", "dpi": 300}'
+```
+
+One request reads up to `OCR_SYNC_MAX_PAGES` ([5](configuration.md#settingsenv)) pages; more gets a 413. Send them in batches with `pages`, or give the whole file to the [Documents API](documents-api.md). A request may be up to 32 MB counted after base64, so an uploaded file up to about 24 MB.
+
+### What comes back
+
+```json
+{
+  "schema": "document.v1",
+  "status": "completed",
+  "model": "apple-vision",
+  "source": {"media_type": "image/png", "sha256": "2f2858cb…", "page_count": 1},
+  "pages": [{
+    "index": 0, "page": 1, "status": "ok", "width": 900, "height": 420, "rotation": 0,
+    "text": "清運登記表（虛構資料）\n姓名\n王小明…",
+    "markdown": "清運登記表（虛構資料）\n姓名\n王小明…",
+    "lines": [{"id": "p1-l1", "text": "清運登記表（虛構資料）", "confidence": 0.5, "review": false,
+               "bbox": [296, 22, 616, 60], "polygon": null, "writing": null}],
+    "blocks": [], "fields": [],
+    "dimensions": {"dpi": 200, "width": 900, "height": 420}
+  }],
+  "review": [], "warnings": [],
+  "usage_info": {"pages_processed": 1, "doc_size_bytes": 20960}
+}
+```
+
+(Shortened.) [`document.v1`](document-format.md#structure) defines every field. When you read it:
+
+- If any page cannot be read, the whole request gets an error and no partial result. For success or failure page by page, use the [Documents API](documents-api.md).
+- If `review` is not empty, a person has to look at those lines; do not treat `text` as confirmed.
+- `page` counts from 1 and is the page number in the file; `index` counts from 0, like `pages` in the request.
+
+Added to `document.v1`, in Mistral's format:
+
+| Field | Content |
+| :--- | :--- |
+| `pages[].index`, `dimensions` | The index of the page; its width, height and `dpi` (an image file has no resolution, so `dpi` means something only for a PDF) |
+| `pages[].markdown` | Never null; plain text when `task` is not `markdown` |
+| `pages[].images` | Always an empty list: cropped pictures are not returned |
+| `blocks[].top_left_x` and the other three coordinates, `content`, `image_id` | The same `bbox` and content written another way |
+| `usage_info` | Pages read and size of the file |
+| `document_annotation` | Always `null` |
+
+### With Mistral's SDK
+
+Point `server_url` at the gateway, without `/v1`:
+
+```python
+import base64
+from mistralai.client import Mistral
+
+client = Mistral(api_key="your-virtual-key", server_url="http://127.0.0.1:4000", timeout_ms=600_000)
+data = base64.b64encode(open("scan.pdf", "rb").read()).decode()
+reply = client.ocr.process(
+    model="pp-ocr",
+    document={"type": "document_url", "document_url": f"data:application/pdf;base64,{data}"},
+    pages=[0, 1],
+)
+for page in reply.pages:
+    print(page.index, page.markdown)
+```
+
+Options of that API which this one does not have:
+
+| Option | What happens |
+| :--- | :--- |
+| `document_annotation_format`, `bbox_annotation_format` | 400. For the fields of a form use `task=kv` |
+| `include_image_base64`, `table_format`, `confidence_scores_granularity` and others | The file is read as usual, and `warnings` lists `ignored_<option>` |
+| `include_blocks` | Not needed: `blocks` are always there when there is a layout |
+
+## Chat Completions
+
+`POST /v1/chat/completions` is OpenAI-compatible; any OpenAI SDK works.
+
+### Request
+
+Exactly one image per request, as a base64 data URI in `image_url`. URLs are not fetched and PDFs are not accepted.
+
+| Field | Values | Effect |
+| :--- | :--- | :--- |
+| `model` | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` | Picks the engine ([which one](ocr-models.md)) |
+| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | `markdown`, `json`: `pp-ocr` and `hybrid-ocr` assemble the recognised lines with the layout and table models, with no language model; `sikadeer-ocr` reads the page with the full model. `kv`: `hybrid-ocr` and `sikadeer-ocr` only |
+| `banned_chars` (in `extra_body`) | A string, up to 20,000 characters | `pp-ocr`, `hybrid-ocr` (`text`, `markdown`, `json`): no reader writes any of these characters, on top of the Simplified forms `OCR_LANGUAGES` already keeps out. Use it for forms of a locale the model confuses, such as `凈` in Taiwan. The caller owns the list; the gateway has no locale tables. The decoder that gives a disputed line its third reading generates text and cannot be held to a list: a reading that holds a banned character counts for nothing and the line stays marked |
+| `char_boxes` (in `extra_body`) | `true` or `false` (default) | `pp-ocr`, `hybrid-ocr` (`text`, `markdown`, `json`): adds `lines[].chars`, see below |
+| `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
+| `stream` | Not supported | `true` returns 400 |
+
+PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
+
+### Response
+
+A standard `chat.completion`; the recognition result is in `choices[0].message.content`.
+
+- `finish_reason` `length` means the model output repeated or ran too long; review that page.
+- Token counts in `usage` are always 0.
+
+#### With `response_format` `json_object`
+
+`content` is a JSON string that parses to:
+
+```json
+{
+  "text": "Delivery note No.2026-1219\nWeight 230 kg, checked\n覆核完成",
+  "lines": [
+    {"text": "Delivery note No.2026-1219", "confidence": 0.5, "bbox": [37, 44, 649, 98]},
+    {"text": "Weight 230 kg, checked", "confidence": 0.5, "bbox": [37, 142, 544, 199]},
+    {"text": "覆核完成", "confidence": 0.5, "bbox": [641, 143, 819, 191]}
+  ],
+  "model_versions": {"apple_vision": "macOS 27.3, revision 3"},
+  "engine": "apple-vision",
+  "width": 900,
+  "height": 240,
+  "seconds": 0.054
+}
+```
+
+| Field | Content | Models |
+| :--- | :--- | :--- |
+| `text`, `engine`, `width`, `height`, `seconds` | Full text, engine, image size, time taken | All |
+| `model_versions` | The models that read this page and their versions, see [Model versions](#model-versions) | All |
+| `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
+| `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
+| `lines[].chars` | With `char_boxes`: one `{text, confidence, polygon}` per character of the line, in reading order, in the coordinates of the original image. `chars` joins to the line's final `text`, one entry per character, whichever reader the text came from. The places come from PP-OCRv6's reading, cut across the line's polygon: a character another reader put in place of one of PP-OCRv6's takes its place, and a character PP-OCRv6 missed shares the stretch of its neighbours (its `confidence` is the line's) | `pp-ocr`, `hybrid-ocr` |
+| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr` |
+| `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on lines sent to the decoder | `hybrid-ocr` |
+| `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
+| `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr` |
+| `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
+| `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
+| `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image` and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and `kv` |
+
+All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
+
+`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and a decoder reading that differs from both is `⟦dual read|decoder⟧`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
+
+### Examples
+
+curl:
+
+```bash
+{ printf '{"model":"apple-vision","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,'; base64 -i samples/hello.png | tr -d '\n'; printf '"}}]}]}'; } | curl -s http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $OCR_API_KEY" -H "Content-Type: application/json" -d @-
+```
+
+Python:
+
+```python
+import base64
+import json
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:4000/v1", api_key="virtual-key", max_retries=8, timeout=600)
+url = "data:image/png;base64," + base64.b64encode(open("samples/hello.png", "rb").read()).decode()
+reply = client.chat.completions.create(
+    model="apple-vision",
+    messages=[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}],
+    response_format={"type": "json_object"},
+)
+for line in json.loads(reply.choices[0].message.content)["lines"]:
+    print(line["bbox"], line["confidence"], line["text"])
+```
+
+`max_retries` makes the SDK back off and resend on a 429.
+
+`client.py` renders a PDF page by page and sends each image:
+
+```bash
+uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr document.pdf
+```
+
+Pages that have a text layer do not need OCR.
+
+## Reading the result
+
+The same for both endpoints.
+
+### Model versions
+
+`model_versions` records the models that read the page, so a result can be traced to the weights behind it:
+
+```json
+"model_versions": {"pp_ocrv6_det": "sha256:eb13b44b25bb", "pp_ocrv6_rec": "sha256:9c09abf0957f",
+                   "orientation": "sha256:af9a0a4f317f", "sikadeer_flash": "sha256:145af5f643f9"}
+```
+
+| Key | Model | Appears in |
+| :--- | :--- | :--- |
+| `pp_ocrv6_det`, `pp_ocrv6_rec` | PP-OCRv6 line detection and recognition | `pp-ocr`, `hybrid-ocr` |
+| `sikadeer_flash` | SikaDeer-Flash-OCR | `hybrid-ocr` |
+| `sikadeer_full` | The full SikaDeer-OCR | Requests whose whole page it reads, and `hybrid-ocr` with `decoder` `used` |
+| `orientation` | Page direction | All but `apple-vision`, when the model is installed and enabled |
+| `layout`, `table` | Layout and tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
+| `apple_vision` | Apple Vision | `apple-vision` |
+
+A request whose whole page the full model reads (`sikadeer-ocr`, `kv` and so on) has only `sikadeer_full` and `orientation`.
+
+- After `sha256:` come the first 12 hex digits of the SHA-256 of the weights file, computed when the service loads the model. A file that [`fetch.sh`](../../services/ocr/fetch.sh) downloaded matches the hash written in the script; find an earlier release with, for example, `git log -S 9c09abf0957f -- services/ocr/fetch.sh`. The full model is downloaded by hand: compare with `shasum -a 256 models/sikadeer-ocr/model.safetensors`.
+- With weights you fine-tuned yourself, the value is the hash of your file; it does not show as an official release.
+- `apple_vision` has no weights to download: the value is the macOS version and the Vision revision.
+- `null` means the model was used and its version could not be told.
+- The same version means the same weights only; another version of the code or another `ocr_config.yaml` can still give another result.
+
+### Reading order
+
+`lines` and `text` go by row: top to bottom, and left to right within a row. A page written mostly vertically goes right to left.
+
+A page set in columns is read one column after the other, and a title or footer that runs across them stays where it is. That happens only when every column looks like running text: at least 3 lines, columns of about equal width, most lines filling their column with 10 characters or more, set close together. Forms, tables and receipts do not, and are read by row.
+
+This is judged from the positions alone, and it goes wrong in two cases:
+
+- **With a narrow gap between the columns**, `pp-ocr` and `hybrid-ocr` may detect both halves as one line, and no ordering can part them; measured with a gap of about 1.4 characters. `apple-vision` does not.
+- **A table of two columns of long sentences with tight rows** is taken for columns and read one whole column after the other.
+
+## Errors
+
+```json
+{"error": {"message": "...", "type": "...", "param": null, "code": "429"}}
+```
+
+Go by the HTTP status and do not match on `message`: the gateway wraps the text of the service, as in `litellm.RateLimitError: … queue full (1 jobs), retry later`.
+
+| Status | Meaning | Retry? | What to do |
+| :--- | :--- | :--- | :--- |
+| 400 | Something is wrong with the request or the image, `pages` is out of range, or the model does not exist (when the key is not limited to certain models) | No | Correct it and send again |
+| 401 | Invalid key | No | Use another key |
+| 403 | The key may not use this model, or the model does not exist (when the key is limited to certain models) | No | Change the model name or the permissions of the key |
+| 413 | The request, the image or the number of pages is over the limit | No | Make it smaller, send batches, or use the Documents API |
+| 415 | `/v1/ocr`: not a supported file format | No | Convert the file |
+| 422 | `/v1/ocr`: a field has a wrong value, such as a misspelt `task` | No | Correct it and send again |
+| 429 | The queue is full, there is no memory for the request body, or the key reached a limit | Yes | Back off, send again, and lower the concurrency |
+| 503 | Weights missing, workers being replaced, the OCR service behind `redact` is unreachable, or the database is | Yes | Send again later; if it lasts, tell the operator |
+| 503 `Worker at capacity`, or the connection drops during the upload | The gateway holds as many requests as it [may](configuration.md#gateway-and-access) | Yes | Back off, send again, and lower the concurrency |
+| 524 | Behind a Cloudflare Tunnel, the request took more than 125 seconds | No | Use the Documents API |
+
+The services send `Retry-After` with a 429, but the gateway renames it to `llm_provider-retry-after` for `/v1/ocr` and Chat Completions. SDKs do not know that name, so clients use a backoff of their own (checked 2026-12). Errors of the [Documents API](documents-api.md) arrive unchanged, with `Retry-After` and the [stable error codes](document-format.md#errors).
+
+Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
+
+## All endpoints
 
 | Address | Path | Key | Description |
 | :--- | :--- | :--- | :--- |
-| Gateway `:4000` | `POST /v1/chat/completions` | Yes | Inference |
-| | `GET /v1/models` | Yes | Models this key may use |
+| Gateway `:4000` | `POST /v1/ocr` | Yes | [Read an image or a short document](#the-ocr-endpoint) |
+| | `POST /v1/chat/completions` | Yes | [Read one image](#chat-completions), or [de-identify](redact-api.md) |
 | | `/v1/documents` | Yes | Whole PDFs, asynchronously: the [Documents API](documents-api.md) |
+| | `GET /v1/models` | Yes | Models this key may use |
 | | `/ui` | Password | Admin UI |
 | | `GET /health/readiness` | No | Includes database status |
 | | `GET /health/liveliness` | No | Whether the process is alive |
 | OCR service `127.0.0.1:8001` | `GET /health` | No | Workers and queues; 503 if a worker pool failed to start |
-| | `POST /v1/chat/completions` | No | For the gateway and local debugging only |
+| | `POST /v1/ocr`, `/v1/chat/completions` | No | For the gateway and local debugging; [how a direct call differs](document-format.md#how-to-ask-for-it) |
 | Redact service `127.0.0.1:8002` | `GET /health` | No | Workers and queue; 503 if the workers failed to start |
-| | `POST /v1/chat/completions` | No | The `redact` model, see the [De-identification API](redact-api.md); for the gateway and local debugging only |
-
-Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created under **Virtual Keys** in the Admin UI and can be limited by model, budget, rate and expiry.
+| | `POST /v1/redact`, `/v1/chat/completions` | No | For the gateway and local debugging; `/v1/redact` exists only here |
 
 ### Service health
 
@@ -42,124 +346,4 @@ Send the key as `Authorization: Bearer <virtual key>`. Virtual keys are created 
 | `merged_jobs` | Requests whose disputed lines shared a decoder call |
 | `inference` | Only with `OCR_COREML` on: the process that holds the GPU sessions is `running` or `down`. While it is down the workers read on their CPU, so the status stays `ok` |
 
-## Request
-
-Exactly one image per request, as a base64 data URI in `image_url`. URLs are not fetched.
-
-| Field | Values | Effect |
-| :--- | :--- | :--- |
-| `model` | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` | Picks the engine ([which one](ocr-models.md)) |
-| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | `markdown`, `json`: `pp-ocr` and `hybrid-ocr` assemble the recognised lines with the layout and table models, with no language model; `sikadeer-ocr` reads the page with the full model. `kv`: `hybrid-ocr` and `sikadeer-ocr` only |
-| `banned_chars` (in `extra_body`) | A string, up to 20,000 characters | `pp-ocr`, `hybrid-ocr` (`text`, `markdown`, `json`): no reader writes any of these characters, on top of the Simplified forms `OCR_LANGUAGES` already keeps out. Use it for forms of a locale the model confuses, such as `凈` in Taiwan. The caller owns the list; the gateway has no locale tables. The decoder that gives a disputed line its third reading generates text and cannot be held to a list: a reading that holds a banned character counts for nothing and the line stays marked |
-| `char_boxes` (in `extra_body`) | `true` or `false` (default) | `pp-ocr`, `hybrid-ocr` (`text`, `markdown`, `json`): adds `lines[].chars`, see below |
-| `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
-| `stream` | Not supported | `true` returns 400 |
-
-PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
-
-## Response
-
-A standard `chat.completion`; the recognition result is in `choices[0].message.content`.
-
-- `finish_reason` `length` means the model output repeated or ran too long; review that page.
-- Token counts in `usage` are always 0.
-
-### With `response_format` `json_object`
-
-`content` is a JSON string that parses to:
-
-```json
-{
-  "text": "Delivery note No.2026-1219\nWeight 230 kg, checked\n覆核完成",
-  "lines": [
-    {"text": "Delivery note No.2026-1219", "confidence": 0.5, "bbox": [37, 44, 649, 98]},
-    {"text": "Weight 230 kg, checked", "confidence": 0.5, "bbox": [37, 142, 544, 199]},
-    {"text": "覆核完成", "confidence": 0.5, "bbox": [641, 143, 819, 191]}
-  ],
-  "engine": "apple-vision",
-  "width": 900,
-  "height": 240,
-  "seconds": 0.054
-}
-```
-
-| Field | Content | Models |
-| :--- | :--- | :--- |
-| `text`, `engine`, `width`, `height`, `seconds` | Full text, engine, image size, time taken | All |
-| `lines[].text`, `confidence`, `bbox` | Line text, confidence, pixel box `[x0, y0, x1, y1]` from the top left | `apple-vision`, `pp-ocr`, `hybrid-ocr` |
-| `lines[].polygon`, `vertical` | Four-point polygon; whether the line is a column | `pp-ocr`, `hybrid-ocr` |
-| `lines[].chars` | With `char_boxes`: one `{text, confidence, polygon}` per character of the line, in reading order, in the coordinates of the original image. `chars` joins to the line's final `text`, one entry per character, whichever reader the text came from. The places come from PP-OCRv6's reading, cut across the line's polygon: a character another reader put in place of one of PP-OCRv6's takes its place, and a character PP-OCRv6 missed shares the stretch of its neighbours (its `confidence` is the line's) | `pp-ocr`, `hybrid-ocr` |
-| `lines[].marked`, `status`, `agreement` | Review marks, `agreed` / `resolved` / `review`, agreement of the two readers | `hybrid-ocr` |
-| `lines[].readings` | Each reader's own reading: `pp_ocrv6`, `sikadeer_flash` (with unsure positions), plus `sikadeer_decoder` on lines sent to the decoder | `hybrid-ocr` |
-| `lines[].differences` | The stretches that differ, with both confidences | `hybrid-ocr` |
-| `review`, `escalated` | Lines still to review; lines sent to the decoder | `hybrid-ocr` |
-| `decoder` | What happened to the disputed lines: `used`, `not-needed` (no line to send), `off`, `absent`, `busy` (full queue full, the lines stay marked), `failed` | `hybrid-ocr` |
-| `skew_degrees`, `rotation` | The skew preprocessing removed; how far the page was turned counterclockwise to stand upright (0, 90, 180, 270); the `bbox` of `kv` is relative to the upright page | `rotation`: all but `apple-vision` |
-| `regions` | Layout regions in reading order: `type` (`doc_title`, `paragraph_title`, `text`, `table`, `seal`, `image` and so on), `bbox`, `text`, and `html` for tables | `markdown` and `json` of `pp-ocr`, `hybrid-ocr` |
-| `stop`, `status` | `eos` is normal, `cap` and `loop` mean decoding was cut off; `invalid` means structured output does not match the schema | `sikadeer-ocr` and `kv` |
-
-All three lines above are correct and all score 0.5. Vision reports only 0.3, 0.5 or 1.0, so do not use `confidence` as a pass mark.
-
-`⟦…⟧` marks what a person should check. In `hybrid-ocr` a dispute between the readers is `⟦PP-OCRv6|Flash⟧`, and a decoder reading that differs from both is `⟦dual read|decoder⟧`. `kv` writes `⟦value|?⟧` for unmatched field values, and its `bbox` uses relative coordinates from 0 to 999. `pp-ocr` and the `text` task of `sikadeer-ocr` add no marks.
-
-## Errors
-
-```json
-{"error": {"message": "...", "type": "...", "code": "429"}}
-```
-
-The gateway wraps the service's message, for example `litellm.RateLimitError: RateLimitError: OpenAIException - queue full (1 jobs), retry later`. Branch on the status code, not on the message.
-
-| Status | Meaning | What to do |
-| :--- | :--- | :--- |
-| 400 | Bad request or image | Fix it; do not retry |
-| 401 | Invalid key | Use a valid key |
-| 403 | The key may not use the model, or the name does not exist | Fix the name or the key |
-| 413 | Request or image over the size limit | Send a smaller image |
-| 429 | Queue full, or no memory left for the request body | Back off and retry |
-| 503 | Missing weights, a worker process replaced, the OCR service behind `redact` down, or database down | Retry later; contact the operator if it persists |
-| 503 `Worker at capacity`, or the connection breaks during the upload | The gateway already holds [as many requests as it takes](configuration.md#gateway-and-access) | Back off and retry, with fewer at a time |
-
-Calling a service directly, an unknown model is 404 and a malformed body 422.
-
-The service sends `Retry-After` with a 429, but the gateway renames it to `llm_provider-retry-after`, which SDKs ignore: clients back off on their own schedule (checked 2026-12). Through Cloudflare Tunnel, a request that takes over 125 seconds ends with 524.
-
-Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
-
-## Examples
-
-### curl
-
-```bash
-{ printf '{"model":"apple-vision","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,'; base64 -i samples/hello.png | tr -d '\n'; printf '"}}]}]}'; } | curl -s http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $OCR_API_KEY" -H "Content-Type: application/json" -d @-
-```
-
-### Python
-
-```python
-import base64
-import json
-from openai import OpenAI
-
-client = OpenAI(base_url="http://127.0.0.1:4000/v1", api_key="virtual-key", max_retries=8, timeout=600)
-url = "data:image/png;base64," + base64.b64encode(open("samples/hello.png", "rb").read()).decode()
-reply = client.chat.completions.create(
-    model="apple-vision",
-    messages=[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}]}],
-    response_format={"type": "json_object"},
-)
-for line in json.loads(reply.choices[0].message.content)["lines"]:
-    print(line["bbox"], line["confidence"], line["text"])
-```
-
-`max_retries` lets the SDK back off and retry on 429. A page can take minutes including queueing, so allow a long `timeout`. With the bundled Caddy, [compare the fingerprint of its root certificate](deploy-server.md#hand-out-the-root-certificate), then give it to the program: `SSL_CERT_FILE=root.crt python your_app.py`.
-
-### PDF
-
-`client.py` renders a PDF page by page and sends each image:
-
-```bash
-uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr document.pdf
-```
-
-Pages that have a text layer do not need OCR.
+A worker process that cannot load its models when it starts is replaced 5 seconds later, and if that one fails too, once more after another 30 seconds; a pool replaces one process at a time. A pool is `failed`, and `/health` answers 503, only while none of its processes is `ready` or `loading`: before the next try, or after the last one. A process waiting for its next try takes no job while another of its pool is `ready` or `loading`; when the whole pool has failed, requests still go to it, and one that succeeds makes it `ready`. After the last try it takes jobs as usual. The `workers` field of the redact service behaves the same way.

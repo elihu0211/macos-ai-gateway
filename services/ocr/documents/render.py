@@ -1,5 +1,5 @@
 """Uploaded files to page images. Runs in the worker processes: a damaged or hostile file can then
-only take down the process that was reading it.
+only take down the process that was reading it. A PDF is parsed one process further, in a sandbox (aigw/pdf.py).
 """
 from __future__ import annotations
 
@@ -8,8 +8,12 @@ from typing import NamedTuple, cast
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from aigw import pdf
 from aigw.images import FORMATS
 from aigw.queueing import Rejected
+
+# characters of a list of pages, or numbers in it: taking apart one as long as a request may be takes gigabytes
+MAX_SELECTION = 1000
 
 
 class PageRef(NamedTuple):
@@ -21,35 +25,34 @@ class PageRef(NamedTuple):
     dpi: int
 
 
-def media_type(head: bytes) -> str | None:
-    """By content, not by file name or by what the caller claims."""
-    if head.startswith(b"%PDF-"):
-        return "application/pdf"
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if head.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if head.startswith((b"II*\x00", b"MM\x00*")):
-        return "image/tiff"
-    if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
-        return "image/webp"
-    if head.startswith(b"BM"):
-        return "image/bmp"
-    return None
+def parse_pages(spec: str) -> list[tuple[int, int]]:
+    """"1-3,5" -> [(1, 3), (5, 5)]"""
+    ranges = []
+    for part in spec.split(","):
+        first, dash, last = part.strip().partition("-")
+        last = last if dash else first
+        if not (first.isdecimal() and last.isdecimal() and 0 < int(first) <= int(last)):
+            raise Rejected(400, 'pages must be page numbers and ranges from 1, such as "1-3,5"')
+        ranges.append((int(first), int(last)))
+    return ranges
+
+
+def select_pages(spec: str | None, count: int) -> list[int]:
+    """The page numbers asked for, in order and once each; None: all `count` pages."""
+    if spec is None:
+        return list(range(1, count + 1))
+    chosen: set[int] = set()
+    for first, last in parse_pages(spec):
+        if last > count:
+            raise Rejected(400, f"page {last} was asked for, the file has {count}")
+        chosen.update(range(first, last + 1))
+    return sorted(chosen)
 
 
 def count_pages(path: str, kind: str) -> int:
     if kind == "application/pdf":
-        import pypdfium2
-
-        try:
-            document = pypdfium2.PdfDocument(path)
-        except pypdfium2.PdfiumError as error:
-            raise Rejected(400, "cannot open the PDF: it is damaged or needs a password") from error
-        try:
-            return len(document)
-        finally:
-            document.close()
+        with _open_pdf(path) as document:
+            return document.count
     if kind != "image/tiff":
         return 1
     try:
@@ -72,22 +75,20 @@ def render(page: PageRef, max_pixels: int) -> Image.Image:
         raise Rejected(400, "cannot decode the image") from error
 
 
-def _render_pdf(page: PageRef, max_pixels: int) -> Image.Image:
-    import pypdfium2
-
+def _open_pdf(path: str, max_pixels: int = 0) -> pdf.Document:
     try:
-        document = pypdfium2.PdfDocument(page.path)
-    except pypdfium2.PdfiumError as error:
+        return pdf.Document(path, max_pixels=max_pixels)
+    except pdf.Unreadable as error:
         raise Rejected(400, "cannot open the PDF: it is damaged or needs a password") from error
-    try:
-        document.init_forms()  # without this the filled-in fields of a PDF form are not drawn
-        source = document[page.number - 1]
-        width, height = source.get_size()  # in points, 72 to the inch
-        # a very large sheet is rendered smaller rather than refused
-        scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
-        # the stub of pypdfium2 (services/redact/typings) is checked against the Pillow of another environment
-        return cast("Image.Image", source.render(scale=scale).to_pil().convert("RGB"))
-    except pypdfium2.PdfiumError as error:
-        raise Rejected(400, f"cannot render page {page.number} of the PDF") from error
-    finally:
-        document.close()
+
+
+def _render_pdf(page: PageRef, max_pixels: int) -> Image.Image:
+    with _open_pdf(page.path, max_pixels) as document:
+        try:
+            width, height = document.size(page.number - 1)  # in points, 72 to the inch
+            # a very large sheet is rendered smaller rather than refused
+            scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
+            # lib/ is type-checked against the Pillow of another environment
+            return cast("Image.Image", document.render(page.number - 1, scale))
+        except pdf.Unreadable as error:
+            raise Rejected(400, f"cannot render page {page.number} of the PDF") from error

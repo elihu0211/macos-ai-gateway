@@ -212,6 +212,10 @@ extendedKeyUsage = serverAuth
 subjectAltName = IP:127.0.0.1
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid
+[client]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = clientAuth
 """
 
 
@@ -236,13 +240,29 @@ def authority(folder: pathlib.Path, name: str) -> tuple[pathlib.Path, pathlib.Pa
     return folder / f"{name}-root.pem", both
 
 
-def serve(case: type[unittest.TestCase], certificate: pathlib.Path) -> str:
-    """The address of a Gateway behind that certificate, up until the tests of `case` are done."""
+def caller(folder: pathlib.Path, ca: str, name: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """A certificate for a caller, signed by the root `ca` that authority() made in `folder`: (certificate, key)."""
+    def openssl(*args: str) -> None:
+        subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True)
+
+    openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", f"{name}.key")
+    openssl("req", "-new", "-config", "openssl.cnf", "-key", f"{name}.key", "-subj", f"/CN={name}", "-out", f"{name}.csr")
+    openssl("x509", "-req", "-sha256", "-in", f"{name}.csr", "-CA", f"{ca}-root.pem", "-CAkey", f"{ca}-root.key",
+            "-set_serial", "2", "-days", "2", "-extfile", "openssl.cnf", "-extensions", "client", "-out", f"{name}.pem")
+    return folder / f"{name}.pem", folder / f"{name}.key"
+
+
+def serve(case: type[unittest.TestCase], certificate: pathlib.Path, callers: pathlib.Path | None = None) -> str:
+    """The address of a Gateway behind that certificate, up until the tests of `case` are done. With `callers`, a
+    root, it answers only who shows a certificate signed by it."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
     server.handle_error = lambda request, client_address: None  # a refused handshake is what is tested
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certificate)
+    if callers:
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(callers)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     case.addClassCleanup(server.server_close)
@@ -292,6 +312,65 @@ class Tls(unittest.TestCase):
     def test_a_root_without_tls_is_refused(self):
         with self.assertRaises(ValueError):
             OcrClient("http://ocr.example.org", "key", ca_file=self.root)
+
+
+class ClientCertificates(unittest.TestCase):
+    """A gateway that answers only callers with a certificate of its client authority (mutual TLS)."""
+
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        folder = pathlib.Path(temporary.name)
+        cls.root, ours = authority(folder, "gateway")
+        callers, _ = authority(folder, "callers")
+        authority(folder, "strangers")
+        cls.certificate, cls.key = caller(folder, "callers", "alice")
+        cls.stranger = caller(folder, "strangers", "mallory")
+        cls.both = folder / "alice-both.pem"
+        cls.both.write_text(cls.certificate.read_text() + cls.key.read_text())
+        cls.gateway = serve(cls, ours, callers)
+
+    def setUp(self):
+        Gateway.script, Gateway.seen = [(200, completion(), {})], []
+        self.slept = []
+
+    def read(self, **options):
+        return OcrClient(self.gateway, "key", timeout=5, max_retries=2, sleep=self.slept.append, ca_file=self.root,
+                         **options).read(b"png")
+
+    def refused(self, **options):
+        with self.assertRaises(Unauthorized) as caught:
+            self.read(**options)
+        self.assertIn("client certificate", str(caught.exception))
+        self.assertEqual((caught.exception.status, Gateway.seen, self.slept), (None, [], []))  # and no retry
+
+    def test_a_certificate_of_the_client_authority_is_let_in(self):
+        self.assertEqual(self.read(client_cert=self.certificate, client_key=self.key).text, RESULT["text"])
+
+    def test_one_file_with_both_will_do(self):
+        self.assertEqual(self.read(client_cert=self.both).text, RESULT["text"])
+
+    def test_without_one_the_call_is_refused(self):
+        self.refused()
+
+    def test_one_from_somebody_else_is_refused(self):
+        self.refused(client_cert=self.stranger[0], client_key=self.stranger[1])
+
+    def test_the_reason_is_not_lost_with_a_large_page(self):
+        # the gateway closes while the page is still on its way, and what it said goes with the connection
+        with self.assertRaises(Unauthorized):
+            OcrClient(self.gateway, "key", timeout=5, max_retries=2, sleep=self.slept.append,
+                      ca_file=self.root).read(b"x" * 8_000_000)
+        self.assertEqual((Gateway.seen, self.slept), ([], []))
+
+    def test_a_certificate_without_tls_is_refused(self):
+        with self.assertRaises(ValueError):
+            OcrClient("http://ocr.example.org", "key", client_cert=self.both)
+
+    def test_a_key_without_its_certificate_is_refused(self):
+        with self.assertRaises(ValueError):
+            OcrClient("https://ocr.example.org", "key", client_key=self.key)
 
 
 if __name__ == "__main__":

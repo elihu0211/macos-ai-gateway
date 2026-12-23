@@ -14,6 +14,7 @@ import numpy as np
 
 from pipeline.detector import MEAN, STD, cpu_session, infer, read_yaml
 from pipeline.preprocessor import quarter_turn
+from pipeline.versions import version_of
 
 TITLES = {"doc_title": "#", "paragraph_title": "##"}
 PICTURES = {"image", "chart", "seal", "header_image", "footer_image"}
@@ -47,6 +48,7 @@ class Layout:
     def __init__(self, folder: Path, threads: int):
         shipped = read_yaml(folder / "inference.yml")
         self.labels, self.threshold = shipped["label_list"], shipped["draw_threshold"]
+        self.version = version_of(folder / "inference.onnx")
         self.session = cpu_session(folder / "inference.onnx", threads)
 
     def __call__(self, image: np.ndarray) -> list[Region]:
@@ -98,6 +100,7 @@ class Table:
     def __init__(self, folder: Path, threads: int):
         shipped = read_yaml(folder / "inference.yml")
         self.tokens = table_tokens(shipped["PostProcess"]["character_dict"])
+        self.version = version_of(folder / "inference.onnx")
         self.session = cpu_session(folder / "inference.onnx", threads)
 
     def __call__(self, image: np.ndarray) -> list[Cell]:

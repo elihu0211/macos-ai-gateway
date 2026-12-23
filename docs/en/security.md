@@ -6,31 +6,28 @@ For security teams, legal and audit staff, and architects. Each question gets it
 
 | Question | State | In one line |
 | :--- | :--- | :--- |
-| [1. SSL inspection](#1-does-it-withstand-ssl-inspection-by-a-company-firewall) | Partly | Yes when the program trusts only our root certificate, no with the system trust store |
-| [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS is the only layer; the server has to see the image to read it |
-| [3. A false public key](#3-how-do-callers-know-the-certificate-is-the-real-one) | Procedure in place | Compare the SHA-256 fingerprint of the root certificate over a separate channel |
+| [1. SSL inspection](#1-does-it-withstand-ssl-inspection-by-a-company-firewall) | No | The public address has a public certificate, and a computer that trusts the company's CA accepts the interception; ask their IT to exclude this host name |
+| [2. Encryption above TLS](#2-is-the-content-still-protected-when-https-is-broken) | No | TLS is the only layer; Cloudflare and the server both see the image |
+| [3. A false public key](#3-how-do-callers-know-the-certificate-is-the-real-one) | Ordinary HTTPS checks | The system trust store verifies it; the issuer shows whether a company device inspects the connection |
 | [4. Written to the SSD](#4-are-files-written-to-the-ssd) | Yes | The documents API keeps the upload until the job ends and the result for 24 hours more |
-| [5. Proof of deletion](#5-can-you-prove-a-file-is-destroyed) | No | A delete confirms that the file is gone, but leaves no record or signed receipt |
+| [5. Proof of deletion](#5-can-you-prove-a-file-is-destroyed) | Partly | A signed deletion record; it proves neither that no other copy exists nor that the blocks of the SSD are cleared |
 | [6. Left after a crash](#6-does-a-crash-leave-files-behind) | Yes, cleared on restart | Clean-up code does not run when a process is killed; the next start does it |
 | [7. Keys](#7-where-are-the-keys-and-can-operators-export-them) | Partly | In the Keychain, but whoever can log in as the service account can export them |
 | [8. Recorded content](#8-does-litellm-record-files-or-results) | Mostly | Images and results reach neither the database nor the logs; error messages do |
-| [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the proxy has no rate limit |
+| [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the public entry has no rate limit |
 | [10. Memory](#10-does-memory-run-out-when-many-people-upload-large-files) | Partly | Not with ordinary scans; it may when every limit is reached at once |
-| [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes, except two columns | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
-| [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Partly | Scripts never run, and a crash or too much memory costs one job; there is no sandbox |
+| [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
+| [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Yes | Scripts never run; a PDF is parsed in a sandboxed process, and too much time or memory costs one job |
 
 ## Transport
 
 ### 1. Does it withstand SSL inspection by a company firewall
 
-**Yes, when the calling program trusts only the root certificate of this server: interception then breaks the connection and no content leaks.** The Python client takes the root as `ca_file`, the examples as `--ca-file`; see [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
+**No.** Other machines come in through Cloudflare, which presents a public certificate. On a computer that already trusts the company's own CA, the inspecting device can open the connection and see files, keys and results.
 
 - **TLS 1.3 alone does not stop it.** The inspecting device signs a certificate with the company's own CA. A computer that already trusts that CA accepts it, whatever the TLS version.
-- **Installing our root in the system trust store is not enough.** The company's root stays trusted next to it, and the interception still works.
-- **Browsers no longer support public key pinning** (Chrome and Firefox removed HPKP), so this works only in programs we control.
-- **The caller's IT has to exclude this host name from decryption**, or the connection keeps failing.
-
-Not done: mutual TLS. It would stop a stolen key from being used on another computer, but does not replace the above: the server turns the inspecting device away, yet by then the file has already been handed to it.
+- **Pinning the certificate is no way out.** Cloudflare replaces it regularly and [does not support pinning](https://developers.cloudflare.com/ssl/reference/certificate-pinning/).
+- **Ask the caller's IT to exclude this host name from decryption.** Who issued the certificate received tells whether the connection is inspected, see [question 3](#3-how-do-callers-know-the-certificate-is-the-real-one).
 
 ### 2. Is the content still protected when HTTPS is broken
 
@@ -38,44 +35,50 @@ Not done: mutual TLS. It would stop a stolen key from being used on another comp
 
 - **"Zero knowledge" does not hold.** OCR has to read the image, so the server always sees plain text. Please do not claim otherwise.
 - **Web Crypto in the browser does not stop someone who can change the traffic**, because they can also change the page that does the encrypting. This project has no upload page of its own either.
-- **Send confidential documents over a LAN or VPN to Caddy.** TLS then ends on this Mac. A Cloudflare Tunnel ends it at Cloudflare, which can read the content.
+- **Do not send documents that no third party may see through Cloudflare Tunnel.** TLS ends at Cloudflare, which can read the content. Process them on the server, or call through the [SSH tunnel](deploy-server.md#8-issue-keys): the content is then opened only on this Mac.
 
-Not done: envelope encryption (HPKE) for the documents API, so that only the OCR service can open a file. It is worth doing only when traffic must pass a third party, and the results have to be encrypted too.
+Not done: envelope encryption (HPKE) for the documents API, so that only the OCR service can open a file. It is worth doing only when documents must travel through Cloudflare without it seeing them, and the results have to be encrypted too.
 
 ### 3. How do callers know the certificate is the real one
 
-**They compare the SHA-256 fingerprint of the root certificate over a channel other than the one the file came through**: a contract, a handover in person, or a phone number they already knew. `scripts/ca-fingerprint.sh` prints it on the server; the steps are in [Hand out the root certificate](deploy-server.md#hand-out-the-root-certificate).
+**The system trust store verifies it, as for any HTTPS site. Never turn verification off.** Cloudflare obtains the certificate; [Let's Encrypt, Google Trust Services or SSL.com issues it](https://developers.cloudflare.com/ssl/reference/certificate-authorities/), it is [valid for 90 days](https://developers.cloudflare.com/ssl/reference/certificate-validity-periods/) and replaced automatically, so do not compare fingerprints.
 
-- Compare the **root**. The server certificate gets a new key at every renewal, so checking it proves nothing.
-- A fingerprint in the same e-mail as the file is useless: whoever can swap the file can swap the fingerprint.
+Look at the issuer on the caller's side; if it is the company's own CA, the connection is opened on the way:
+
+```bash
+openssl s_client -connect ai.example.com:443 -servername ai.example.com </dev/null 2>/dev/null | openssl x509 -noout -issuer
+```
 
 ## Retention and deletion
 
 ### 4. Are files written to the SSD
 
-**The documents API writes them; `/v1/chat/completions` with a single image and the de-identification service do not write files themselves.**
+**The documents API writes them; `/v1/ocr` keeps a temporary file while it reads a PDF or TIFF; single images and the de-identification service are not written to files.**
 
 | Written to | What | Kept for |
 | :--- | :--- | :--- |
-| The system's temporary folder, by the gateway and the OCR service | Uploads over 1 MiB | One request |
+| The system's temporary folder, by the gateway and the OCR service | Uploads over 1 MiB, and the PDFs and TIFFs of `/v1/ocr` | One request |
 | `DOCUMENTS_DIR` | The original file | Until the job ends; at most 24 hours if it never does |
 | `DOCUMENTS_DIR` | Text, positions and the original file name | 24 hours after completion (`DOCUMENTS_TTL_HOURS`), or until deleted |
+| `DOCUMENTS_DIR` | Deletion records: document ID, hash and size of the file, times, owner code | 1825 days (`DOCUMENTS_RECORD_DAYS`) |
 | The swap files and sleep image of macOS | Pieces of any program's memory, images and text included | Up to the system; swap is always encrypted |
 
 Only the service account can read the documents folder, and it is excluded from Time Machine.
 
 - **There is no RAM disk.** One mounted the usual way can still be paged out to the SSD (inferred, not tested), and decoded images and text are in the memory of the programs anyway.
 - **Overwriting does not clear old blocks on an SSD** (NIST SP 800-88r2). Encryption does, so [turn FileVault on](deploy-server.md#1-system-settings); the health check warns when it is off. FileVault protects a lost machine, not one where somebody is logged in.
-- Callers who need files kept off the disk should send single images to `/v1/chat/completions`.
+- Callers who need files kept off the disk should send single images in base64, to `/v1/chat/completions` or `/v1/ocr`.
 
 ### 5. Can you prove a file is destroyed
 
-**Not today.** `DELETE` reports success only once the file is really gone; when the disk refuses, it answers 500 and the service tries again every minute. But a deletion leaves no record, and there is no signed receipt.
+**A signed deletion record can be shown; destruction cannot be proved.** When a document is deleted or expires, the server keeps a record and signs it, and the receiver checks it offline with the public key, see [deletion records](documents-api.md#deletion-records). The record is written only once the file is really gone; when the disk refuses, `DELETE` answers 500 and the service tries again every minute.
 
-- **A signed receipt proves less than it seems.** It proves that the server stated at some time that it deleted a certain file. It does not prove that no backup, snapshot or manual copy exists, or that the blocks of the SSD are cleared. If you build it, call it a deletion record, not a proof of destruction.
-- **Verifiable erasure needs a key.** Encrypt each document with a key of its own and destroy the key to delete it. This only works if plain text never reached the disk, so the temporary folder above has to be dealt with first.
+- **It proves a limited thing.** That the server stated it deleted a file with a certain hash, and that the statement was not changed since. It does not prove that no backup, snapshot or manual copy exists, or that the blocks of the SSD are cleared. Call it a deletion record, not a proof of destruction.
+- **A record is data too.** With the hash, whoever holds the same file can confirm that it was processed; the owner code may be a user ID. Shorten `DOCUMENTS_RECORD_DAYS` if records need not stay that long.
+- **The operator could still forge one.** The private key is on the server: whoever can log in as the service account can sign anything and remove records. There is no third-party timestamp.
+- **Verifiable erasure needs a key.** Encrypt each document with a key of its own and destroy the key to delete it. This only works if plain text never reached the disk, so the temporary folder above has to be dealt with first. Not done.
 
-Neither is done. Ask your legal department whether a contract, the Personal Data Protection Act or rules of your industry require it.
+Ask your legal department whether a contract requires it, how long records must be kept, and how the Personal Data Protection Act or the rules of your industry apply.
 
 ### 6. Does a crash leave files behind
 
@@ -98,8 +101,8 @@ Neither is done. Ask your legal department whether a contract, the Personal Data
 
 - **Separate accounts keep operators out:** run the services under a macOS account of their own, whose password operators do not have, and give them no `sudo`. For administration, [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account). The whole set-up with a dedicated account has not been tested.
 - **The Secure Enclave cannot hold the master key.** It only keeps P-256 keys it made itself, and LiteLLM needs the key in plain text to work.
-- **There is no private key for decryption**, because there is no encryption above TLS. The private key to guard is Caddy's root key: whoever has it can pose as any website to programs that trust the root.
-- **Check how PostgreSQL authenticates local connections.** Homebrew's default asks for no password, so other accounts on the same Mac can connect.
+- **There is no private key for decryption**, because there is no encryption above TLS. What to guard for the public entry are the [two credentials](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/) in `~/.cloudflared/`: `cert.pem` manages every tunnel of the account, so delete it after the set-up; `<UUID>.json` runs this tunnel, and whoever has it could start a second connector and receive part of the requests (inferred, not tested).
+- **Make PostgreSQL ask for a password.** Homebrew's default asks for none, so other accounts on the same Mac can read and change the database. `healthcheck.sh` warns when it does; [step 4 of the deployment](deploy-server.md#4-install-the-tools) says how to change it.
 
 ### 8. Does LiteLLM record files or results
 
@@ -107,10 +110,11 @@ Neither is done. Ask your legal department whether a contract, the Personal Data
 
 What stays is a usage record for 90 days: time, model, key alias, source IP, status, and the `user` and tags the caller fills in. Do not put names or case numbers there.
 
+Two environment variables of LiteLLM would start recording content, so `settings.env` cannot turn them on: the gateway always starts with `STORE_PROMPTS_IN_SPEND_LOGS=false`, and it does not start with `LITELLM_LOG=DEBUG`.
+
 Gaps that remain:
 
-- **Error messages of the services are stored in the database and logged word for word.** Today they are fixed sentences that quote nothing from the page, and an unexpected error is logged by its type only.
-- **Two environment variables start recording content:** `STORE_PROMPTS_IN_SPEND_LOGS=true` overrides the settings file, and `LITELLM_LOG=DEBUG` logs prompts and results. Set neither in production.
+- **The gateway's log has the error messages of the services word for word.** The database keeps only the status of a failed request (rows from before this change keep their text until they expire). Today the messages are fixed sentences that quote nothing from the page, and an unexpected error is logged by its type only.
 - **An administrator can still connect an external logging service for a team and turn off the masking of its content.** The API accepts it; whether content is then really sent has not been tested. Models cannot be added there: they are loaded from `gateway/config.yaml` only. Keep that role to few people; there is no audit log of what administrators do.
 
 Masking logs is not a defence: the filter built into LiteLLM knows the pattern of keys, not names or ID numbers. So the rule is not to write content at all, rather than to mask it afterwards.
@@ -121,11 +125,10 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | :--- | :--- | :--- |
 | OCR and de-identification services | `127.0.0.1` | Fixed, no setting changes it |
 | LiteLLM | `127.0.0.1` by default | `GATEWAY_HOST` can open it, but as plain HTTP, for tests only |
-| Caddy | Every interface | Serves only the calling paths; the admin UI is for this machine by default; request sizes are limited |
+| `cloudflared` | No inbound port; one metrics port on this machine | Connects out to Cloudflare and forwards only the calling paths; the admin UI is not published |
 
-- **The proxy has no rate limit.** The standard build of Caddy does not include one. LiteLLM can limit the rate and concurrency of each key, but you have to set it; see [Issue keys](deploy-server.md#8-issue-keys). Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
+- **The public entry has no rate limit.** Cloudflare Free has [one rate limiting rule, which counts by IP only](https://developers.cloudflare.com/waf/rate-limiting-rules/), and the deployment steps do not set it. LiteLLM limits each key instead: a new one gets 16 requests at a time and 600 a minute unless you [give it others](deploy-server.md#8-issue-keys). Keys made before this default have no limit until you set one. Document uploads are not covered by the gateway's rate limits, only by a number of jobs.
 - **`127.0.0.1` does not tell accounts apart.** Any program on the same Mac can use the inference services without a key, though it cannot see other callers' documents.
-- **Do not point a Cloudflare Tunnel at Caddy.** Requests would seem to come from this machine, and the admin UI could become public (inferred, not tested).
 
 ## Memory, engines and hostile files
 
@@ -144,6 +147,7 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | Unfinished documents | 10 per caller, 100 in total | `DOCUMENTS_MAX_ACTIVE_JOBS`, `DOCUMENTS_MAX_QUEUED_JOBS` |
 | Time of one job | OCR 300 s, de-identification 900 s | `OCR_JOB_TIMEOUT`, `REDACT_JOB_TIMEOUT` |
 | Memory of one worker process | fast and de-identification 4 GB, dual 5 GB, the full model 14 GB | `OCR_FAST_MAX_MEMORY_MB` and so on |
+| Memory of the PDF parser | 1.5 GB, on top of the worker's; one beside each worker that has a PDF | `PDF_MAX_MEMORY_MB` |
 
 - Pixels, requests at a time and the content of a PDF decide how much memory is needed, not the size of the file.
 - A process over its limit is replaced and the request gets a 503. This contains one bad page; it does not lower what all processes take together.
@@ -163,13 +167,13 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 
 Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which model runs on the CPU or the GPU is in the [architecture](architecture.md).
 
-- **The `text` output of a two-column page mixes the columns**, because lines are ordered by row. Not fixed yet. `markdown` and `json` follow the layout blocks, but two columns have not been measured.
+- The `text` of a page set in columns is read column by column; the [API reference](api.md#reading-order) says how that is told and where it fails. `markdown` and `json` follow the layout blocks, but pages in columns have not been measured.
 - The error rates come from generated pages and public documents. **No real scans have been measured.**
 - This project does not use a vision language model on MLX. The small ones are about as large as the full model used here, and no public scores for Traditional Chinese were found.
 
 ### 12. What protects against a hostile PDF
 
-**Embedded scripts never run, and a parser that crashes, hangs or takes too much memory costs only that one job. But there is no sandbox, so a PDF made to exhaust resources can still slow the service down.**
+**Embedded scripts never run. A PDF is parsed in a sandboxed process of its own: a parser that is broken into cannot read other files, write or connect, and one that takes too much time or memory is ended and costs only that job.**
 
 | Defence | State |
 | :--- | :--- |
@@ -177,32 +181,32 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | Fetching outside addresses | Never: only what is in the request is read |
 | Image formats | PNG, JPEG, TIFF, WebP and BMP only |
 | Number and size of pages | Checked before a page is rendered |
-| Crashes and hangs | Parsed in a separate process, which is replaced when it breaks; after two such pages in a row the rest of the document is not read |
-| Memory limit | Checked every 0.1 seconds while a job runs; a process over it is replaced |
+| Sandbox | Each PDF has its own parser process in a macOS sandbox that denies everything by default: it reads system files, fonts, its own Python and that one upload, writes nothing, has no network, starts no program, reaches no other process and gets none of the environment of the service |
+| Time and memory | A page that takes more than 30 s, or a parser over 1.5 GB (looked at every 0.05 s), ends the parser and gives a 503; `PDF_TIMEOUT`, `PDF_MAX_MEMORY_MB` |
+| Bad pages in a row | After two pages in a row that break the parser or the worker, the rest of the document is not read |
 | Output of de-identification | The PDF is rebuilt from pixels, without scripts, attachments or text of the original |
-| Sandbox | **Not done** |
 
-Checking the structure does not catch every decompression bomb; limiting resources does. Only holders of a valid key can send files, so issue keys per person and set rate limits.
+- **Images have no sandbox.** Pillow decodes PNG, JPEG and the rest in the worker process; the list of formats, the pixel limit and the memory limit of the worker are what holds there.
+- The sandbox is entered with `sandbox_init`. Apple calls it deprecated, and offers a program no other way to close itself in; where it fails, no PDF is parsed.
+- The cost: about 0.06 s more for each page of an OCR document (measured here in 2026-12: an A4 page at 200 dpi took 70 ms to render instead of 10).
+- A heavy file that stays within the limits still occupies a worker. Checking the structure does not catch every decompression bomb; limiting resources does. Only holders of a valid key can send files, so issue keys per person and set rate limits.
 
 ## Not done yet
 
 | Order | Item | Questions | Effort |
 | :--- | :--- | :--- | :--- |
-| 1 | Keep error texts out of the database, lock the two environment variables, default rate limits for keys | 8, 9 | Small |
-| 2 | Check how PostgreSQL authenticates local connections; a dedicated service account, tested | 7 | Medium |
-| 3 | Render PDFs in a sandboxed process of their own | 12 | Large |
-| 4 | Reading order of two columns; one measurement with real documents | 11 | Medium |
-| 5 | Deletion records | 5 | Medium |
-| 6 | Mutual TLS (optional) | 1 | Medium |
-| 7 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
+| 1 | A dedicated service account, tested | 7 | Medium |
+| 2 | Measure recognition and the order of columns once with real documents | 11 | Medium |
+| 3 | Envelope encryption, and a key for each document | 2, 5 | Large; only when a contract asks for it |
 
 ## What to tell customers
 
 **You can say:**
 
-- Traffic uses TLS. When the client program trusts only the root certificate of this system, interception by a company firewall breaks the connection instead of leaking content.
+- Traffic uses TLS. For calls from other machines TLS ends at Cloudflare, which passes them on through Cloudflare Tunnel; Cloudflare is a third party that can see the content.
 - Files uploaded through the documents API are deleted when the job ends, and results 24 hours after completion or on request.
 - Images and results are not written to the gateway's database or logs. Usage records are kept for 90 days.
+- After a document is deleted, a deletion record signed by the server can be had.
 - Inference runs on this machine, and the inference services accept only local connections.
 
-**Do not say:** zero knowledge, never touches the disk, completely destroyed, gone when the power is off, operators cannot get the keys.
+**Do not say:** zero knowledge, end-to-end encrypted, only we can see the content, never touches the disk, completely destroyed, gone when the power is off, operators cannot get the keys.

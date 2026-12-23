@@ -1,6 +1,5 @@
 #!/bin/bash
-# launchd services: one per model service, the gateway, the daily backup, and the TLS proxy when
-# PROXY_HOSTNAME is set.
+# launchd services: one per model service, the gateway and the daily backup.
 # Usage: scripts/service.sh install | uninstall [--documents] | restart | status
 #   --documents also deletes the uploads and results of the documents API, which nothing expires any more
 source "$(dirname "$0")/env.sh"
@@ -9,7 +8,7 @@ AGENT_DIR="${AGENT_DIR:-$HOME/Library/LaunchAgents}"
 PREFIX=local.macos-ai-gateway
 DOMAIN="gui/$(id -u)"
 
-long_running="$(services) gateway${PROXY_HOSTNAME:+ proxy}"
+long_running="$(services) gateway"
 # the daily jobs; the update to the newest signed release only when settings.env asks for it
 scheduled=backup
 [ "$AUTO_UPDATE" != true ] || scheduled="backup update"
@@ -28,7 +27,6 @@ write_plist() {
   backup) script=scripts/backup.sh hour=3 ;;
   update) script=scripts/update.sh hour=4 arguments="<string>--release</string>" ;;
   gateway) script=gateway/run.sh ;;
-  proxy) script=scripts/proxy.sh ;;
   *) script="services/$name/run.sh" ;;
   esac
   if [ -n "$hour" ]; then
@@ -82,7 +80,8 @@ remove_all() { # [job to leave alone]
 
 # by name, not the whole folder: DOCUMENTS_DIR is a setting and may point at a folder with other things in it
 remove_documents() {
-  rm -rf -- "$DOCUMENTS_DIR/files" "$DOCUMENTS_DIR/incoming" "$DOCUMENTS_DIR"/documents.db{,-wal,-shm}
+  rm -rf -- "$DOCUMENTS_DIR/files" "$DOCUMENTS_DIR/incoming" "$DOCUMENTS_DIR"/documents.db{,-wal,-shm} \
+    "$DOCUMENTS_DIR"/record-key{,.pub}
   rmdir -- "$DOCUMENTS_DIR" 2>/dev/null || true
 }
 
@@ -108,7 +107,7 @@ install)
     keep=update
   fi
   mkdir -p "$AGENT_DIR" "$LOG_DIR"
-  # start from nothing, so that a removed service or a disabled proxy leaves no job behind
+  # start from nothing, so that a removed service leaves no job behind
   remove_all "$keep"
   for name in $long_running $scheduled; do
     write_plist "$name"
@@ -127,7 +126,7 @@ uninstall)
   echo "Services removed; the database, secrets and backups stay."
   if [ "${2:-}" = --documents ]; then
     remove_documents
-    echo "Uploads and results in $DOCUMENTS_DIR deleted."
+    echo "Uploads, results, deletion records and their signing key in $DOCUMENTS_DIR deleted."
   elif [ -e "$DOCUMENTS_DIR/documents.db" ]; then
     echo "Uploads and results in $DOCUMENTS_DIR stay too, and nothing expires them while the service is off."
     echo "To delete them: scripts/service.sh uninstall --documents"

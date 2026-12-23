@@ -21,7 +21,8 @@ import cv2
 import numpy as np
 
 from pipeline.detector import cpu_session, infer, split_wide
-from recognizers.base import LineRead, banned_indices, frames_to_text
+from pipeline.versions import version_of
+from recognizers.base import LineRead, banned_indices, frames_to_text, simplified_indices
 
 BACKENDS = ("onnx", "torch")
 MAX_SIDE, MIN_SIDE = 1280, 48  # the resize rule the model was trained with
@@ -61,12 +62,14 @@ class SikaDeerFlashReader:
     name = "sikadeer_flash"
 
     def __init__(self, folder: Path, threads: int, backend: str = "onnx", height: int = 0,
-                 max_ratio: float = 25.0, batch: int = 16):
+                 max_ratio: float = 25.0, batch: int = 16, traditional_only: bool = False):
         if backend not in BACKENDS:
             raise ValueError(f"b_backend must be one of {', '.join(BACKENDS)}")
         self.table = [""] + list(read_json(folder, "charset.json"))
         self.backend, self.height, self.max_ratio, self.batch = backend, height, max_ratio, batch
+        self.banned = simplified_indices(self.table) if traditional_only else []
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
+        self.version = version_of(folder / ("onnx/flash.int8.onnx" if backend == "onnx" else "model.safetensors"))
         if backend == "onnx":
             # one thread per call and several calls at once scales better than splitting one small line
             self.session = cpu_session(folder / "onnx" / "flash.int8.onnx", 1)
@@ -96,17 +99,20 @@ class SikaDeerFlashReader:
         return out
 
     def classes(self, banned: str) -> list[int]:
+        """Classes that never win: Simplified forms (when configured) and the characters of this request."""
+        if not banned:
+            return self.banned
         if banned not in self.requested:
             if len(self.requested) >= 16:
                 self.requested.clear()
-            self.requested[banned] = banned_indices(self.table, banned)
+            self.requested[banned] = sorted({*self.banned, *banned_indices(self.table, banned)})
         return self.requested[banned]
 
     def read(self, lines: Sequence[np.ndarray], vertical: Sequence[bool], banned: str = "") -> list[LineRead]:
         """RGB line images (columns stay upright, flagged in `vertical`) -> one reading each.
         banned: characters this call may not write."""
         pieces = self.pieces(lines, vertical)
-        never = self.classes(banned) if banned else []
+        never = self.classes(banned)
         if self.backend == "onnx":
             read = list(self.lanes.map(self._run_onnx, ((p, v, never) for _, p, v in pieces)))
         else:

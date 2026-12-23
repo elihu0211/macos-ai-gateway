@@ -33,7 +33,7 @@
 <table>
   <tr>
     <td width="33%" valign="top"><b>🔒 Runs on your Mac</b><br>Models run locally. Inputs and results are never logged.</td>
-    <td width="33%" valign="top"><b>🔌 OpenAI-compatible</b><br>Standard Chat Completions, plus an asynchronous <a href="docs/en/documents-api.md">Documents API</a> for whole PDFs.</td>
+    <td width="33%" valign="top"><b>🔌 OpenAI-compatible</b><br>Standard Chat Completions, plus <a href="docs/en/api.md#the-ocr-endpoint"><code>/v1/ocr</code></a> for file uploads and an asynchronous <a href="docs/en/documents-api.md">Documents API</a> for whole PDFs.</td>
     <td width="33%" valign="top"><b>🚦 Built to queue</b><br>Bounded queues, 429 when full, and a crashed or hung worker is replaced on its own.</td>
   </tr>
   <tr>
@@ -54,7 +54,7 @@ Each service is one folder under `services/`; see [Add a service](docs/en/develo
 
 ## 🏗️ Architecture
 
-<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Caddy or Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs the quick engines, the dual read and the full model in three process pools" width="100%">
+<img src="docs/assets/architecture.en.png" alt="Applications call the LiteLLM gateway, directly or through Cloudflare Tunnel. The gateway forwards to model services on loopback; the OCR service runs the quick engines, the dual read and the full model in three process pools" width="100%">
 
 ## 👀 Demo
 
@@ -117,10 +117,12 @@ Then sign in at <http://127.0.0.1:4000/ui>. [Getting started](docs/en/getting-st
 | [Operations](docs/en/operations.md) | How-to | Update, tune, back up, restore, manage accounts |
 | [Troubleshooting](docs/en/troubleshooting.md) | How-to | Fix what you see |
 | [Development](docs/en/development.md) | How-to | Change, test, add a service, upgrade and ship |
-| [API](docs/en/api.md) | Reference | Endpoints, fields, errors and examples |
+| [API](docs/en/api.md) | Reference | Which endpoint, fields, errors and examples; [OpenAPI](docs/openapi/ocr.yaml), [Postman](docs/postman/) |
 | [Documents API](docs/en/documents-api.md) | How-to | Send whole PDFs, follow and fetch; [OpenAPI](docs/openapi/documents.yaml) |
 | [De-identification API](docs/en/redact-api.md) | Reference | Erase personal data from images and PDFs: fields, kinds, results and limits |
-| [De-identification specification](docs/en/redact-spec.md) | Explanation | What `redact` must do, how it is built, which components were chosen and refused, how it is checked |
+| [De-identification specification](docs/en/redact-spec.md) | Explanation | The scope, requirements, threat model, design trade-offs and verification of `redact` |
+| [OCR specification](docs/en/ocr-spec.md) | Explanation | What OCR must do, what its API design follows, the trade-offs against mainstream services and what is missing |
+| [Common document format](docs/en/document-format.md) | Explanation | `document.v1`, the structured answer of OCR, whole documents and de-identification |
 | [Configuration](docs/en/configuration.md) | Reference | Settings, scripts, secrets and file locations |
 | [Choosing an OCR model](docs/en/ocr-models.md) | Explanation | Decide which OCR engine to use and know its limits |
 | [OCR evaluation](docs/en/ocr-evaluation.md) | Reference | Error rates by layout |

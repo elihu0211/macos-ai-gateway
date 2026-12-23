@@ -46,6 +46,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
+          headers:
+            Retry-After:
+              description: Seconds to wait before asking how far it is
+              schema:
+                type: integer
         '400':
           description: The request or the file has a problem
           content:
@@ -89,7 +94,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -116,6 +121,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
+          headers:
+            Retry-After:
+              description: Seconds to wait before asking again; only while the document is queued or processing
+              schema:
+                type: integer
         '401':
           description: Invalid API key
           content:
@@ -135,7 +145,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -144,8 +154,10 @@ paths:
       tags:
       - documents
       summary: Cancel and delete
-      description: Stops the remaining pages and removes the file and every result. Confirmed only when the file
-        is gone.
+      description: 'Stops the remaining pages and removes the file and every result. Confirmed only when the file
+        is gone,
+
+        and then answered with the signed record of it.'
       operationId: delete_document_v1_documents__document_id__delete
       security:
       - HTTPBearer: []
@@ -188,7 +200,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -234,7 +246,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -262,6 +274,7 @@ paths:
           - json
           - text
           - markdown
+          - document.v1
           type: string
           default: json
           title: Format
@@ -297,7 +310,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Not finished yet, or nothing could be read
+          description: Not finished yet, nothing could be read, or not deleted yet
           content:
             application/json:
               schema:
@@ -309,7 +322,60 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: Model or gateway not available
+          description: Model or gateway not available, or the record could not be signed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/documents/{document_id}/deletion-record:
+    get:
+      tags:
+      - documents
+      summary: Signed record of a deletion
+      description: What was done to a document that is gone, deleted by a caller or expired, signed by this server.
+      operationId: deletion_record_v1_documents__document_id__deletion_record_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletionRecord'
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The key may not do this
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such document for this caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Not finished yet, nothing could be read, or not deleted yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model or gateway not available, or the record could not be signed
           content:
             application/json:
               schema:
@@ -350,6 +416,13 @@ components:
           title: Dpi
           description: Resolution PDF pages are rendered at
           default: 200
+        pages:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Pages
+          description: 'Pages to read, such as "1-3,5"; omitted: all'
       type: object
       required:
       - file
@@ -366,12 +439,38 @@ components:
         deleted:
           type: boolean
           title: Deleted
+        record:
+          anyOf:
+          - $ref: '#/components/schemas/DeletionRecord'
+          - type: 'null'
+          description: Null when it could not be signed now; fetch it later
       type: object
       required:
       - id
       - object
       - deleted
+      - record
       title: Deleted
+    DeletionRecord:
+      properties:
+        statement:
+          type: string
+          title: Statement
+          description: 'The signed text, itself JSON: parse it after checking the signature'
+        signature:
+          type: string
+          title: Signature
+          description: SSH signature over the statement, namespace deletion-record
+        key_id:
+          type: string
+          title: Key Id
+          description: Fingerprint of the public key that verifies it
+      type: object
+      required:
+      - statement
+      - signature
+      - key_id
+      title: DeletionRecord
     Document:
       properties:
         id:
@@ -499,7 +598,9 @@ components:
             type: object
           type: array
           title: Pages
-          description: 'Per page: page, status, error, text, lines and what the engine adds'
+          description: 'Per page: page, status, error, text, lines and what the engine adds. A page that was read
+            has model_versions: each model that read it and the SHA-256 prefix of its weights, null when that could
+            not be told'
         review:
           items:
             $ref: '#/components/schemas/ReviewLine'
@@ -532,10 +633,26 @@ components:
         type:
           type: string
           title: Type
+        code:
+          type: string
+          title: Code
+          description: Does not change between releases; branch on it, not on the message
+        retryable:
+          type: boolean
+          title: Retryable
+        retry_after:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Retry After
+          description: Seconds, when the answer also has Retry-After
       type: object
       required:
       - message
       - type
+      - code
+      - retryable
+      - retry_after
       title: ErrorDetail
     PageCount:
       properties:

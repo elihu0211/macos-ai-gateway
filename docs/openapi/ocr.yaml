@@ -1,0 +1,608 @@
+openapi: 3.1.0
+info:
+  title: macos-ai-gateway OCR API
+  version: 1.0.0
+  description: 'Read an image or a short PDF while the caller waits. The request is that of Mistral''s OCR API,
+    or
+
+    a file upload; the answer is a document.v1 object with the fields of that API added. Longer files go to the
+    Documents API.
+
+    Every request needs a virtual key of the gateway, and its models, limits and usage apply.
+
+    Guides: docs/en/api.md and docs/zh-TW/api.md.'
+  license:
+    name: MIT
+servers:
+- url: http://127.0.0.1:4000
+  description: The gateway, on the server itself
+paths:
+  /v1/ocr:
+    post:
+      tags:
+      - ocr
+      summary: Read an image or a short PDF
+      operationId: ocr
+      security:
+      - HTTPBearer: []
+      description: Up to 5 pages a request, unless the server sets OCR_SYNC_MAX_PAGES.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OcrRequest'
+            example:
+              model: pp-ocr
+              document:
+                type: document_url
+                document_url: data:application/pdf;base64,JVBERi0xLjQK...
+              pages:
+              - 0
+              - 1
+              extra_body:
+                task: markdown
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OcrUpload'
+            encoding:
+              extra_body:
+                contentType: application/json
+      responses:
+        '200':
+          description: What was read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OcrAnswer'
+        '400':
+          description: The request or the file has a problem, or an option is not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '401':
+          description: Invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '403':
+          description: The key may not use this model, or there is no such model
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '413':
+          description: Too large, or too many pages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '415':
+          description: Not a PDF or a supported image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '422':
+          description: Invalid field
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '429':
+          description: Queue full, or a limit of the key reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+        '503':
+          description: Model files missing, or a worker being replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayError'
+components:
+  schemas:
+    Source:
+      description: '`document`: the file as a data URI, in the field its type names.'
+      properties:
+        type:
+          enum:
+          - document_url
+          - image_url
+          title: Type
+          type: string
+        document_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+          description: data:application/pdf;base64,... for a PDF. No http(s) address
+          title: Document Url
+        image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+          description: data:image/png;base64,... for an image. No http(s) address
+          title: Image Url
+      required:
+      - type
+      title: Source
+      type: object
+    ExtraBody:
+      type: object
+      properties:
+        task:
+          anyOf:
+          - enum:
+            - text
+            - markdown
+            - json
+            - kv
+            type: string
+          - type: 'null'
+          default: null
+          description: 'Omitted: markdown, and text for apple-vision, which has no other. kv needs hybrid-ocr or
+            sikadeer-ocr'
+          title: Task
+        dpi:
+          default: 200
+          description: Resolution PDF pages are rendered at
+          maximum: 300
+          minimum: 72
+          title: Dpi
+          type: integer
+        banned_chars:
+          default: ''
+          description: Characters no reader may write; pp-ocr and hybrid-ocr only
+          maxLength: 20000
+          title: Banned Chars
+          type: string
+        char_boxes:
+          default: false
+          description: Add lines[].chars, a polygon a character; pp-ocr and hybrid-ocr only
+          title: Char Boxes
+          type: boolean
+      description: What Mistral's API has no field for. At the top level the gateway drops it
+    OcrRequest:
+      type: object
+      required:
+      - model
+      - document
+      properties:
+        model:
+          type: string
+          enum:
+          - apple-vision
+          - pp-ocr
+          - hybrid-ocr
+          - sikadeer-ocr
+        document:
+          $ref: '#/components/schemas/Source'
+        pages:
+          anyOf:
+          - type: string
+          - type: integer
+          - items:
+              type: integer
+            type: array
+          - type: 'null'
+          default: null
+          description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, up to 1000 numbers or characters.
+            Omitted: all'
+          title: Pages
+        extra_body:
+          $ref: '#/components/schemas/ExtraBody'
+    OcrUpload:
+      type: object
+      required:
+      - model
+      - file
+      properties:
+        model:
+          type: string
+          enum:
+          - apple-vision
+          - pp-ocr
+          - hybrid-ocr
+          - sikadeer-ocr
+        file:
+          type: string
+          format: binary
+          description: PDF, PNG, JPEG, TIFF, WebP or BMP
+        pages:
+          anyOf:
+          - type: string
+          - type: integer
+          - items:
+              type: integer
+            type: array
+          - type: 'null'
+          default: null
+          description: 'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, up to 1000 numbers or characters.
+            Omitted: all'
+          title: Pages
+        extra_body:
+          $ref: '#/components/schemas/ExtraBody'
+    DocumentV1:
+      title: document.v1
+      description: See docs/en/document-format.md. Fields may be added; their meaning does not change.
+      type: object
+      required:
+      - schema
+      - id
+      - status
+      - model
+      - source
+      - pages
+      - review
+      - redactions
+      - output
+      - warnings
+      properties:
+        schema:
+          const: document.v1
+        id:
+          anyOf:
+          - type: string
+          - type: 'null'
+        status:
+          enum:
+          - completed
+          - failed
+        model:
+          type: string
+        source:
+          type: object
+          required:
+          - media_type
+          - sha256
+          - page_count
+          properties:
+            media_type:
+              type: string
+            sha256:
+              anyOf:
+              - type: string
+              - type: 'null'
+            page_count:
+              anyOf:
+              - type: integer
+              - type: 'null'
+        pages:
+          type: array
+          items:
+            type: object
+            required:
+            - page
+            - status
+            - width
+            - height
+            - rotation
+            - text
+            - markdown
+            - lines
+            - blocks
+            - fields
+            - model_versions
+            - error
+            properties:
+              page:
+                type: integer
+                minimum: 1
+              status:
+                enum:
+                - ok
+                - failed
+              width:
+                anyOf:
+                - type: integer
+                - type: 'null'
+              height:
+                anyOf:
+                - type: integer
+                - type: 'null'
+              rotation:
+                type: integer
+              text:
+                anyOf:
+                - type: string
+                - type: 'null'
+              markdown:
+                anyOf:
+                - type: string
+                - type: 'null'
+              lines:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - text
+                  - confidence
+                  - review
+                  - bbox
+                  - polygon
+                  - writing
+                  properties:
+                    id:
+                      type: string
+                    text:
+                      type: string
+                    confidence:
+                      anyOf:
+                      - type: number
+                      - type: 'null'
+                    review:
+                      type: boolean
+                    bbox:
+                      type: array
+                      items:
+                        type: number
+                      minItems: 4
+                      maxItems: 4
+                    polygon:
+                      anyOf:
+                      - type: array
+                        items:
+                          type: array
+                          items:
+                            type: number
+                      - type: 'null'
+                    writing:
+                      enum:
+                      - printed
+                      - handwritten
+                      - null
+                    chars:
+                      type: array
+              blocks:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - id
+                  - type
+                  - bbox
+                  - line_ids
+                  - html
+                  properties:
+                    id:
+                      type: string
+                    type:
+                      type: string
+                    bbox:
+                      type: array
+                      items:
+                        type: number
+                      minItems: 4
+                      maxItems: 4
+                    line_ids:
+                      type: array
+                      items:
+                        type: string
+                    html:
+                      anyOf:
+                      - type: string
+                      - type: 'null'
+              fields:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - key
+                  - value
+                  - bbox
+                  - review
+                  properties:
+                    key:
+                      type: string
+                    value:
+                      type: string
+                    bbox:
+                      anyOf:
+                      - type: array
+                        items:
+                          type: number
+                        minItems: 4
+                        maxItems: 4
+                      - type: 'null'
+                    review:
+                      type: boolean
+              model_versions:
+                type: object
+                additionalProperties:
+                  anyOf:
+                  - type: string
+                  - type: 'null'
+              error:
+                anyOf:
+                - type: object
+                  required:
+                  - type
+                  - code
+                  - message
+                  - retryable
+                  - retry_after
+                  properties:
+                    type:
+                      type: string
+                    code:
+                      type: string
+                    message:
+                      type: string
+                    retryable:
+                      type: boolean
+                    retry_after:
+                      anyOf:
+                      - type: integer
+                      - type: 'null'
+                - type: 'null'
+        review:
+          type: array
+          items:
+            type: object
+            required:
+            - page
+            - line_id
+            - reason
+            - alternatives
+            properties:
+              page:
+                type: integer
+              line_id:
+                anyOf:
+                - type: string
+                - type: 'null'
+              reason:
+                type: string
+              alternatives:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - text
+                  - source
+                  properties:
+                    text:
+                      type: string
+                    source:
+                      anyOf:
+                      - type: string
+                      - type: 'null'
+        redactions:
+          type: array
+          items:
+            type: object
+            required:
+            - page
+            - type
+            - source
+            - bbox
+            properties:
+              page:
+                type: integer
+              type:
+                type: string
+              source:
+                type: string
+              bbox:
+                type: array
+                items:
+                  type: number
+                minItems: 4
+                maxItems: 4
+        output:
+          anyOf:
+          - type: object
+            required:
+            - media_type
+            - data
+            properties:
+              media_type:
+                type: string
+              data:
+                type: string
+          - type: 'null'
+        warnings:
+          type: array
+          items:
+            type: object
+            required:
+            - page
+            - code
+            properties:
+              page:
+                type: integer
+              code:
+                type: string
+    OcrAnswer:
+      allOf:
+      - $ref: '#/components/schemas/DocumentV1'
+      - type: object
+        required:
+        - usage_info
+        properties:
+          pages:
+            type: array
+            items:
+              type: object
+              required:
+              - index
+              - markdown
+              properties:
+                index:
+                  type: integer
+                  description: Counted from 0; `page` counts from 1
+                markdown:
+                  type: string
+                  description: 'Never null here: a task without Markdown gives the plain text'
+                images:
+                  type: array
+                  maxItems: 0
+                  description: 'Always empty: pictures are not cut out'
+                dimensions:
+                  type: object
+                  properties:
+                    dpi:
+                      type: integer
+                      description: As asked for; an image is not rescaled to it
+                    width:
+                      type: integer
+                    height:
+                      type: integer
+                blocks:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      top_left_x:
+                        type: integer
+                      top_left_y:
+                        type: integer
+                      bottom_right_x:
+                        type: integer
+                      bottom_right_y:
+                        type: integer
+                      content:
+                        type: string
+                        description: The text of its lines, or the HTML of a table
+          usage_info:
+            type: object
+            properties:
+              pages_processed:
+                type: integer
+              doc_size_bytes:
+                type: integer
+    GatewayError:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - message
+          - type
+          - code
+          properties:
+            message:
+              type: string
+              description: Carries the service's own error, with its stable code, as text
+            type:
+              type: string
+            param:
+              anyOf:
+              - type: string
+              - type: 'null'
+            code:
+              type: string
+              description: The HTTP status
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer
+      description: A virtual key of the gateway

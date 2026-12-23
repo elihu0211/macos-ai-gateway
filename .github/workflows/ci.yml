@@ -88,7 +88,10 @@ jobs:
       - name: launchd services
         run: scripts/service.sh install
       - name: Health and smoke tests
-        run: scripts/healthcheck.sh
+        run: |
+          scripts/healthcheck.sh 2>&1 | tee "$RUNNER_TEMP/health.txt"
+          # Homebrew's PostgreSQL asks no password, and the health check has to say so
+          grep "without a password" "$RUNNER_TEMP/health.txt"
       # Only a real launchd shows that the update job survives the service.sh install it runs itself. The
       # release is an empty commit, signed here and served from this disk. GitHub has never seen it, so a
       # stand-in for curl answers for its CI.
@@ -136,7 +139,7 @@ jobs:
           grep -q '^ok .* v1\.0\.0: updated to ' var/release-result
           [ "$(git rev-parse HEAD)" = "$(git -C "$RUNNER_TEMP/author" rev-parse HEAD)" ]
           launchctl print "$job" >/dev/null # still loaded, for the next night
-      - name: A virtual key calls chat and documents through the gateway
+      - name: A virtual key calls chat, OCR and documents through the gateway
         run: |
           OCR_API_KEY="$(scripts/documents-key.sh new ci)"
           echo "::add-mask::$OCR_API_KEY"
@@ -148,12 +151,43 @@ jobs:
           /usr/bin/python3 services/ocr/examples/documents.py two-pages.pdf --model pp-ocr | tee result.txt
           test -s result.txt
           OCR_MODEL=apple-vision services/ocr/examples/documents.sh samples/hello.png json
+          # LiteLLM's own /v1/ocr: an upload, its page numbers from 0, and options in extra_body
+          ocr() { curl -sS --fail-with-body http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" "$@"; }
+          ocr -F model=pp-ocr -F file=@two-pages.pdf -F pages=1 | tee ocr.json
+          jq -e '.schema == "document.v1" and [.pages[].page] == [2] and (.pages[0].markdown | length > 0)' ocr.json
+          # chat and OCR share a model name; with a wrong weight or endpoint filter only some of the calls fail
+          jq -n --arg image "data:image/png;base64,$(base64 -i samples/hello.png)" '{model: "apple-vision",
+            messages: [{role: "user", content: [{type: "image_url", image_url: {url: $image}}]}]}' >chat.json
+          for _ in $(seq 8); do
+            ocr -F model=apple-vision -F file=@samples/hello.png -F 'extra_body={"task": "text"}' | jq -e '.pages[0].text | length > 0'
+            curl -sS --fail-with-body http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $OCR_API_KEY" \
+              -H "Content-Type: application/json" -d @chat.json | jq -e '.choices[0].message.content | length > 0'
+          done
           # the redact model with its own parameters (extra_body) through LiteLLM, on a page without data to paint
           /usr/bin/python3 services/redact/examples/redact.py samples/hello.png redacted.png --visual barcodes
           test -s redacted.png
           # and a PDF, which has to reach the service as it is and come back as a PDF
           /usr/bin/python3 services/redact/examples/redact.py two-pages.pdf redacted.pdf
           head -c 5 redacted.pdf | grep -q '%PDF-'
+      # with the real database, because LiteLLM decides at the insert what a row keeps
+      - name: A new key is limited, and a failed request leaves no error text in the database
+        run: |
+          key="$(scripts/documents-key.sh new ci-limits)"
+          echo "::add-mask::$key"
+          db() { "$(brew --prefix postgresql@18)/bin/psql" -d litellm -Atc "$1"; }
+          [ "$(db "select max_parallel_requests, rpm_limit from \"LiteLLM_VerificationToken\" where key_alias = 'ci-limits'")" = "16|600" ]
+
+          curl -s http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+            -d '{"model": "apple-vision", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,bm90IGFuIGltYWdl"}}]}]}' |
+            grep "cannot decode image" # the caller is told
+          for _ in $(seq 60); do # rows are written in batches
+            rows="$(db "select status, metadata from \"LiteLLM_SpendLogs\" where status = 'failure'")"
+            [ -z "$rows" ] || break
+            sleep 2
+          done
+          echo "$rows"
+          [ -n "$rows" ]
+          [ "$(db "select count(*) from \"LiteLLM_SpendLogs\" row where row::text like '%cannot decode%'")" = 0 ]
       - name: Backup
         run: scripts/backup.sh
       - name: Logs

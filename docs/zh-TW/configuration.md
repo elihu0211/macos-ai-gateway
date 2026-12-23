@@ -6,7 +6,7 @@
 
 ## settings.env
 
-本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `PROXY_HOSTNAME` 或 `LOG_DIR`、或改 `AUTO_UPDATE` 則執行 `install`。
+本機專屬設定，不進版控，位置 `~/Library/Application Support/macos-ai-gateway/settings.env`，一行一個 `名稱=值`。它以 shell 檔案讀入，含空格的值要加引號。改完執行 `scripts/service.sh restart`；新設 `LOG_DIR` 或改 `AUTO_UPDATE` 則執行 `install`。
 
 所有設定與預設值都在 [`config/defaults.env`](../../config/defaults.env)，它也是範例檔，要改哪一行就複製哪一行。腳本與 Python 服務讀的是同一份，預設值不寫在別處。每個設定依序取第一個有值的來源：
 
@@ -26,18 +26,15 @@
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
 | `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
 | `GATEWAY_MAX_REQUESTS` | 64 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
-| `PROXY_HOSTNAME` | 未設 | 呼叫端使用的名稱；設了就啟用內附 Caddy 與 TLS |
-| `PROXY_PORT` | 443 | Caddy 的埠 |
-| `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | 誰能經 Caddy 開管理介面與管理路由 |
-| `PROXY_MAX_BODY_MB` | `OCR_MAX_BODY_MB` 與 `REDACT_MAX_BODY_MB` 中較大的 | Caddy 接受的最大請求 |
-| `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Caddy 接受的最大文件上傳 |
+| `KEY_MAX_PARALLEL_REQUESTS` | 16 | 新金鑰沒有自訂上限時，同時能有幾件請求，超過回 429。0 為不限。既有金鑰不變 |
+| `KEY_RPM_LIMIT` | 600 | 同上，每分鐘的請求數 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
 | `AUTO_UPDATE` | 未設 | `true` 時每天 04:30 部署最新的已簽署版本標籤，見[自動更新](operations.md#自動更新) |
-| `TRUST_LOCAL_PROXY` | 未設 | 本機有 `cloudflared` 等代理轉進閘道時設 `true`；`PROXY_HOSTNAME` 已隱含 |
+| `TRUST_LOCAL_PROXY` | 未設 | 用 Cloudflare Tunnel（`cloudflared`）轉進閘道時設 `true`，閘道才採用轉送來的來源位址 |
 | `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
 | `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
 | `UI_USERNAME` | `admin` | 初始帳號名稱 |
-| `LITELLM_LOG` | `WARNING` | 閘道紀錄層級 |
+| `LITELLM_LOG` | `WARNING` | 閘道紀錄層級：`INFO`、`WARNING`、`ERROR` 或 `CRITICAL`。設成 `DEBUG` 時閘道不啟動，因為它會寫出提示、影像與結果 |
 | `PGPORT` | 5432 | PostgreSQL 埠；改了要刪掉 Keychain 的 `LITELLM_DATABASE_URL` 再跑 `setup.sh` |
 | `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | 每個工作一份紀錄 |
 | `LOG_MAX_MB` | 20 | 紀錄超過這個大小就由備份工作輪替 |
@@ -55,12 +52,13 @@
 | `OCR_BATCH_LINES` | 32 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
+| `OCR_SYNC_MAX_PAGES` | 5 | `POST /v1/ocr` 當場讀的 PDF 或 TIFF 頁數上限；更長的用文件 API |
 | `OCR_BODY_BUDGET_MB` | 2048 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
 | `OCR_FAST_MAX_MEMORY_MB`、`OCR_DUAL_MAX_MEMORY_MB` | 4096、5120 | 該池每個程序工作時可用的記憶體，含模型；超過就換掉程序，該請求回 503。0 為不限 |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | 同上，用於完整版，在 CPU 或 GPU 上執行都適用 |
 | `OCR_MAX_MEGAPIXELS` | 50 | 影像上限 |
 | `OCR_COREML` | `coreml.enabled`，關 | `true` 讓讀取器 A 在 GPU 上執行；每個 `fast` 行程約多 2 GB，所以把 `OCR_FAST_WORKERS` 減半。形狀、批次與編譯結果的資料夾在管線設定檔的 `coreml:` |
-| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，PP-OCRv6 不輸出簡體字 |
+| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，`pp-ocr` 與 `hybrid-ocr`（`text`、`markdown`、`json`）不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理、是否用解碼器。自備的檔案只需寫不同的鍵 |
 
@@ -84,6 +82,15 @@
 | `REDACT_PDF_DPI` | 200 | 請求沒指定時，PDF 頁面轉圖的解析度 |
 | `REDACT_RULES_FILE` | 無 | 一個 TOML 檔，裡面的規則加在內建規則之後（格式看 `services/redact/src/redaction/rules.toml`）。服務啟動時讀取；用不了的規則會讓服務停下來，並說出是哪個檔案的哪一條 |
 
+### PDF 解析
+
+OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](security.md)裡解析。
+
+| 名稱 | 預設值 | 作用 |
+| :--- | :--- | :--- |
+| `PDF_TIMEOUT` | 30 | 解析行程處理一頁最多幾秒；超過就結束它，該頁回 503 |
+| `PDF_MAX_MEMORY_MB` | 1536 | 解析行程可用的記憶體，另計於工作行程之外；超過的處理同上。0 表示不限 |
+
 ### 文件 API
 
 見[文件 API](documents-api.md)。
@@ -95,6 +102,7 @@
 | `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | 每個呼叫者未完成的工作數 |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | 全部未完成的工作數 |
 | `DOCUMENTS_TTL_HOURS` | 24 | 完成後保存幾小時 |
+| `DOCUMENTS_RECORD_DAYS` | 1825 | [刪除紀錄](documents-api.md#刪除紀錄)保存幾天 |
 | `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | 工作資料庫與上傳檔；服務啟動時排除在 Time Machine 備份之外 |
 | `DOCUMENTS_GATEWAY_URL` | `GATEWAY_URL` | 服務向哪個閘道查金鑰 |
 
@@ -103,9 +111,8 @@
 | 檔案 | 內容 |
 | :--- | :--- |
 | `config/defaults.env` | `settings.env` 的所有設定與預設值 |
-| `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、用量留 90 天 |
+| `gateway/config.yaml` | 模型清單與閘道行為：不重試、不冷卻、不記訊息內容、錯誤文字不入庫、用量留 90 天 |
 | `services/<name>/service.env` | 服務的本機埠取自哪個設定 |
-| `deploy/Caddyfile` | TLS、大小上限、哪些路徑公開 |
 | `deploy/cloudflared.example.yml` | Cloudflare Tunnel 的 ingress 規則範本 |
 
 ## 腳本
@@ -118,14 +125,13 @@
 | `scripts/service.sh restart` | 重啟運行中的工作 |
 | `scripts/service.sh uninstall` | 移除 LaunchAgent；加 `--documents` 連同文件 API 的上傳檔與結果一起刪除 |
 | `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
-| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
+| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine、機器會睡眠或 PostgreSQL 不驗密碼時提出警告（不算失敗） |
 | `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
-| `scripts/proxy.sh` | 執行 Caddy，供 `proxy` 工作使用 |
-| `scripts/ca-fingerprint.sh` | 印出 Caddy 根憑證的 SHA-256 指紋，[交付根憑證](deploy-server.md#交付根憑證)時核對用 |
 | `scripts/documents-key.sh` | 發一把或授權一把能用文件 API 的金鑰 |
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
+| `services/redact/evaluate.py` | 量去識別化的[召回率](redact-spec.md#召回率)：`generate` 產生虛構個資的頁面，`score` 逐類計分 |
 | `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6、方向、版面、表格與 SikaDeer-Flash 模型並核對雜湊；`setup.sh` 會呼叫 |
 | `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
 | `services/ocr/client.py` | 呼叫範例：`client.py <模型> <影像或 PDF> [task]` |
@@ -136,7 +142,6 @@
 
 | 預設埠 | 服務 | 監聽 |
 | :--- | :--- | :--- |
-| 443 | Caddy（啟用時） | 所有介面 |
 | 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
@@ -163,4 +168,4 @@
 | `~/Library/Logs/macos-ai-gateway/` | 每個工作一份紀錄；超過 20 MB 由備份工作輪替 |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | 誰能簽[自動更新](operations.md#自動更新)的版本；你自己建立 |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | `service.sh` 產生的工作定義 |
-| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | 使用 Caddy 時，[交給呼叫端程式](deploy-server.md#交付根憑證)的根憑證 |
+| `~/.cloudflared/` | Tunnel 的 `config.yml` 與執行憑證 `<UUID>.json`；服務定義是 `~/Library/LaunchAgents/com.cloudflare.cloudflared.plist` |

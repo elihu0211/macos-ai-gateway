@@ -63,7 +63,7 @@ config:
 flowchart TB
   C["呼叫端<br/>OpenAI SDK、上傳程式"]
   A["管理者瀏覽器"]
-  E["Caddy 或 Cloudflare Tunnel<br/>選用，TLS"]
+  E["Cloudflare Tunnel<br/>選用，TLS"]
   subgraph gw["閘道：LiteLLM Proxy，4000 埠"]
     direction LR
     L["驗金鑰與模型權限<br/>記用量"] ~~~ U["管理介面"]
@@ -110,8 +110,8 @@ gateway/          LiteLLM 設定與啟動腳本
 services/<name>/  一個模型服務一個資料夾：程式、相依、埠號、冒煙測試
 lib/aigw/         各服務共用的排隊元件
 clients/python/   給應用程式的 OCR 介面客戶端：型別化結果、重試（只用標準函式庫）
-scripts/          建置、常駐服務、更新、備份、TLS 代理
-deploy/           Caddy 與 Cloudflare Tunnel 設定
+scripts/          建置、常駐服務、更新、備份
+deploy/           對外入口的設定範本
 ```
 
 ## 套件清單
@@ -134,7 +134,7 @@ deploy/           Caddy 與 Cloudflare Tunnel 設定
 | phonenumberslite | 去識別化 | 電話號碼 | Apache-2.0 |
 | python-stdnum | 去識別化 | 卡號的 Luhn 檢查 | LGPL-2.1-or-later |
 | PostgreSQL 18、uv、Node.js | 系統（Homebrew） | 閘道的資料庫、Python 環境、Prisma | PostgreSQL License、MIT 或 Apache-2.0、MIT |
-| Caddy 或 cloudflared | 系統（選用） | TLS 入口 | Apache-2.0 |
+| cloudflared | 系統（選用） | 其他機器連入的入口（Cloudflare Tunnel） | Apache-2.0 |
 
 `clients/python` 只用標準函式庫。
 
@@ -153,7 +153,7 @@ flowchart TB
   end
   subgraph srv["Mac 伺服器，使用者已登入"]
     subgraph ld["launchd LaunchAgents"]
-      P["proxy，選用<br/>Caddy"]
+      P["cloudflared，選用<br/>Cloudflare Tunnel"]
       G["gateway"]
       S["每個服務一個<br/>ocr、redact"]
       B["backup<br/>每天 03:30"]
@@ -165,7 +165,7 @@ flowchart TB
     H["GPU（Metal）<br/>Neural Engine"]
   end
   R -->|"update.sh 拉取：由你執行，或 update 工作"| srv
-  C -->|"HTTPS"| P
+  C -->|"HTTPS，經 Cloudflare"| P
   P --> G
   A -->|"4000 埠 /ui"| G
   G --> S
@@ -227,11 +227,23 @@ OCR 管線為什麼這樣分工見[雙讀架構](../../services/ocr/docs/ARCHITE
 
 - **先入場再做事。** 請求在解碼任何像素之前就要拿到位置，過載時立刻回 429，不做事後要丟掉的工。
 - **三個行程池。** 快的工作、雙讀、完整版分開排隊，慢的解碼不擋印刷頁。`full` 滿了或行程當掉時，`hybrid-ocr` 回雙讀結果並保留標記，不回錯誤。
-- **一個工作者一個程序。** 當掉、卡住（`OCR_JOB_TIMEOUT`）或用太多記憶體，只損失一個工作；該程序換新，HTTP 服務照常回應。
+- **一個工作者一個程序。** 當掉、卡住（`OCR_JOB_TIMEOUT`）或用太多記憶體，只損失一個工作；該程序換新，HTTP 服務照常回應。啟動時載入模型失敗的程序也會換新，最多兩次、一次一個。
 - **MB 數也有上限。** 佇列只數件數，但 1.9 KB 的 PDF 就能讓一個程序用到 700 MB，等待中的 119 件請求也可能每件 32 MB。所以服務每秒讀 10 次工作中程序的記憶體，超過上限就換掉；請求內文則在讀取之前先預留記憶體。讀的是 `phys_footprint`，它包含 GPU 記憶體，常駐大小（RSS）不含。`RLIMIT_AS` 試過兩種惡意 PDF，只擋得住一種（查證於 2026-12）。
 - **呼叫端走了就不做。** 等待中斷線的請求直接丟棄。
 - **併批。** 同時在等的爭議行併成一次解碼呼叫，上限 `OCR_BATCH_LINES`，同尺寸的裁圖共用一批。
 - **不冷卻。** LiteLLM 預設把失敗的後端暫停一段時間。這裡每個模型只有一個後端，暫停等於全部拒絕。
+
+### 一個 OCR 模型，兩筆設定
+
+LiteLLM 內建的 `/v1/ocr` 只接 Mistral 這類供應商，Chat Completions 走 OpenAI 格式，所以每個 OCR 模型在 `gateway/config.yaml` 有同名的兩筆，指向同一個服務。
+
+| 做法 | 採用 | 原因 |
+| :--- | :--- | :--- |
+| 同名兩筆，以 `weight` 與 `supported_endpoints` 分流 | 是 | 金鑰、模型限制、速率與用量兩個端點共用一份 |
+| 用 `order` 分流 | 否 | 失敗的呼叫會再送一次 |
+| 把 `/v1/ocr` 直接轉送到服務（pass-through） | 否 | 服務要自己驗金鑰，也套不到模型的速率限制與用量 |
+
+實測於 LiteLLM 1.113.7（2026-12）；升級時由 CI 的 install 工作再驗。
 
 ### 用程序，不用執行緒
 
@@ -311,7 +323,9 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 
 ### TLS 是獨立的一塊
 
-閘道只聽本機。面向其他機器的東西放在它前面：區網用內附的 Caddy，網際網路用 Cloudflare Tunnel。見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。
+閘道只聽本機，其他機器經前面的 Cloudflare Tunnel 連入，見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。不裝它，閘道照常服務本機。
+
+Cloudflare [對多數情境建議在 Dashboard 管理 Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/)，好處是任何機器都能改設定。這裡用伺服器上的設定檔，因為「哪些路徑公開」是安全邊界：範本在版控裡，測試會檢查它放行與拒絕哪些路徑。
 
 ### 已處理掉的相依問題
 
@@ -325,14 +339,15 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 
 | 邊界 | 措施 |
 | :--- | :--- |
-| 網路 | 閘道與服務只聽 `127.0.0.1`；TLS 由 Caddy 或 Cloudflare Tunnel 提供 |
-| 誰看得到明文 | 經 Caddy 只有這台 Mac；經 Cloudflare Tunnel 還有 Cloudflare。TLS 以外沒有另一層內容加密，OCR 必須讀到影像 |
-| 管理面 | Caddy 只讓 `PROXY_ADMIN_RANGES`（預設本機）開管理介面與管理路由；範例 tunnel 設定只公開呼叫路徑；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
+| 網路 | 閘道與服務只聽 `127.0.0.1`；對外的 TLS 由 Cloudflare 提供，`cloudflared` 只往外連 |
+| 誰看得到明文 | 在伺服器上或經 SSH tunnel 呼叫時只有這台 Mac；經 Cloudflare Tunnel 時還有 Cloudflare。TLS 以外沒有另一層內容加密，OCR 必須讀到影像 |
+| 管理面 | Tunnel 設定只公開呼叫路徑，管理介面與管理路由走 SSH tunnel；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
 | 身分 | 呼叫端用虛擬金鑰；主金鑰只做管理 |
 | 文件 API | 閘道轉送到服務；閘道只免驗 `POST /v1/documents`，服務對每個請求向閘道確認金鑰、授權與模型，工作依使用者隔離；這條轉送路由到不了服務的其他端點 |
 | 密鑰 | 存 Keychain，不寫進檔案或行程參數 |
 | 資料庫 | 專用的非超級使用者角色；存進去的憑證以 salt key 加密 |
 | 內容 | 輸入與結果不寫紀錄；用量紀錄留 90 天 |
-| 輸入 | 只收 data URI、不抓網址；請求上限 32 MB、影像上限 5000 萬像素 |
+| 輸入 | 只收上傳的檔案與 data URI、不抓網址；請求上限 32 MB、影像上限 5000 萬像素 |
+| 對外連線 | 閘道不向外抓價目表、公告與範本，也不送遙測（`gateway/run.sh`） |
 | 部署 | 只部署 CI 通過的提交；自動更新另外要求版本標籤有可信金鑰的簽章 |
 | 供應鏈 | 版本與雜湊鎖定；權重固定 revision，因為它帶有載入時執行的程式碼 |

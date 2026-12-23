@@ -23,9 +23,17 @@
     "services/redact/jobs.py",
     "services/redact/worker.py",
     "services/redact/smoke.py",
+    "services/redact/evaluate.py",
     "services/redact/examples"
   ],
   "executionEnvironments": [
+    {
+      "root": "lib",
+      "extraPaths": [
+        "lib",
+        "services/redact/.venv/lib/python3.13/site-packages"
+      ]
+    },
     {
       "root": "services/redact",
       "extraPaths": [

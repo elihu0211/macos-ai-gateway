@@ -88,11 +88,11 @@ class Recognizer:
     a_height: int
     a_max_ratio: float  # wider lines are read in pieces
     a_batch: int
-    a_traditional_only: bool  # PP-OCRv6 never writes Simplified forms; OCR_LANGUAGES overrides
     b_height: int  # 0 keeps the crop's own height
     b_max_ratio: float
     b_batch: int
     b_backend: str  # onnx (int8) | torch (fp32)
+    traditional_only: bool  # no reader writes Simplified forms; OCR_LANGUAGES overrides
 
 
 @dataclass(frozen=True)
@@ -173,7 +173,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     if machine.ocr_coreml is not None:
         data["coreml"]["enabled"] = machine.ocr_coreml
     if os.environ.get("OCR_LANGUAGES"):  # only when somebody set it: its default does not overrule the file
-        data["recognizer"]["a_traditional_only"] = wants_traditional_only(machine.ocr_languages)
+        data["recognizer"]["traditional_only"] = wants_traditional_only(machine.ocr_languages)
     models = _section(Models, {key: ROOT / value for key, value in data["models"].items()}, "models")
     return Config(
         models=models,

@@ -158,7 +158,7 @@ Do not edit tracked files on the server; `update.sh` will refuse to run. The var
 
 ## Tune concurrency
 
-Load test with your own images. Change one setting at a time (`OCR_FAST_WORKERS` for `apple-vision` and `pp-ocr`, `OCR_DUAL_WORKERS` for `hybrid-ocr`), restart, and run again:
+Load test with your own images, and with a key whose limits are above the load: a new one gets [16 requests at a time](configuration.md#gateway-and-access). Change one setting at a time (`OCR_FAST_WORKERS` for `apple-vision` and `pp-ocr`, `OCR_DUAL_WORKERS` for `hybrid-ocr`), restart, and run again:
 
 ```bash
 read -rs "OCR_API_KEY?Virtual key: " && export OCR_API_KEY && echo
@@ -244,10 +244,15 @@ read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s
 3. Run `scripts/setup.sh`, then copy the backup file, `models/` and `settings.env` from the old machine.
 4. Import with [Restore the database](#restore-the-database). Virtual keys, users and usage come with the database; the `admin` password is the one the new machine generated.
 
-With the bundled Caddy, its authority is not in the backup. The new machine would create its own, and no existing caller could connect. Choose one:
+With Cloudflare Tunnel, keep the hostname and the tunnel; callers change nothing:
 
-- **Keep it**: before the first `scripts/service.sh install`, copy the whole of `~/Library/Application Support/Caddy/pki/` from the old machine to the same place on the new one over SSH, and delete it from the old one once the new one works. It holds the authority's private key, so keep it out of cloud drives and e-mail. With the same host name, callers change nothing.
-- **Replace it**: [hand out the root certificate](deploy-server.md#hand-out-the-root-certificate) and its new fingerprint again. Always do this if the old private key may have leaked.
+1. Copy `config.yml` and `<UUID>.json` from `~/.cloudflared/` on the old machine to the same place on the new one over SSH, and correct the user name in `config.yml`. `<UUID>.json` is a credential: keep it out of cloud drives and e-mail.
+2. [Run it as a service](deploy-server.md#run-it-as-a-service) on the new machine.
+3. Once that works, stop it on the old machine and delete `~/.cloudflared/` there. While both run, a request can reach either:
+
+```bash
+cloudflared service uninstall
+```
 
 ## Upgrade dependencies
 
@@ -264,3 +269,5 @@ This removes the services only; the database, Keychain items, weights and backup
 ```bash
 scripts/service.sh uninstall --documents
 ```
+
+This also deletes the [deletion records](documents-api.md#deletion-records) and their signing key, and the documents removed by it get no record. To keep the records, first copy `documents.db*` and `record-key*` out of the documents folder.

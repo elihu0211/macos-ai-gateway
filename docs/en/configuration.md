@@ -6,7 +6,7 @@ Settings, scripts, secrets and file locations. What callers see is in the [API r
 
 ## settings.env
 
-Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Run `scripts/service.sh restart` after a change, or `install` after setting `PROXY_HOSTNAME` or `LOG_DIR` or changing `AUTO_UPDATE`.
+Settings for this machine, not in version control. It is at `~/Library/Application Support/macos-ai-gateway/settings.env`, one `NAME=value` per line. It is read as a shell file, so quote values that contain spaces. Run `scripts/service.sh restart` after a change, or `install` after setting `LOG_DIR` or changing `AUTO_UPDATE`.
 
 Every setting and its default is in [`config/defaults.env`](../../config/defaults.env), which is also the example to copy lines from. The scripts and the Python services both read it, and no default is written anywhere else. For each setting the first of these that has a value counts:
 
@@ -26,18 +26,15 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | The gateway the scripts ask for its health and for keys |
 | `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
 | `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
-| `PROXY_HOSTNAME` | unset | Name callers use; runs the bundled Caddy with TLS |
-| `PROXY_PORT` | 443 | Caddy's port |
-| `PROXY_ADMIN_RANGES` | `"127.0.0.1/32 ::1/128"` | Who may reach the Admin UI and management routes through Caddy |
-| `PROXY_MAX_BODY_MB` | The larger of `OCR_MAX_BODY_MB` and `REDACT_MAX_BODY_MB` | Largest request Caddy accepts |
-| `PROXY_MAX_DOCUMENT_MB` | `DOCUMENTS_MAX_MB` + 1 | Largest document upload Caddy accepts |
+| `KEY_MAX_PARALLEL_REQUESTS` | 16 | Requests at a time for a new API key made without a limit of its own; more get a 429. 0 is no limit. Existing keys keep what they have |
+| `KEY_RPM_LIMIT` | 600 | The same for requests a minute |
 | `REQUIRE_CI` | `true` | `update.sh` deploys only commits that passed CI; `false` skips the check, except with `--release` |
 | `AUTO_UPDATE` | unset | `true` deploys the newest signed version tag every day at 04:30, see [Automatic updates](operations.md#automatic-updates) |
-| `TRUST_LOCAL_PROXY` | unset | `true` when `cloudflared` or another proxy on this machine forwards to the gateway; `PROXY_HOSTNAME` implies it |
+| `TRUST_LOCAL_PROXY` | unset | `true` when Cloudflare Tunnel (`cloudflared`) forwards to the gateway, which then takes the caller's address from it |
 | `API_DOCS` | unset | `true` serves the API reference and `/openapi.json` without login |
 | `DISABLE_ENV_LOGIN` | unset | `true` disables the shared bootstrap account |
 | `UI_USERNAME` | `admin` | Name of the bootstrap account |
-| `LITELLM_LOG` | `WARNING` | Gateway log level |
+| `LITELLM_LOG` | `WARNING` | Gateway log level: `INFO`, `WARNING`, `ERROR` or `CRITICAL`. The gateway does not start with `DEBUG`, which logs prompts, images and results |
 | `PGPORT` | 5432 | PostgreSQL port; after changing it delete `LITELLM_DATABASE_URL` from the Keychain and run `setup.sh` again |
 | `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | One log per job |
 | `LOG_MAX_MB` | 20 | The backup job rotates a log larger than this |
@@ -55,12 +52,13 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
+| `OCR_SYNC_MAX_PAGES` | 5 | Most pages of a PDF or TIFF that `POST /v1/ocr` reads while the caller waits; longer files go to the Documents API |
 | `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
 | `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120 | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | The same for the full model, whether it runs on the CPU or the GPU |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `OCR_COREML` | `coreml.enabled`, off | `true` runs reader A on the GPU; each `fast` process takes about 2 GB more, so halve `OCR_FAST_WORKERS`. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
-| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, PP-OCRv6 writes no Simplified forms |
+| `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, `pp-ocr` and `hybrid-ocr` (`text`, `markdown`, `json`) write no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used. A file of your own needs only the keys that differ |
 
@@ -84,6 +82,15 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_PDF_DPI` | 200 | Resolution PDF pages are rendered at when a request does not say |
 | `REDACT_RULES_FILE` | None | A TOML file of rules added to the built-in ones (`services/redact/src/redaction/rules.toml` shows the shape). Read when the service starts; a rule that cannot be used stops it, naming the file and the rule |
 
+### PDF parsing
+
+Each PDF, in the OCR service and in de-identification, is parsed in a [sandboxed process of its own](security.md).
+
+| Name | Default | Effect |
+| :--- | :--- | :--- |
+| `PDF_TIMEOUT` | 30 | Seconds the parser may take for one page; then it is ended and the page gets a 503 |
+| `PDF_MAX_MEMORY_MB` | 1536 | Memory the parser may take, on top of what its worker takes; above it the same. 0 is no limit |
+
 ### Documents API
 
 See the [Documents API](documents-api.md).
@@ -95,6 +102,7 @@ See the [Documents API](documents-api.md).
 | `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | Unfinished jobs of one caller |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | Unfinished jobs of everybody |
 | `DOCUMENTS_TTL_HOURS` | 24 | Hours a finished job is kept |
+| `DOCUMENTS_RECORD_DAYS` | 1825 | Days a [deletion record](documents-api.md#deletion-records) is kept |
 | `DOCUMENTS_DIR` | `~/Library/Application Support/macos-ai-gateway/documents` | Job database and uploads; the service excludes it from Time Machine backups when it starts |
 | `DOCUMENTS_GATEWAY_URL` | `GATEWAY_URL` | The gateway the service asks about keys |
 
@@ -103,9 +111,8 @@ See the [Documents API](documents-api.md).
 | File | Content |
 | :--- | :--- |
 | `config/defaults.env` | Every setting of `settings.env` with its default |
-| `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, usage records kept 90 days |
+| `gateway/config.yaml` | Model list and gateway behaviour: no retries or cooldown, no message logging, no error texts in the database, usage records kept 90 days |
 | `services/<name>/service.env` | Which setting is the service's loopback port |
-| `deploy/Caddyfile` | TLS, size limit, which paths are public |
 | `deploy/cloudflared.example.yml` | Ingress rules to copy for Cloudflare Tunnel |
 
 ## Scripts
@@ -118,14 +125,13 @@ See the [Documents API](documents-api.md).
 | `scripts/service.sh restart` | Restarts the running jobs |
 | `scripts/service.sh uninstall` | Removes the LaunchAgents; with `--documents` also the uploads and results of the documents API |
 | `scripts/update.sh` | Pulls a commit that passed CI, backs up, applies, runs smoke tests, rolls back on failure |
-| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine; warns, without failing, when FileVault is off, Time Machine would copy the documents, or the Mac may sleep |
+| `scripts/healthcheck.sh` | Waits for the services, then runs one real recognition per engine; warns, without failing, when FileVault is off, Time Machine would copy the documents, the Mac may sleep, or PostgreSQL asks no password |
 | `scripts/backup.sh` | Backs up the database, trims old backups and large logs |
 | `scripts/update.sh --release` | Like `update.sh`, but deploys only the newest version tag, which needs a trusted signature; used by the `update` job |
 | `services/<name>/run.sh`, `gateway/run.sh` | Foreground runs for debugging |
-| `scripts/proxy.sh` | Runs Caddy; used by the `proxy` job |
-| `scripts/ca-fingerprint.sh` | Prints the SHA-256 fingerprint of Caddy's root certificate, to compare when you [hand it out](deploy-server.md#hand-out-the-root-certificate) |
 | `scripts/documents-key.sh` | Makes, or grants access to, a key for the documents API |
 | `services/<name>/smoke.py <port>` | One real inference per engine |
+| `services/redact/evaluate.py` | Measures the [recall](redact-spec.md#recall) of de-identification: `generate` draws pages of invented data, `score` counts per kind |
 | `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table and SikaDeer-Flash models at pinned revisions and checks their hashes; `setup.sh` calls it |
 | `services/ocr/bench.py` | Load test: `bench.py <model> <images>... -c concurrency -n requests` |
 | `services/ocr/client.py` | Example client: `client.py <model> <image or PDF> [task]` |
@@ -136,7 +142,6 @@ See the [Documents API](documents-api.md).
 
 | Default port | Service | Listens on |
 | :--- | :--- | :--- |
-| 443 | Caddy, when enabled | All interfaces |
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
 | 8001 | OCR service | Always `127.0.0.1` |
 | 8002 | Redact service | Always `127.0.0.1` |
@@ -163,4 +168,4 @@ See the [Documents API](documents-api.md).
 | `~/Library/Logs/macos-ai-gateway/` | One log per job; rotated above 20 MB by the backup job |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | Who may sign versions for [automatic updates](operations.md#automatic-updates); you create it |
 | `~/Library/LaunchAgents/local.macos-ai-gateway.*.plist` | Job definitions generated by `service.sh` |
-| `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` | Root certificate [given to the calling programs](deploy-server.md#hand-out-the-root-certificate) when Caddy is used |
+| `~/.cloudflared/` | The tunnel's `config.yml` and `<UUID>.json`, the credential that runs it; the service definition is `~/Library/LaunchAgents/com.cloudflare.cloudflared.plist` |

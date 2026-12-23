@@ -47,6 +47,14 @@ class Address:
         return None if re.fullmatch(r"https?://[^/\s]\S*", value) else "must start with http:// or https://"
 
 
+@dataclass(frozen=True)
+class OneOf:
+    choices: tuple[str, ...]
+
+    def problem(self, value: str) -> str | None:
+        return None if value.upper() in self.choices else "must be " + ", ".join(self.choices[:-1]) + f" or {self.choices[-1]}"
+
+
 Count = Annotated[int, Between(0)]
 Positive = Annotated[int, Between(1)]
 Port = Annotated[int, Between(1, 65535)]
@@ -55,7 +63,7 @@ Url = Annotated[str, Address()]
 
 @dataclass(frozen=True)
 class Gateway:
-    """The gateway, the TLS proxy, the updates and the backup job. Only the scripts use them, so Python only checks them."""
+    """The gateway, the updates and the backup job. Only the scripts use them, so Python only checks them."""
 
     gateway_host: str
     gateway_port: Port
@@ -63,18 +71,15 @@ class Gateway:
     gateway_url: Url
     gateway_workers: Positive
     gateway_max_requests: Positive
+    key_max_parallel_requests: Count
+    key_rpm_limit: Count
     ui_username: str
-    litellm_log: str
+    litellm_log: Annotated[str, OneOf(("INFO", "WARNING", "ERROR", "CRITICAL"))]  # DEBUG logs prompts and results
     api_docs: bool
     disable_env_login: bool
     trust_local_proxy: bool
     require_ci: bool
     auto_update: bool
-    proxy_hostname: str | None
-    proxy_port: Port
-    proxy_admin_ranges: str
-    proxy_max_body_mb: Positive | None
-    proxy_max_document_mb: Positive | None
     log_dir: Path
     backup_dir: Path
     backup_keep: Positive
@@ -101,6 +106,7 @@ class Ocr:
     ocr_max_body_mb: Positive
     ocr_body_budget_mb: Count
     ocr_max_megapixels: Positive
+    ocr_sync_max_pages: Positive
     ocr_languages: str
     ocr_config: Path | None
     ppocr_model_dir: Path | None
@@ -114,6 +120,7 @@ class Ocr:
     documents_max_active_jobs: Count
     documents_max_queued_jobs: Count
     documents_ttl_hours: Count
+    documents_record_days: Positive
     documents_gateway_url: Url
 
 
@@ -136,8 +143,16 @@ class Redact:
     redact_rules_file: Path | None  # read by services/redact/src/redaction/detect.py, which has no use for the rest
 
 
-GROUPS: tuple[type[Gateway | Ocr | Redact], ...] = (Gateway, Ocr, Redact)
-Group = TypeVar("Group", bound=Gateway | Ocr | Redact)
+@dataclass(frozen=True)
+class Pdf:
+    """The process each PDF is parsed in (lib/aigw/pdf.py), in the OCR service and in de-identification."""
+
+    pdf_timeout: Positive
+    pdf_max_memory_mb: Count
+
+
+GROUPS: tuple[type[Gateway | Ocr | Redact | Pdf], ...] = (Gateway, Ocr, Redact, Pdf)
+Group = TypeVar("Group", bound=Gateway | Ocr | Redact | Pdf)
 
 
 def resolve(environ: Mapping[str, str]) -> dict[str, str]:

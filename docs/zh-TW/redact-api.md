@@ -24,12 +24,12 @@
 | `ocr_model` | `pp-ocr`（預設）、`hybrid-ocr`、`apple-vision` | 誰來讀頁面。`apple-vision` 沒有逐字框，所以整行塗掉；它找不到印章與圖片。`entities` 與 `visual` 都空的請求會被拒絕 |
 | `mask_review` | `true` 或 `false`（預設） | 只限 `hybrid-ocr`：把它標為待複核的行也塗掉 |
 | `pad` | 0 到 64，預設 4 | 每個框外加的像素 |
-| `fill` | `black`（預設）或 `background` | 框怎麼擦。`background` 會取樣框周圍的紙張，用那個顏色填滿；紙張有底紋或漸層時，則把底紋延伸過來（OpenCV inpainting），讓欄位看起來像沒填過。見[填補方式](#填補方式) |
+| `fill` | `black`（預設）、`#RRGGBB` 或 `background` | 框怎麼擦。`#RRGGBB` 塗成指定的單色，例如 `#FFFFFF`；顏色接近紙張或文字時，複核的人看不出哪裡塗過。`background` 會取樣框周圍的紙張，讓欄位看起來像沒填過。見[填補方式](#填補方式) |
 | `dry_run` | `true` 或 `false`（預設） | 只找不塗：`image` 與 `pdf` 為 `null` |
 | `dpi` | 72 到 300，預設 200（`REDACT_PDF_DPI`） | 只用於 PDF：頁面轉圖與辨識的解析度 |
 | `stream` | 不支援 | `true` 回 400 |
 
-影像格式為 PNG、JPEG、TIFF、WebP、BMP。請求上限 32 MB，影像或 PDF 單頁上限 5000 萬像素，PDF 上限 20 頁（[可調](configuration.md#去識別化服務)）。太大的頁面會被拒絕，不會縮小處理。只收內嵌的 data URI，服務不抓網址。
+影像格式為 PNG、JPEG、TIFF、WebP、BMP。請求上限 32 MB，影像或 PDF 單頁上限 5000 萬像素，PDF 上限 20 頁（[可調](configuration.md#去識別化服務)）。太大的頁面會被拒絕，不會縮小處理。只收內嵌的 data URI，服務不抓網址。直接呼叫服務的 `POST /v1/redact` 另收 [multipart 上傳](document-format.md#怎麼要求)。
 
 ### Entities
 
@@ -70,7 +70,8 @@
 
 | 值 | 框變成 | 什麼時候用 |
 | :--- | :--- | :--- |
-| `black` | 純黑 | 之後由人看這一頁：黑色看得出哪裡拿掉了東西 |
+| `black` | 純黑 | 之後由人看這一頁：黑色看得出哪裡拿掉了東西。Google DLP 的預設也是黑色 |
+| `#RRGGBB` | 指定的單色 | 要配合文件樣式，或用顏色區分用途 |
 | `background` | 周圍的紙張 | 結果接著要給 OCR 或其他程式讀，黑框會被當成表格或污漬 |
 
 `background` 會取樣每個框周圍 8 個像素的邊，並排除所有正在擦的框與邊裡的墨跡（例如表格線），所以被擦的東西和旁邊的東西都不會被帶進來。平坦的紙張用它自己的顏色填；有底紋或漸層的紙張用 Telea inpainting，把底紋延伸過框。超過 20 萬像素的框直接填平。一頁大約十分之一秒。
@@ -114,7 +115,7 @@
 | `width`、`height` | 影像的大小；PDF 為 `null` |
 | `pages` | 只用於 PDF，否則為 `null`：每頁的 `page` 頁碼、以 `dpi` 計的 `width` 與 `height` 像素、`review` 與 `truncated` |
 | `dpi` | 只用於 PDF：頁面轉圖的解析度 |
-| `fill` | 實際用的填法：`black` 或 `background` |
+| `fill` | 實際用的填法：`black`、`#RRGGBB` 或 `background` |
 | `review` | `hybrid-ocr` 仍標為待複核的行數：這些行可能剛好在個資的位置讀錯。PDF 為總數 |
 | `truncated` | 辨識輸出過長，可能少了幾行。PDF 只要有一頁如此就是 true |
 

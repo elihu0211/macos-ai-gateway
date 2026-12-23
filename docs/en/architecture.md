@@ -63,7 +63,7 @@ config:
 flowchart TB
   C["Caller<br/>OpenAI SDK, uploader"]
   A["Admin browser"]
-  E["Caddy or Cloudflare Tunnel<br/>optional, TLS"]
+  E["Cloudflare Tunnel<br/>optional, TLS"]
   subgraph gw["Gateway: LiteLLM Proxy, port 4000"]
     direction LR
     L["Check key and model access<br/>record usage"] ~~~ U["Admin UI"]
@@ -110,8 +110,8 @@ gateway/          LiteLLM configuration and launcher
 services/<name>/  one model service each: code, dependencies, port, smoke test
 lib/aigw/         queueing shared by services
 clients/python/   client of the OCR interface for applications: typed results, retries (standard library only)
-scripts/          setup, services, update, backup, TLS proxy
-deploy/           Caddy and Cloudflare Tunnel configuration
+scripts/          setup, services, update, backup
+deploy/           configuration templates of the public entry
 ```
 
 ## Packages
@@ -134,7 +134,7 @@ Direct dependencies and system components. Exact versions are in each service's 
 | phonenumberslite | de-identification | phone numbers | Apache-2.0 |
 | python-stdnum | de-identification | Luhn check of card numbers | LGPL-2.1-or-later |
 | PostgreSQL 18, uv, Node.js | system (Homebrew) | the gateway's database, Python environments, Prisma | PostgreSQL License, MIT or Apache-2.0, MIT |
-| Caddy or cloudflared | system (optional) | TLS entry | Apache-2.0 |
+| cloudflared | system (optional) | entry for other machines (Cloudflare Tunnel) | Apache-2.0 |
 
 `clients/python` uses the standard library only.
 
@@ -153,7 +153,7 @@ flowchart TB
   end
   subgraph srv["Mac server, user logged in"]
     subgraph ld["launchd LaunchAgents"]
-      P["proxy, optional<br/>Caddy"]
+      P["cloudflared, optional<br/>Cloudflare Tunnel"]
       G["gateway"]
       S["one per service<br/>ocr, redact"]
       B["backup<br/>daily 03:30"]
@@ -165,7 +165,7 @@ flowchart TB
     H["GPU (Metal)<br/>Neural Engine"]
   end
   R -->|"update.sh pulls: run by you or the update job"| srv
-  C -->|"HTTPS"| P
+  C -->|"HTTPS, through Cloudflare"| P
   P --> G
   A -->|"port 4000 /ui"| G
   G --> S
@@ -226,11 +226,23 @@ Why the OCR pipeline is split this way is in the [dual-read architecture](../../
 
 - **Admission first.** A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once instead of doing work it will throw away.
 - **Three pools.** Quick work, dual reads and the full model queue separately, so slow decoding does not hold up printed pages. If `full` is busy or its process dies, `hybrid-ocr` returns the dual read with its marks instead of an error.
-- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or too much memory takes down one job; that process is replaced and the HTTP service keeps answering.
+- **One process per worker.** A crash, a hang (`OCR_JOB_TIMEOUT`) or too much memory takes down one job; that process is replaced and the HTTP service keeps answering. A process that cannot load its models at its start is replaced too, up to twice and one at a time.
 - **Megabytes have limits too.** Queues count jobs, but a 1.9 KB PDF can take a process to 700 MB, and 119 waiting requests may be 32 MB each. So the service reads the memory of a working process 10 times a second and replaces one that goes over its limit, and it sets memory aside for a body before reading it. It reads `phys_footprint`, which counts GPU memory; the resident size does not. `RLIMIT_AS` stopped only one of the two kinds of PDF tried (checked 2026-12).
 - **No work for callers who left.** A job whose caller disconnected while waiting is dropped unrun.
 - **Merging.** Disputed lines that are waiting together go to the decoder in one call, up to `OCR_BATCH_LINES`; crops of the same size share a batch.
 - **No cooldown.** LiteLLM normally pauses a backend that failed. Each model here has a single backend, so a pause would reject everything.
+
+### One OCR model, two entries
+
+LiteLLM's own `/v1/ocr` works only with providers such as Mistral, while Chat Completions uses the OpenAI format. Each OCR model therefore has two entries of the same name in `gateway/config.yaml`, both pointing at the same service.
+
+| Approach | Used | Why |
+| :--- | :--- | :--- |
+| Two entries of one name, told apart by `weight` and `supported_endpoints` | Yes | Both endpoints share one set of keys, model limits, rates and usage |
+| Telling them apart by `order` | No | A failed call is sent a second time |
+| Forwarding `/v1/ocr` straight to the service (pass-through) | No | The service would have to check keys itself, and the rate limits and usage of the model would not apply |
+
+Tested with LiteLLM 1.113.7 (2026-12); the install job of CI checks it again on an upgrade.
 
 ### Processes, not threads
 
@@ -310,7 +322,9 @@ Code, configuration, lockfiles and service definitions are in git; machine diffe
 
 ### TLS is a separate piece
 
-The gateway listens on loopback. Whatever faces other machines sits in front of it: the bundled Caddy for a LAN, or Cloudflare Tunnel for the internet. See [Let other machines in](deploy-server.md#10-let-other-machines-in).
+The gateway listens on loopback, and other machines come in through the Cloudflare Tunnel in front of it, see [Let other machines in](deploy-server.md#10-let-other-machines-in). Without it the gateway still serves this machine.
+
+Cloudflare [recommends managing a tunnel in its dashboard for most uses](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/), because the configuration can then be changed from any machine. This project uses a file on the server, because which paths are public is a security boundary: the template is in version control, and a test checks which paths it lets through and refuses.
 
 ### Dependency problems already handled
 
@@ -324,14 +338,15 @@ The gateway listens on loopback. Whatever faces other machines sits in front of 
 
 | Boundary | Measure |
 | :--- | :--- |
-| Network | Gateway and services listen on `127.0.0.1`; TLS comes from Caddy or Cloudflare Tunnel |
-| Who sees plain text | Through Caddy only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
-| Admin surface | Caddy serves the UI and management routes only to `PROXY_ADMIN_RANGES` (this machine by default); the example tunnel publishes only the calling paths; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
+| Network | Gateway and services listen on `127.0.0.1`; Cloudflare provides the TLS for other machines, and `cloudflared` only connects outwards |
+| Who sees plain text | Called on the server or over an SSH tunnel, only this Mac; through Cloudflare Tunnel also Cloudflare. The content has no encryption of its own besides TLS: OCR has to see the page |
+| Admin surface | The tunnel publishes only the calling paths; the UI and management routes are reached over an SSH tunnel; API docs are off unless `API_DOCS=true`; models are added and removed in `gateway/config.yaml` only, not in the UI |
 | Identity | Callers use virtual keys; the master key is for administration |
 | Documents API | The gateway forwards it to the service. The gateway skips its check only for `POST /v1/documents`; the service confirms key, access and model with the gateway on every request and keeps callers' jobs apart. That route cannot reach the other endpoints of the service |
 | Secrets | Kept in the Keychain, never written to files or process arguments |
 | Database | A dedicated non-superuser role; credentials stored in it are encrypted with the salt key |
 | Content | Inputs and results are not logged; usage records are kept 90 days |
-| Input | Data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
+| Input | Uploaded files and data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
+| Outbound | The gateway fetches no price lists, announcements or templates and sends no telemetry (`gateway/run.sh`) |
 | Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |
 | Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |

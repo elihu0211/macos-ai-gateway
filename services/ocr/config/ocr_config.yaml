@@ -51,11 +51,11 @@ recognizer:
   a_height: 48
   a_max_ratio: 40        # a line wider than 40 x its height is read in pieces
   a_batch: 8
-  a_traditional_only: true  # PP-OCRv6 never writes Simplified forms; OCR_LANGUAGES decides when it is set
   b_height: 0            # 0 = keep the crop's own height
   b_max_ratio: 25
   b_batch: 16
   b_backend: onnx        # onnx: int8, no PyTorch | torch: fp32, for fine-tuned weights
+  traditional_only: true # pp-ocr and hybrid-ocr never write Simplified forms; OCR_LANGUAGES decides when it is set
 
 arbiter:
   accept_confidence: 0.9   # a disagreement is settled only if the winner is at least this sure

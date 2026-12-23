@@ -14,24 +14,31 @@ The documents API (documents/) reads whole files in the background through the s
 wait for a free place instead of being rejected, so they never push a caller out of a queue.
 """
 import asyncio
+import base64
 import json
+import tempfile
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic_core import PydanticCustomError
 
 import jobs
+import mistral
+from aigw import document, errors, upload
+from aigw.images import media_type
 from aigw.memory import MB
 from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from aigw.settings import Ocr, load, performance_cores
 from documents import api as documents_api
 from documents.identity import Gateway
-from documents.render import PageRef
+from documents.records import Signer
+from documents.render import MAX_SELECTION, PageRef, select_pages
 from documents.results import to_check
 from documents.scheduler import Scheduler
 from documents.store import Store
@@ -118,9 +125,12 @@ def decoder_unused(crops):
 
 
 def settled(result, readings, decoder, banned=""):
-    """decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
+    """readings: for each disputed line, the decoder's text and the version of its weights; None when it did not read.
+    decoder: used | not-needed | off | absent | busy | failed. Nothing is dropped without saying so."""
     if readings:
-        result = apply_third_readings(result, readings, banned)
+        texts, versions = zip(*readings)
+        result = apply_third_readings(result, list(texts), banned, config.recognizer.traditional_only)
+        result["model_versions"] = {**result.get("model_versions", {}), "sikadeer_full": versions[0]}
     result = attach(finalise(result))
     result.update(escalated=len(readings or []), decoder=decoder)
     return result
@@ -235,8 +245,56 @@ class ChatRequest(BaseModel):
     char_boxes: bool = False  # add lines[].chars: a polygon for every character PP-OCRv6 read
 
 
-async def read_request(request: Request, place: Place) -> ChatRequest:
-    """Read the body with a size limit, then parse it off the event loop."""
+def _short(pages: object) -> object:
+    """Before pydantic tries a list as each of the types it may be, which takes gigabytes for a very long one."""
+    if isinstance(pages, str | list) and len(pages) > MAX_SELECTION:
+        raise PydanticCustomError("too_long", 'up to {limit} characters, or numbers in a list; a range such as "0-99" '
+                                              "is shorter", {"limit": MAX_SELECTION})
+    return pages
+
+
+class OcrRequest(BaseModel):
+    """POST /v1/ocr: the fields of a chat request, with the image, PDF or TIFF as `file`, or as `document` the way
+    Mistral's OCR API and the gateway's /v1/ocr send it (mistral.py)."""
+    model_config = ConfigDict(extra="allow")  # the other options of that API, so that the answer can name them
+
+    file: str = ""  # an inline data URI; empty in a multipart upload, which carries the file itself
+    document: mistral.Source | None = None
+    dpi: int = Field(default=200, ge=72, le=300, description="Resolution PDF pages are rendered at")
+    # with `file` these are numbers from 1 instead, such as "1-3,5"
+    pages: Annotated[str | int | list[int] | None, BeforeValidator(_short)] = Field(default=None, description=(
+        'Pages to read, counted from 0: `[0, 2]` or `"0-2,4"`, '
+        f"up to {MAX_SELECTION} numbers or characters. Omitted: all"))
+    model: str = "pp-ocr"
+    # omitted: text, and with `document` the Markdown its callers expect, from the models that write it
+    task: Literal["text", "markdown", "json", "kv"] | None = Field(default=None, description=(
+        "Omitted: markdown, and text for apple-vision, which has no other. kv needs hybrid-ocr or sikadeer-ocr"))
+    banned_chars: str = Field(default="", max_length=MAX_BANNED,
+                              description="Characters no reader may write; pp-ocr and hybrid-ocr only")
+    char_boxes: bool = Field(default=False, description=(
+        "Add lines[].chars, a polygon a character; pp-ocr and hybrid-ocr only"))
+
+    def uri(self) -> str:
+        if self.document and self.file:
+            raise HTTPException(422, "give file or document, not both")
+        return self.document.uri() if self.document else self.file
+
+    def page_numbers(self) -> str | None:
+        if self.document:
+            return mistral.one_based(self.pages)
+        if self.pages is not None and not isinstance(self.pages, str):
+            raise HTTPException(422, 'pages: page numbers from 1 as a string, such as "1-3,5"')
+        return self.pages
+
+    def chat(self) -> ChatRequest:
+        reads_text_only = self.model.removeprefix("openai/") == "apple-vision"
+        usual = "markdown" if self.document and not reads_text_only else "text"
+        return ChatRequest(model=self.model, task=self.task or usual, banned_chars=self.banned_chars,
+                           char_boxes=self.char_boxes, messages=[])
+
+
+async def read_body(request: Request, place: Place) -> bytes:
+    """The body, up to the size limit."""
     chunks, size = [], 0
     async for chunk in request.stream():
         size += len(chunk)
@@ -248,12 +306,43 @@ async def read_request(request: Request, place: Place) -> ChatRequest:
     if size > MAX_BODY:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
     place.size = size
+    return b"".join(chunks)
+
+
+def invalid_fields(error: ValidationError) -> HTTPException:
+    first = error.errors()[0]
+    return HTTPException(422, f"{'.'.join(str(part) for part in first['loc'])}: {first['msg']}")
+
+
+async def read_request[Body: BaseModel](request: Request, place: Place, kind: type[Body]) -> Body:
+    """Read the body with a size limit, then parse it off the event loop."""
+    body = await read_body(request, place)
     try:
-        return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
+        return await asyncio.to_thread(kind.model_validate_json, body)
     except ValidationError as error:
-        first = error.errors()[0]
-        where = ".".join(str(part) for part in first["loc"])
-        raise HTTPException(422, f"{where}: {first['msg']}") from error
+        raise invalid_fields(error) from error
+
+
+async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
+                    request: Request) -> tuple[list[dict], list[int], int]:
+    """The pages asked for, read as the chat endpoint reads an image -> (results, their numbers, pages in the file)"""
+    wanted = body.page_numbers()
+    if kind not in ("application/pdf", "image/tiff"):
+        # not written to disk, like an image of the chat endpoint
+        numbers = select_pages(wanted, 1)
+        source = f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
+        return [await read_one(chat, source, request)], numbers, 1
+    # pages are rendered by the workers, from a file only this user can read, gone when the request ends
+    with tempfile.NamedTemporaryFile(suffix=".upload") as file:
+        await asyncio.to_thread(file.write, data)
+        file.flush()
+        count = await run_fast(jobs.count_pages, (file.name, kind), request)
+        numbers = select_pages(wanted, count)
+        if len(numbers) > settings.ocr_sync_max_pages:
+            raise HTTPException(413, f"{len(numbers)} pages; this endpoint reads up to {settings.ocr_sync_max_pages}, "
+                                     "choose some with `pages` or send the file to /v1/documents")
+        results = [await read_one(chat, PageRef(file.name, kind, number, body.dpi), request) for number in numbers]
+        return results, numbers, count
 
 
 @asynccontextmanager
@@ -268,14 +357,18 @@ async def lifespan(application: FastAPI):
                          record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB)
         for name in WORKERS
     }
-    store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600)
+    store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600,
+                  record_ttl=settings.documents_record_days * 86400)
+    signer = Signer(settings.documents_dir / "record-key")  # in the folder Time Machine leaves out
+    signer.prepare()
     # one dual runner more than there are processes: it waits for the decoder while the others read
     scheduler = Scheduler(store, PoolReader(store), {"fast": WORKERS["fast"], "dual": WORKERS["dual"] + 1, "full": 1},
                           max_pages=settings.documents_max_pages)
     gateway = Gateway(settings.documents_gateway_url)
     application.state.documents = documents_api.Documents(
         store, scheduler, gateway, MAX_DOCUMENT, max_active=settings.documents_max_active_jobs,
-        max_queued=settings.documents_max_queued_jobs, unavailable=unavailable, full_model=needs_full)
+        max_queued=settings.documents_max_queued_jobs, unavailable=unavailable, signer=signer,
+        full_model=needs_full)
     await scheduler.start()
     yield
     await scheduler.stop()
@@ -295,8 +388,7 @@ app.include_router(documents_api.router)
 
 def error_response(status, message, headers=None):
     """OpenAI error shape: it is the only part of an error the gateway passes on."""
-    kind = "invalid_request_error" if status < 500 else "server_error"
-    return JSONResponse({"error": {"message": message, "type": kind}}, status_code=status, headers=headers)
+    return JSONResponse(errors.body(status, message, headers), status_code=status, headers=headers)
 
 
 @app.exception_handler(HTTPException)
@@ -357,23 +449,43 @@ def list_models():
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     async with bodies.admit(request) as place:
-        return await answer(await read_request(request, place), request)
+        return await answer(await read_request(request, place, ChatRequest), request)
 
 
-async def answer(body: ChatRequest, request: Request):
+@app.post("/v1/ocr")
+async def ocr_document(request: Request):
+    """The same reading as the chat endpoint, answered as a document.v1 object instead of a string inside a message.
+    A request with `document` also gets the fields of Mistral's OCR API."""
+    async with bodies.admit(request) as place:
+        if upload.is_multipart(request.headers):
+            fields, data = await upload.read_form(request.scope, await read_body(request, place))
+            try:
+                body = OcrRequest.model_validate(fields)
+            except ValidationError as error:
+                raise invalid_fields(error) from error
+        else:
+            body = await read_request(request, place, OcrRequest)
+            data = await asyncio.to_thread(upload.decode_uri, body.uri())
+        kind = media_type(data[:16])  # by content, not by what the caller claims
+        if kind is None:
+            raise HTTPException(415, "not a PDF, PNG, JPEG, TIFF, WebP or BMP file")
+        chat = body.chat()
+        ignored = mistral.without_effect(body.model_extra or {}) if body.document else []
+        results, numbers, count = await ocr_pages(body, chat, data, kind, request)
+        out = await asyncio.to_thread(document.ocr, results, kind, data, chat.task, numbers, count)
+        return mistral.answer(out, body.dpi, len(data), ignored) if body.document else out
+
+
+def model_of(body: ChatRequest) -> str:
     name = body.model.removeprefix("openai/")
     if name not in MODELS:
         raise HTTPException(404, f"unknown model {body.model}; available: {', '.join(MODELS)}")
-    if body.stream:
-        raise HTTPException(400, "stream is not supported; set stream=false")
-    urls = [
-        part.image_url["url"] if isinstance(part.image_url, dict) else part.image_url
-        for message in body.messages if isinstance(message.content, list)
-        for part in message.content if part.type == "image_url" and part.image_url
-    ]
-    if len(urls) != 1:
-        raise HTTPException(400, f"exactly one image per request, got {len(urls)}")
+    return name
 
+
+async def read_one(body: ChatRequest, source, request: Request) -> dict:
+    """One page, given as a data URI or a PageRef, read with the engine and task the caller asked for."""
+    name = model_of(body)
     started = time.perf_counter()
     layout = structured(name, body.task)
     if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr") and not layout:
@@ -385,17 +497,33 @@ async def answer(body: ChatRequest, request: Request):
     if layout:
         require("structure")
     if name == "apple-vision":
-        (width, height), result = await run_fast(jobs.apple_vision, urls[0], request)
+        (width, height), result = await run_fast(jobs.apple_vision, source, request)
     elif name == "pp-ocr":
         require("ppocr")
-        (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(urls[0], options), request)
+        (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(source, options), request)
     elif needs_full(name, body.task):
-        (width, height), result = await run_full(urls[0], body.task, request)
+        (width, height), result = await run_full(source, body.task, request)
     else:
-        (width, height), result = await run_hybrid(urls[0], options, request)
+        (width, height), result = await run_hybrid(source, options, request)
     if layout:  # the request already holds its place in a lane
-        result = await submit("fast", jobs.describe, (urls[0], result, body.task), request)
+        result = await submit("fast", jobs.describe, (source, result, body.task), request)
     result.update(engine=name, width=width, height=height, seconds=round(time.perf_counter() - started, 3))
+    return result
+
+
+async def answer(body: ChatRequest, request: Request):
+    model_of(body)
+    if body.stream:
+        raise HTTPException(400, "stream is not supported; set stream=false")
+    urls = [
+        part.image_url["url"] if isinstance(part.image_url, dict) else part.image_url
+        for message in body.messages if isinstance(message.content, list)
+        for part in message.content if part.type == "image_url" and part.image_url
+    ]
+    if len(urls) != 1:
+        raise HTTPException(400, f"exactly one image per request, got {len(urls)}")
+    result = await read_one(body, urls[0], request)
+    name = result["engine"]
 
     wants_json = body.response_format and body.response_format.type == "json_object"
     content = json.dumps(result, ensure_ascii=False) if wants_json else result["text"]

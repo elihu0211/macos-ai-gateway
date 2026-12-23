@@ -3,9 +3,11 @@
     services/ocr/.venv/bin/python -m unittest discover -s services/ocr/tests
 """
 import asyncio
+import hashlib
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,6 +27,7 @@ import export_openapi  # noqa: E402
 import worker  # noqa: E402
 from documents import api, render  # noqa: E402
 from documents.identity import Gateway  # noqa: E402
+from documents.records import NAMESPACE, Signer  # noqa: E402
 from documents.scheduler import Scheduler  # noqa: E402
 from documents.store import Store  # noqa: E402
 
@@ -74,7 +77,7 @@ class Reader:
     async def read_page(self, job, number):
         await self.release.wait()
         marked = "重量⟦3|8⟧0公斤"
-        return {"text": marked, "review": 1, "lines": [
+        return {"text": marked, "review": 1, "width": 100, "height": 50, "lines": [
             {"text": "重量30公斤", "marked": marked, "status": "review", "bbox": [1, 2, 3, 4]}]}
 
 
@@ -97,10 +100,13 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.store = Store(pathlib.Path(folder.name), ttl=3600)
         self.addCleanup(self.store.close)
         self.reader = Reader()
+        self.signer = Signer(pathlib.Path(folder.name) / "record-key")
+        self.signer.prepare()
         self.scheduler = Scheduler(self.store, self.reader, {"fast": 1, "dual": 1, "full": 1}, max_pages=5)
         self.documents = api.Documents(
             self.store, self.scheduler, Gateway("http://unused", get=gateway_answers),
-            max_bytes=10_000, max_active=2, max_queued=3, unavailable=lambda model, task: None)
+            max_bytes=10_000, max_active=2, max_queued=3, unavailable=lambda model, task: None,
+            signer=self.signer)
         worker.app.state.documents = self.documents
         await self.scheduler.start()
         self.base = await self.serve(worker.app)
@@ -169,6 +175,44 @@ class Api(unittest.IsolatedAsyncioTestCase):
         _, headers, markdown = await self.call("GET", path + "?format=markdown")
         self.assertEqual(headers.get_content_type(), "text/markdown")
         self.assertIn("## 第 2 頁", markdown)
+
+    async def test_retry_after_only_while_unfinished(self):
+        self.reader.release.clear()
+        _, headers, job = await self.upload()
+        self.assertEqual(headers["Retry-After"], str(api.POLL_AFTER))
+        path = f"/v1/documents/{job['id']}"
+        seen = set()
+        async with asyncio.timeout(10):
+            while "processing" not in seen:
+                _, headers, state = await self.call("GET", path)
+                self.assertEqual(headers["Retry-After"], str(api.POLL_AFTER), state["status"])
+                seen.add(state["status"])
+                await asyncio.sleep(0.01)
+        self.reader.release.set()
+        await self.finished(job["id"])
+        _, headers, state = await self.call("GET", path)
+        self.assertEqual((state["status"], headers["Retry-After"]), ("completed", None))
+        self.reader.pages = 9  # over the limit of 5: the document fails
+        _, _, job = await self.upload()
+        await self.finished(job["id"])
+        _, headers, state = await self.call("GET", f"/v1/documents/{job['id']}")
+        self.assertEqual((state["status"], headers["Retry-After"]), ("failed", None))
+
+    async def test_chosen_pages_and_document_v1(self):
+        self.reader.pages = 4
+        _, _, job = await self.upload(pages="2,4")
+        done = await self.finished(job["id"])
+        self.assertEqual([page["page"] for page in done["page_status"]], [2, 4])
+        self.assertEqual(done["pages"]["total"], 2)
+        _, _, out = await self.call("GET", f"/v1/documents/{job['id']}/result?format=document.v1")
+        self.assertEqual((out["schema"], out["id"], [page["page"] for page in out["pages"]]),
+                         ("document.v1", job["id"], [2, 4]))
+
+    async def test_a_bad_page_selection(self):
+        status, _, body = await self.upload(pages="3-1")
+        self.assertEqual((status, body["error"]["code"]), (400, "invalid_request"))
+        _, _, job = await self.upload(pages="9")  # the file has 2
+        self.assertEqual((await self.finished(job["id"]))["status"], "failed")
 
     async def test_events_replay_and_end(self):
         self.reader.release.clear()
@@ -318,6 +362,46 @@ class Api(unittest.IsolatedAsyncioTestCase):
         status, _, body = await self.call("DELETE", path)
         self.assertEqual((status, body["deleted"], folder.exists()), (200, True, False))
 
+    def verifies(self, record: dict) -> bool:
+        """As the receiver of a record would check it, with only the public key."""
+        folder = self.signer.key.parent
+        kind, public = self.signer.key.with_suffix(".pub").read_text().split()[:2]
+        (folder / "signers").write_text(f"documents {kind} {public}\n")
+        (folder / "statement.sig").write_text(record["signature"])
+        return subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(folder / "signers"), "-I", "documents",
+                               "-n", NAMESPACE, "-s", str(folder / "statement.sig")],
+                              input=record["statement"].encode(), capture_output=True).returncode == 0
+
+    async def test_delete_returns_a_signed_record_that_can_be_fetched_again(self):
+        _, _, job = await self.upload()
+        await self.finished(job["id"])
+        path = f"/v1/documents/{job['id']}"
+        status, _, body = await self.call("GET", path + "/deletion-record")
+        self.assertEqual((status, body["error"]["message"][:30]), (409, "the document has not been dele"))
+        _, _, deleted = await self.call("DELETE", path)
+        record = deleted["record"]
+        self.assertTrue(self.verifies(record))
+        self.assertEqual(record["key_id"], self.signer.key_id)
+        statement = json.loads(record["statement"])
+        self.assertEqual((statement["id"], statement["sha256"], statement["reason"]),
+                         (job["id"], hashlib.sha256(PNG).hexdigest(), "requested"))
+        status, _, again = await self.call("GET", path + "/deletion-record")
+        self.assertEqual((status, again), (200, record))
+        self.assertEqual((await self.call("GET", path + "/deletion-record", "sk-bob"))[0], 404)
+        self.assertEqual((await self.call("GET", "/v1/documents/doc_none/deletion-record"))[0], 404)
+
+    async def test_a_record_that_cannot_be_signed_does_not_stop_the_deletion(self):
+        _, _, job = await self.upload()
+        await self.finished(job["id"])
+        self.signer.key.unlink()
+        path = f"/v1/documents/{job['id']}"
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            status, _, body = await self.call("DELETE", path)
+        self.assertEqual((status, body["deleted"], body["record"]), (200, True, None))
+        with self.assertLogs("uvicorn.error", "ERROR"):
+            status, _, _ = await self.call("GET", path + "/deletion-record")
+        self.assertEqual(status, 503)
+
 
 class Rendering(unittest.TestCase):
     def setUp(self):
@@ -376,9 +460,10 @@ class Rendering(unittest.TestCase):
 
 
 class Description(unittest.TestCase):
-    def test_openapi_file_matches_the_code(self):
-        self.assertEqual(export_openapi.TARGET.read_text(), export_openapi.dump(worker.app),
-                         "run services/ocr/export_openapi.py")
+    def test_openapi_files_match_the_code(self):
+        for target, text in ((export_openapi.TARGET, export_openapi.dump(worker.app)),
+                             (export_openapi.OCR_TARGET, export_openapi.as_yaml(export_openapi.ocr_spec(worker)))):
+            self.assertEqual(target.read_text(), text, "run services/ocr/export_openapi.py")
 
 
 if __name__ == "__main__":

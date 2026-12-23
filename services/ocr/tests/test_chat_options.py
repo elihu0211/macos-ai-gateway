@@ -2,6 +2,7 @@
 
     uv run --project services/ocr python -m unittest discover -s services/ocr/tests
 """
+import dataclasses
 import json
 import pathlib
 import sys
@@ -16,6 +17,7 @@ from fastapi import HTTPException  # noqa: E402
 
 import jobs  # noqa: E402
 import worker  # noqa: E402
+from pipeline.arbiter import REVIEW, Verdict  # noqa: E402
 from recognizers.base import ReadOptions  # noqa: E402
 
 IMAGE = "data:image/png;base64,AAAA"
@@ -80,6 +82,19 @@ class ChatOptions(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(worker, "run_hybrid", run_hybrid):
             await worker.chat_completions(request(model="hybrid-ocr", banned_chars="x"))
         self.assertEqual(seen, [ReadOptions("x", False)])
+
+
+class ThirdReading(unittest.TestCase):
+    def test_the_decoder_follows_the_language_setting(self):
+        for traditional_only, text in ((True, "\u5df2\u6e05\u904b"), (False, "\u5df2\u6e05\u8fd0")):
+            line = {"text": "\u5df2\u6e05\u904b", "marked": "", "status": REVIEW,
+                    "verdict": Verdict("\u5df2\u6e05\u904b", "", REVIEW, 0.5, 0.5, ()),
+                    "readings": {"pp_ocrv6": {"text": "\u5df2\u6e05\u904b"}, "sikadeer_flash": {"text": "\u5df1\u6e05\u904b"}}}
+            config = dataclasses.replace(worker.config, recognizer=dataclasses.replace(
+                worker.config.recognizer, traditional_only=traditional_only))
+            with mock.patch.object(worker, "config", config):
+                result = worker.settled({"lines": [line]}, [("\u5df2\u6e05\u8fd0", None)], "used")
+            self.assertEqual(result["lines"][0]["text"], text)
 
 
 class Payloads(unittest.TestCase):

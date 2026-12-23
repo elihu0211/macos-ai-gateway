@@ -2,7 +2,7 @@
 
 [English](../en/deploy-server.md) · **繁體中文**
 
-把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路與 Hugging Face 帳號（只用 `apple-vision` 可跳過步驟 6）。原理見[架構](architecture.md)，出錯看[故障排除](troubleshooting.md)。
+把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路、Hugging Face 帳號（只用 `apple-vision`、`pp-ocr` 可跳過步驟 6），磁碟建議留 10 GB 以上（權重約 3 GB，另有 Python 環境與資料庫備份）。原理見[架構](architecture.md)（[記憶體用量](architecture.md#記憶體按峰值配)也在那裡），出錯看[故障排除](troubleshooting.md)。
 
 指令在 zsh（macOS 預設）執行。除了步驟 1、2，都能透過 SSH 做。
 
@@ -57,7 +57,7 @@ brew install uv postgresql@18 node
 brew services start postgresql@18
 ```
 
-Homebrew 的 PostgreSQL 預設本機連線不驗密碼（`trust`）。其他人也能登入的機器請改為要密碼：替自己設密碼、存進 `~/.pgpass`，再把 `pg_hba.conf` 的 `trust` 改成 `scram-sha-256`。`setup.sh` 會讀 `~/.pgpass`。
+Homebrew 的 PostgreSQL 預設本機連線不驗密碼（`trust`）。其他人也能登入的機器請改為要密碼：替自己設密碼、存進 `~/.pgpass`，再把 `pg_hba.conf` 的 `trust` 改成 `scram-sha-256`。`setup.sh` 會讀 `~/.pgpass`。`healthcheck.sh` 會實際試一次不帶密碼能否連入，能連就提出警告。
 
 ```bash
 export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
@@ -119,7 +119,7 @@ cd ~/macos-ai-gateway && HF_TOKEN="$(security find-generic-password -a "$USER" -
 cd ~/macos-ai-gateway/models/sikadeer-ocr && shasum -a 256 -c SHA256SUMS
 ```
 
-每一行都要是 `OK`。另一台已下載過的機器可直接複製 `models/sikadeer-ocr`。
+每一行都要是 `OK`。另一台已下載過的機器可直接複製 `models/sikadeer-ocr`。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
 
 ## 7. 裝成常駐服務
 
@@ -141,7 +141,7 @@ cd ~/macos-ai-gateway && scripts/healthcheck.sh
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr`、`gateway` 應為 `running`，OCR 健康狀態為 `"status":"ok"`，`fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
+`ocr`、`redact`、`gateway` 應為 `running`，`ocr` 與 `redact` 的健康狀態都是 `"status":"ok"`，OCR 的 `fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
@@ -163,86 +163,92 @@ ssh -L 4000:127.0.0.1:4000 使用者@伺服器
 security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 ```
 
-在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
+在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。沒填上限的金鑰套用[預設值](configuration.md#閘道與存取)：同時 16 件、每分鐘 600 件。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
 
-## 9. 試打一張
+## 9. 試打四種呼叫
 
-```bash
-cd ~/macos-ai-gateway && read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
-```
+另發一把測試用的金鑰，它能用所有模型與[文件 API](documents-api.md)。別名不能重複，重跑前先在管理介面刪掉舊的：
 
 ```bash
-uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
+cd ~/macos-ai-gateway && OCR_API_KEY="$(scripts/documents-key.sh new acceptance)" && export OCR_API_KEY
 ```
+
+辨識一張影像，印出範例上的文字：
+
+```bash
+cd ~/macos-ai-gateway && uv run --project services/ocr --group client python services/ocr/client.py hybrid-ocr samples/hello.png
+```
+
+同一張影像直接上傳到 `/v1/ocr`，印出 JSON，文字在 `pages[0].text`：
+
+```bash
+cd ~/macos-ai-gateway && curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=hybrid-ocr -F file=@samples/hello.png
+```
+
+同一張影像改走文件 API（上傳、等結果、刪除），印出辨識結果：
+
+```bash
+cd ~/macos-ai-gateway && python3 services/ocr/examples/documents.py samples/hello.png
+```
+
+去識別化，印出一行 JSON 並寫出 `/tmp/redacted.png`。範例影像沒有個資，`found` 是空的：
+
+```bash
+cd ~/macos-ai-gateway && python3 services/redact/examples/redact.py samples/hello.png /tmp/redacted.png
+```
+
+沒下載 SikaDeer 權重時，`client.py` 與 `curl` 的模型改 `pp-ocr`，`documents.py` 加 `--model pp-ocr`。驗完在管理介面的 **Virtual Keys** 刪掉 `acceptance`。
 
 ## 10. 讓其他機器連入
 
-閘道只聽本機。呼叫端都在伺服器上就跳過；否則在它前面加 TLS：
+閘道只聽本機。呼叫端都在伺服器上就跳過；其他機器經 Cloudflare Tunnel 連入：`cloudflared` 從伺服器往外連到 Cloudflare，不必開對內的埠。需要一個[由 Cloudflare 管理 DNS 的網域](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/)，以下以 `ai.example.com` 為例。
 
-| | Caddy（內附） | Cloudflare Tunnel |
-| :--- | :--- | :--- |
-| 範圍 | 區網或 VPN | 網際網路，不必開埠 |
-| 憑證 | Caddy 自己的 CA，呼叫端的程式要指定根憑證 | 公開憑證，不用裝任何東西 |
-| 資料路徑 | 留在自己的網路 | 經過 Cloudflare，並在那裡解密 |
-| 限制 | 自己定（32 MB） | Free、Pro 上傳 100 MB，125 秒內要回應（[Cloudflare](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，查證於 2026-12） |
+| | Cloudflare Tunnel（查證於 2026-12） |
+| :--- | :--- |
+| 憑證 | 公開憑證，呼叫端不用裝東西。[只涵蓋根網域與一層子網域](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/)，不要用 `api.ai.example.com` 這種兩層名稱 |
+| 資料路徑 | 經過 Cloudflare，並在那裡解密 |
+| 上限 | Free、Pro [上傳 100 MB](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)；[125 秒內要回應](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)，否則回 524 |
+| 防火牆 | 只需[對外 7844 埠](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/)：UDP 走 QUIC，不通時改用 TCP |
 
-兩者擇一即可：用 Cloudflare Tunnel 就不必裝 Caddy。
+**不能讓第三方看到的文件不要走這裡。** 在伺服器上處理，或用步驟 8 的 SSH tunnel 呼叫 `http://127.0.0.1:4000`，內容到這台 Mac 才解開。
 
-### Caddy：區網
+### 建立 Tunnel
+
+在伺服器上執行。`login` 會印出網址，用自己電腦的瀏覽器打開、點選網域並按授權：
 
 ```bash
-brew install caddy
+brew install cloudflared
 ```
 
 ```bash
-mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo "PROXY_HOSTNAME=$(scutil --get LocalHostName).local" >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+cloudflared tunnel login
 ```
 
 ```bash
-cd ~/macos-ai-gateway && scripts/service.sh install
+cloudflared tunnel create macos-ai-gateway
 ```
-
-在伺服器上確認：
 
 ```bash
-curl --cacert "$HOME/Library/Application Support/Caddy/pki/authorities/local/root.crt" "https://$(scutil --get LocalHostName).local/health/readiness"
+cloudflared tunnel route dns macos-ai-gateway ai.example.com
 ```
 
-#### 交付根憑證
-
-呼叫端用 `https://<名稱>.local/v1`，靠 Caddy 的根憑證認出這台伺服器。根憑證不是秘密，但不能在途中被換掉，所以檔案和指紋要走**不同的管道**：
-
-1. 在伺服器上讀出指紋：
+### 只公開呼叫路徑
 
 ```bash
-cd ~/macos-ai-gateway && scripts/ca-fingerprint.sh
+cp ~/macos-ai-gateway/deploy/cloudflared.example.yml ~/.cloudflared/config.yml && chmod 600 ~/.cloudflared/config.yml
 ```
 
-2. 把 `~/Library/Application Support/Caddy/pki/authorities/local/root.crt` 交給呼叫端，用什麼方式都可以。同一個資料夾的 `root.key` 是私鑰，不要交出去。
-3. 指紋另外給：寫進合約或交付文件、當面給，或打事先知道的電話號碼逐字核對。和檔案放在同一封信裡沒有用，能換掉檔案的人也能換掉指紋。
-4. 呼叫端對收到的檔案算一次，等號後面完全相同才使用：
+在 `~/.cloudflared/config.yml` 填入 `create` 印出的 UUID（兩處）、使用者名稱與主機名，再確認規則有效，而且管理介面對到 `http_status:404`：
 
 ```bash
-openssl x509 -in root.crt -noout -fingerprint -sha256
+cloudflared tunnel ingress validate
 ```
 
-5. 把檔案交給**程式**，不要裝進系統的信任區：[Python 客戶端](../../clients/python/README.md)用 `ca_file="root.crt"`，範例 `documents.py`、`redact.py` 用 `--ca-file root.crt`，OpenAI SDK 用 `SSL_CERT_FILE=root.crt`。
+```bash
+cloudflared tunnel ingress rule https://ai.example.com/ui
+```
 
-程式只信任這張根憑證時，企業防火牆的 SSL 檢查無法冒充伺服器：連線會失敗，內容不會外洩。這時請對方的 IT 把這台主機排除在解密之外。裝進系統信任區就沒有這層保護，因為企業自己的根憑證也在那裡；而且拿到 `root.key` 的人能對那台電腦冒充任何網站。
-
-macOS 內建的 `curl` 即使加了 `--cacert` 仍會接受系統信任的憑證（查證於 2026-12），上面的 `curl` 只能確認連得上，不能證明途中沒有被檢查。
-
-根憑證的效期是 10 年，只需要核對一次。伺服器憑證的效期只有 12 小時，續期時連金鑰一起換，不要拿它的指紋來核對。
-
-#### 上限與開放的路徑
-
-文件上傳的大小上限另計（51 MB）。金鑰要用[文件 API](documents-api.md) 需另外授權。
-
-只有呼叫與健康檢查路徑對所有人開放。管理介面與管理路由只給 `PROXY_ADMIN_RANGES` 裡的來源，其他回 403；繼續用 SSH tunnel，或把自己電腦的位址加進去。
-
-### Cloudflare Tunnel：網際網路
-
-依 [Cloudflare 文件](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)建立 Tunnel 與 DNS 名稱，複製 `deploy/cloudflared.example.yml`、改成自己的主機名，再用它執行 `cloudflared`。範本只公開呼叫路徑，管理介面不上網際網路。另外告訴閘道本機有代理：
+告訴閘道本機有代理，讓它採用轉送來的來源位址：
 
 ```bash
 mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOCAL_PROXY=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
@@ -252,15 +258,66 @@ mkdir -p "$HOME/Library/Application Support/macos-ai-gateway" && echo 'TRUST_LOC
 cd ~/macos-ai-gateway && scripts/service.sh restart
 ```
 
-呼叫端用 `https://你的主機名/v1`。端點現在任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。
+不要在 `settings.env` 設 LiteLLM 的 `PROXY_BASE_URL`：設了之後，經 SSH tunnel 登入管理介面會被導到對外網址。
 
-Cloudflare 會解開 TLS，看得到檔案、金鑰與結果。不能讓第三方看到的文件改走 VPN 加 Caddy，TLS 到這台 Mac 才解開。
+### 設成常駐服務
+
+```bash
+cloudflared service install
+```
+
+不要加 `sudo`：加了會改讀 `/etc/cloudflared`。不加時它在登入後啟動，和閘道一樣。
+
+`cloudflared` 2026.12.2 沒有把 `tunnel run` 寫進服務定義，服務會一直重啟，紀錄寫著 ``use `cloudflared tunnel run` to start tunnel``（查證於 2026-12）。補上這兩個參數，只做一次，再重新載入：
+
+```bash
+plist=~/Library/LaunchAgents/com.cloudflare.cloudflared.plist; plutil -insert ProgramArguments -string tunnel -append "$plist" && plutil -insert ProgramArguments -string run -append "$plist"
+```
+
+```bash
+launchctl bootout gui/$(id -u)/com.cloudflare.cloudflared; sleep 2; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+```
+
+紀錄在 `~/Library/Logs/com.cloudflare.cloudflared.err.log`，出現四行 `Registered tunnel connection` 就是連上了。之後改了 `config.yml`，用 `launchctl kickstart -k gui/$(id -u)/com.cloudflare.cloudflared` 重啟。
+
+`~/.cloudflared/` 裡有兩份憑證（[權限說明](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/)）：
+
+| 檔案 | 能做什麼 | 怎麼處理 |
+| :--- | :--- | :--- |
+| `cert.pem` | 管理帳號裡**所有** Tunnel，至少 10 年有效 | 執行時用不到，建好就刪；要再管理時重新 `login`。外洩時到 Cloudflare 的 **My Profile → API Tokens** 刪掉 Cloudflare Tunnel API Token |
+| `<UUID>.json` | 只能執行這一個 Tunnel | 留在伺服器，不要外傳 |
+
+### Cloudflare 的設定
+
+在該網域底下設定。前兩項只影響這個主機名：
+
+| 設定 | 做法 | 原因 |
+| :--- | :--- | :--- |
+| HTTP 轉 HTTPS | **Rules → Create rule → Redirect Rule**，Wildcard pattern：`http://ai.example.com/*` → `https://ai.example.com/${1}`，301，保留 query string（[官方範例](https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-admin-https/)） | 預設 `http://` 也連得到。轉址擋不住第一個請求：金鑰已經以明文送出，要換掉 |
+| 關閉 Browser Integrity Check | **Rules → Create rule → Configuration Rule**，條件 `http.host eq "ai.example.com"`，關閉 **Browser Integrity Check**（[官方說明](https://developers.cloudflare.com/waf/tools/browser-integrity-check/)） | 預設開啟，會擋掉 Python `urllib` 的預設 User-Agent，回 403 `error code: 1010` |
+| 不要開 Bot Fight Mode | 維持關閉 | 它可能擋下 API 呼叫，而且[不能用規則排除](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) |
+| 最低 TLS 版本 | **SSL/TLS → Edge Certificates → Minimum TLS Version** 選 1.2 | 預設是 1.0，Cloudflare 對企業內部應用[建議 1.2](https://developers.cloudflare.com/ssl/reference/protocols/)。**會影響整個網域**；單一主機名要付費的 Advanced Certificate Manager |
+
+### 確認
+
+從另一台電腦執行，依序要得到 401 與 404：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/v1/models
+```
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/ui
+```
+
+呼叫端用 `https://ai.example.com/v1`。這個位址任何人都連得到，每個呼叫端給各自的金鑰並設速率上限。只想讓特定機器連入時，可以在 Cloudflare 加 [Access 服務權杖](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)或[用戶端憑證](https://developers.cloudflare.com/ssl/client-certificates/)（本專案未實測）。
 
 ## 11. 驗收
 
 | 檢查 | 通過條件 |
 | :--- | :--- |
 | 重開機後依步驟 2 的方案恢復 | `scripts/service.sh status` 每個服務都是 `running` |
+| 步驟 9 的四種呼叫 | 三種辨識都印出文字，去識別化寫出影像 |
 | `scripts/backup.sh` | 印出備份檔路徑 |
 | 用自己的實際文件跑各模型 | 錯誤率可接受（[實測](ocr-evaluation.md)數字不代表你的文件） |
 | 有做步驟 10 時，從另一台機器呼叫 | `https://` 成功，`/ui` 被拒 |

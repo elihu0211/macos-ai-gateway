@@ -10,6 +10,7 @@ A request takes its place before any pixel is decoded, so an overloaded service 
 Neither pages nor findings are logged.
 """
 import asyncio
+import base64
 import json
 import time
 import uuid
@@ -18,6 +19,8 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal, Protocol, TypedDict
 
 import redaction
+from aigw import document, errors, upload
+from aigw.images import media_type
 from aigw.memory import MB
 from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
 from aigw.settings import Redact, load, performance_cores
@@ -97,13 +100,31 @@ class ChatRequest(BaseModel):
     ocr_model: Literal["pp-ocr", "hybrid-ocr", "apple-vision"] = "pp-ocr"
     mask_review: bool = False  # hybrid-ocr: paint every line it left marked for review
     pad: int = 4  # pixels added around every box, 0 to 64
-    fill: str = "black"  # how a box is erased: redaction.FILLS
+    fill: str = "black"  # how a box is erased: redaction.FILLS, or #RRGGBB
     dpi: int | None = None  # PDF only: the resolution its pages are rendered at, 72 to 300
     dry_run: bool = False  # only find: no image in the answer
 
 
-async def read_request(request: Request, place: Place) -> ChatRequest:
-    """Read the body with a size limit, then parse it off the event loop."""
+class RedactRequest(BaseModel):
+    """POST /v1/redact: the fields of a chat request, with the page or PDF as `file`."""
+    file: str
+    entities: list[str] | None = None
+    visual: list[str] = []
+    ocr_model: Literal["pp-ocr", "hybrid-ocr", "apple-vision"] = "pp-ocr"
+    mask_review: bool = False
+    pad: int = 4
+    fill: str = "black"
+    dpi: int | None = None
+    dry_run: bool = False
+
+    def chat(self) -> ChatRequest:
+        part = {"type": "image_url", "image_url": {"url": self.file}}
+        return ChatRequest.model_validate({**self.model_dump(exclude={"file"}), "model": MODEL,
+                                           "messages": [{"role": "user", "content": [part]}]})
+
+
+async def read_body(request: Request, place: Place) -> bytes:
+    """The body, up to the size limit."""
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
@@ -116,11 +137,21 @@ async def read_request(request: Request, place: Place) -> ChatRequest:
     if size > MAX_BODY:
         raise HTTPException(413, f"request body larger than {MAX_BODY // 1024 // 1024} MB")
     place.size = size
+    return b"".join(chunks)
+
+
+def invalid_fields(error: ValidationError) -> HTTPException:
+    first = error.errors()[0]
+    return HTTPException(422, f"{'.'.join(str(part) for part in first['loc'])}: {first['msg']}")
+
+
+async def read_request[Body: BaseModel](request: Request, place: Place, kind: type[Body]) -> Body:
+    """Read the body with a size limit, then parse it off the event loop."""
+    body = await read_body(request, place)
     try:
-        return await asyncio.to_thread(ChatRequest.model_validate_json, b"".join(chunks))
+        return await asyncio.to_thread(kind.model_validate_json, body)
     except ValidationError as error:
-        first = error.errors()[0]
-        raise HTTPException(422, f"{'.'.join(str(part) for part in first['loc'])}: {first['msg']}") from error
+        raise invalid_fields(error) from error
 
 
 def plan_of(body: ChatRequest) -> jobs.Job:
@@ -145,8 +176,8 @@ def plan_of(body: ChatRequest) -> jobs.Job:
         raise HTTPException(400, "mask_review marks the lines hybrid-ocr could not settle: use ocr_model hybrid-ocr")
     if not 0 <= body.pad <= 64:
         raise HTTPException(400, "pad is 0 to 64 pixels")
-    if body.fill not in redaction.FILLS:
-        raise HTTPException(400, f"unknown fill {body.fill!r}; available: {', '.join(redaction.FILLS)}")
+    if not redaction.is_fill(body.fill):
+        raise HTTPException(400, f"unknown fill {body.fill!r}; available: {', '.join(redaction.FILLS)}, or #RRGGBB")
     if body.dpi is not None and not 72 <= body.dpi <= 300:
         raise HTTPException(400, "dpi is 72 to 300")
     options = redaction.Options(entities=entities, visual=tuple(dict.fromkeys(body.visual)),
@@ -168,8 +199,7 @@ app = FastAPI(title="redact-service", version="1.0.0", lifespan=lifespan)
 
 def error_response(status: int, message: str, headers: Mapping[str, str] | None = None) -> JSONResponse:
     """OpenAI error shape: it is the only part of an error the gateway passes on."""
-    kind = "invalid_request_error" if status < 500 else "server_error"
-    return JSONResponse({"error": {"message": message, "type": kind}}, status_code=status, headers=headers)
+    return JSONResponse(errors.body(status, message, headers), status_code=status, headers=headers)
 
 
 @app.exception_handler(HTTPException)
@@ -224,7 +254,28 @@ def list_models() -> dict[str, Any]:
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> dict[str, Any]:
     async with bodies.admit(request) as place:
-        return await answer(await read_request(request, place), request)
+        return await answer(await read_request(request, place, ChatRequest), request)
+
+
+@app.post("/v1/redact")
+async def redact_document(request: Request) -> dict[str, Any]:
+    """The same work as the chat endpoint, answered as a document.v1 object instead of a string inside a message."""
+    async with bodies.admit(request) as place:
+        if upload.is_multipart(request.headers):
+            fields, data = await upload.read_form(request.scope, await read_body(request, place), ("entities", "visual"))
+            kind = media_type(data[:16])
+            if kind is None:
+                raise HTTPException(415, "not a PDF, PNG, JPEG, TIFF, WebP or BMP file")
+            uri = f"data:{kind};base64," + await asyncio.to_thread(lambda: base64.b64encode(data).decode("ascii"))
+            try:
+                body = RedactRequest.model_validate({**fields, "file": uri})
+            except ValidationError as error:
+                raise invalid_fields(error) from error
+        else:
+            body = await read_request(request, place, RedactRequest)
+        reply = await answer(body.chat(), request)
+        result = json.loads(reply["choices"][0]["message"]["content"])
+        return await asyncio.to_thread(document.redacted, result, body.file)
 
 
 async def answer(body: ChatRequest, request: Request) -> dict[str, Any]:

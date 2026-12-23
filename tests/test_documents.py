@@ -1,7 +1,10 @@
 """Job store, scheduler, result formats and background admission. Standard library only."""
 import asyncio
+import hashlib
 import json
 import pathlib
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,9 +14,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr")]
 
 from aigw.queueing import JobFailed, Lane, Overloaded, Rejected, WorkerFailed  # noqa: E402
+from documents.records import NAMESPACE, Signer, SigningError  # noqa: E402
 from documents.results import as_json, as_markdown, as_text, document, to_check  # noqa: E402
 from documents.scheduler import Scheduler  # noqa: E402
 from documents.store import MAX_ATTEMPTS, IdempotencyConflict, NotDeleted, Store  # noqa: E402
+
+
+SHA = hashlib.sha256(b"%PDF-").hexdigest()
 
 
 class Clock:
@@ -36,8 +43,8 @@ class Stored(unittest.TestCase):
         upload = self.folder / "incoming" / f"upload-{len(list(self.folder.rglob('*')))}"
         upload.write_bytes(b"%PDF-")
         return self.store.create(owner, upload, lane=lane, model="hybrid-ocr", task=task, dpi=200,
-                                 filename="a.pdf", media_type="application/pdf", size=5, fingerprint=fingerprint,
-                                 idempotency_key=key)
+                                 filename="王小明.pdf", media_type="application/pdf", size=5, sha256=SHA,
+                                 fingerprint=fingerprint, idempotency_key=key)
 
     def claimed(self, lane: str) -> tuple[str, dict, Any]:
         """store.claim() for a test that has put work in: it is there."""
@@ -145,6 +152,124 @@ class Progress(Stored):
         self.assertEqual(self.store.expire(), [job["id"]])
         self.assertFalse(self.store.source(job["id"]).parent.exists())
         self.assertEqual(self.store.active(), 0)
+
+
+class Records(Stored):
+    """What can be shown afterwards about a document that is gone."""
+
+    def record(self, job_id: str, owner: str = "alice") -> dict:
+        statement = self.store.record(job_id, owner)
+        assert statement is not None
+        return json.loads(statement)
+
+    def test_a_delete_leaves_a_record_without_the_name_or_the_owner(self):
+        job_id = self.create()[0]["id"]
+        self.assertIsNone(self.store.record(job_id, "alice"))
+        self.clock.now = 1050.0
+        self.store.delete(job_id, "alice")
+        record = self.record(job_id)
+        self.assertEqual({key: record[key] for key in ("id", "sha256", "bytes", "reason", "created_at",
+                                                       "file_deleted_at", "results_deleted_at")},
+                         {"id": job_id, "sha256": SHA, "bytes": 5, "reason": "requested", "created_at": 1000,
+                          "file_deleted_at": 1050, "results_deleted_at": 1050})
+        self.assertIn("backups and snapshots", record["not_covered"])
+        statement = self.store.record(job_id, "alice")
+        assert statement is not None
+        self.assertNotIn("alice", statement)
+        self.assertNotIn(".pdf", statement)
+        self.assertTrue(statement.isascii())  # the signed bytes survive any tool that copies them
+        self.assertIsNone(self.store.record(job_id, "bob"))
+
+    def test_the_file_of_a_finished_job_was_gone_when_it_finished(self):
+        self.create()
+        job_id = self.split(1)
+        self.claimed("dual")
+        self.clock.now = 1010.0
+        self.store.page_done(job_id, 1, {"text": "one"})
+        self.clock.now = 1111.0
+        self.store.expire()
+        record = self.record(job_id)
+        self.assertEqual((record["reason"], record["file_deleted_at"], record["results_deleted_at"]),
+                         ("expired", 1010, 1111))
+
+    def test_no_record_while_the_file_is_still_there(self):
+        job_id = self.create()[0]["id"]
+        folder = self.store.source(job_id).parent
+        folder.chmod(0o500)
+        self.addCleanup(lambda: folder.exists() and folder.chmod(0o700))
+        with self.assertLogs("uvicorn.error", "ERROR"), self.assertRaises(NotDeleted):
+            self.store.delete(job_id, "alice")
+        self.assertIsNone(self.store.record(job_id, "alice"))
+        self.assertTrue(self.store.pending_deletion(job_id, "alice"))
+        folder.chmod(0o700)
+        self.clock.now = 1200.0
+        self.store.expire()
+        record = self.record(job_id)
+        # asked for by the caller, even though the sweep was what managed it
+        self.assertEqual((record["reason"], record["results_deleted_at"], record["file_deleted_at"]),
+                         ("requested", 1000, 1200))
+        self.assertFalse(self.store.pending_deletion(job_id, "alice"))
+
+    def test_records_are_dropped_after_their_own_time(self):
+        self.store.close()
+        self.store = Store(self.folder, ttl=100, clock=self.clock, record_ttl=1000)
+        job_id = self.create()[0]["id"]
+        self.store.delete(job_id, "alice")
+        self.clock.now += 1000
+        self.store.expire()
+        self.assertIsNotNone(self.store.record(job_id, "alice"))
+        self.clock.now += 1
+        self.store.expire()
+        self.assertIsNone(self.store.record(job_id, "alice"))
+
+    def test_a_database_from_before_records_is_taken_over(self):
+        job_id = self.create()[0]["id"]
+        self.store.close()
+        db = sqlite3.connect(self.folder / "documents.db")
+        for column in ("sha256", "file_deleted", "results_deleted", "delete_reason"):
+            db.execute(f"alter table jobs drop column {column}")
+        db.execute("drop table deletions")
+        db.commit()
+        db.close()
+        self.store = Store(self.folder, ttl=100, clock=self.clock)
+        self.store.delete(job_id, "alice")
+        self.assertIsNone(self.record(job_id)["sha256"])  # it was not kept then
+
+
+class Signing(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.signer = Signer(self.folder / "record-key")
+        self.signer.prepare()
+
+    def verifies(self, statement: str, signature: str) -> bool:
+        """As the receiver of a record would check it, with only the public key."""
+        public = (self.folder / "record-key.pub").read_text().split()
+        (self.folder / "signers").write_text(f"documents {public[0]} {public[1]}\n")
+        (self.folder / "statement.sig").write_text(signature)
+        return subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(self.folder / "signers"), "-I", "documents",
+                               "-n", NAMESPACE, "-s", str(self.folder / "statement.sig")],
+                              input=statement.encode(), capture_output=True).returncode == 0
+
+    def test_the_public_key_verifies_what_was_signed_and_nothing_else(self):
+        signature = self.signer.sign('{"id":"doc_1"}')
+        self.assertTrue(self.verifies('{"id":"doc_1"}', signature))
+        self.assertFalse(self.verifies('{"id":"doc_2"}', signature))
+
+    def test_the_key_is_private_and_kept(self):
+        key = (self.folder / "record-key").read_text()
+        self.assertEqual((self.folder / "record-key").stat().st_mode & 0o777, 0o600)
+        again = Signer(self.folder / "record-key")
+        again.prepare()
+        self.assertEqual(((self.folder / "record-key").read_text(), again.key_id), (key, self.signer.key_id))
+        self.assertTrue(self.signer.key_id.startswith("SHA256:"))
+
+    def test_a_missing_key_is_reported(self):
+        (self.folder / "record-key").unlink()
+        with self.assertRaises(SigningError):
+            self.signer.sign("{}")
 
 
 class Undeletable(Stored):

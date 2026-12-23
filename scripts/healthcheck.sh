@@ -19,6 +19,18 @@ smoke() {
   done
 }
 
+# Does PostgreSQL let a local program in without a password? Homebrew's default does, so any account on this Mac could
+# read and change the database, whatever the Keychain holds. It is asked the way another account would come: as the
+# superuser and as the gateway over TCP, and as the gateway over the socket (where `peer` lets only the owner of a name in).
+database_takes_anyone() {
+  local target
+  for target in "-h 127.0.0.1 -U ${USER:-$(id -un)} -d postgres" "-h 127.0.0.1 -U litellm -d litellm" "-U litellm -d litellm"; do
+    # shellcheck disable=SC2086 # the words are separate arguments
+    env -u PGPASSWORD PGPASSFILE=/dev/null PGCONNECT_TIMEOUT=3 psql -w $target -Atqc "select 1" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
 # What only the owner of the Mac can set. Advice, not a failure: an update must not roll back over it.
 advise() {
   fdesetup isactive >/dev/null 2>&1 ||
@@ -27,6 +39,8 @@ advise() {
     echo "warning: Time Machine keeps copies of deleted documents; run: tmutil addexclusion \"$DOCUMENTS_DIR\"" >&2
   [ "$(pmset -g | awk '$1 == "sleep" { print $2 }')" = 0 ] ||
     echo "warning: this Mac may sleep, which stops the services and can write memory to the disk (docs/en/deploy-server.md, step 1)" >&2
+  ! database_takes_anyone ||
+    echo "warning: PostgreSQL takes connections without a password, so any account on this Mac can read and change the database (docs/en/deploy-server.md, step 4)" >&2
 }
 
 for _ in $(seq "${HEALTH_TRIES:-90}"); do

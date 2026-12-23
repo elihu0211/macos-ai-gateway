@@ -6,6 +6,7 @@ models/
 !.env.example
 *.pem
 *.key
+*.csr
 .DS_Store
 
 # generated at run time

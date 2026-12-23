@@ -1,0 +1,97 @@
+"""document.v1 against its published schema, page selection, and the documents API's document.v1.
+
+    uv run --project services/ocr python -m unittest discover -s services/ocr/tests
+"""
+import json
+import pathlib
+import sys
+import unittest
+from typing import Any
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src"), str(ROOT / "services" / "ocr")]
+
+from aigw import document, errors  # noqa: E402
+from aigw.queueing import Rejected  # noqa: E402
+from documents.render import select_pages  # noqa: E402
+
+SCHEMA = json.loads((ROOT / "docs" / "document.v1.schema.json").read_text())
+TYPES: dict[str, Any] = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float),
+                         "boolean": bool, "null": type(None)}
+
+
+def check(value: Any, schema: dict, where: str = "$") -> None:
+    """The keywords the schema file uses; the services have no schema validator among their dependencies."""
+    if "anyOf" in schema:
+        for choice in schema["anyOf"]:
+            try:
+                return check(value, choice, where)
+            except AssertionError:
+                pass
+        raise AssertionError(f"{where}: {value!r} fits none of the choices")
+    assert "const" not in schema or value == schema["const"], f"{where}: {value!r}"
+    assert "enum" not in schema or value in schema["enum"], f"{where}: {value!r}"
+    if "type" in schema:
+        assert isinstance(value, TYPES[schema["type"]]), f"{where}: {value!r} is not {schema['type']}"
+    for name in schema.get("required", []):
+        assert name in value, f"{where}.{name} is missing"
+    for name, inner in schema.get("properties", {}).items():
+        if name in value:
+            check(value[name], inner, f"{where}.{name}")
+    if "properties" in schema:
+        assert set(value) <= set(schema["properties"]), f"{where}: not in the schema: {set(value) - set(schema['properties'])}"
+    for index, item in enumerate(value if "items" in schema else []):
+        check(item, schema["items"], f"{where}[{index}]")
+
+
+READ = {"width": 100, "height": 50, "text": "⟦甲|乙⟧", "engine": "pp-ocr", "model_versions": {"m": None},
+        "regions": [{"type": "text", "bbox": [0, 0, 100, 50]}],
+        "lines": [{"text": "甲", "confidence": 0.5, "status": "review", "bbox": [0, 0, 10, 10], "readings": {}}]}
+JOB = {"id": "doc_1", "status": "failed", "model": "pp-ocr", "task": "text", "media_type": "application/pdf",
+       "sha256": "00", "pages": 2}
+
+
+class Format(unittest.TestCase):
+    def test_an_ocr_reading_fits_the_schema(self):
+        out = document.ocr([READ], "image/png", b"x", "text")
+        check(out, SCHEMA)
+        self.assertEqual(out["pages"][0]["blocks"][0]["line_ids"], ["p1-l1"])
+
+    def test_a_redaction_fits_the_schema(self):
+        result = {"pages": [], "width": 10, "height": 10, "review": 0, "truncated": False, "image": None, "pdf": None,
+                  "findings": [{"type": "name", "source": "rules", "box": [0, 0, 1, 1]}]}
+        check(document.redacted(result, "data:image/png;base64,AA=="), SCHEMA)
+
+    def test_a_job_with_a_failed_page_fits_the_schema(self):
+        rows = [{"number": 3, "status": "completed", "error": None, "result": json.dumps(READ)},
+                {"number": 5, "status": "failed", "error": "cannot render", "result": None}]
+        out = document.of_job(JOB, rows)
+        check(out, SCHEMA)
+        self.assertEqual((out["id"], out["status"], out["source"]["page_count"]), ("doc_1", "failed", 2))
+        self.assertEqual([page["page"] for page in out["pages"]], [3, 5])
+        self.assertEqual(out["pages"][1]["error"]["code"], "page_failed")
+        self.assertEqual(out["review"][0]["line_id"], "p3-l1")
+
+
+class Pages(unittest.TestCase):
+    def test_numbers_and_ranges(self):
+        self.assertEqual(select_pages("5,1-3,2", 9), [1, 2, 3, 5])
+        self.assertEqual(select_pages(None, 2), [1, 2])
+
+    def test_what_is_refused(self):
+        for spec in ("", "0", "3-1", "1-", "a", "4", "1-99999999999"):
+            with self.assertRaises(Rejected, msg=spec):
+                select_pages(spec, 3)
+
+
+class Errors(unittest.TestCase):
+    def test_code_and_whether_to_try_again(self):
+        self.assertEqual(errors.body(429, "busy", {"Retry-After": "7"})["error"],
+                         {"message": "busy", "type": "invalid_request_error", "code": "queue_full",
+                          "retryable": True, "retry_after": 7})
+        self.assertEqual(errors.body(500, "x")["error"]["code"], "internal")
+        self.assertFalse(errors.body(415, "x")["error"]["retryable"])
+
+
+if __name__ == "__main__":
+    unittest.main()
