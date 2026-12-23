@@ -120,6 +120,14 @@ class Capitals(unittest.TestCase):
         codes([*row(0, ("總計", 0), ("5,000", 200)), *row(100, ("總計" + "1" * 3000 + "甲壹仟元整", 0))])
         self.assertLess(time.perf_counter() - began, 1)
 
+    def test_a_currency_over_and_over_takes_no_time(self):
+        again = "$NT" * 1000
+        began = time.perf_counter()
+        self.assertIsNone(amount(f"NT{again}x"))
+        self.assertEqual(amount(f"{again}$3,480元"), Decimal("3480"))
+        codes([*row(0, ("總計", 0), ("5,000", 200)), *row(100, (f"總計{again}甲肆仟元整", 0))])
+        self.assertLess(time.perf_counter() - began, 1)
+
 
 class TwoSheets(unittest.TestCase):
     def page(self, paid="$3480", day="2026-03-18 10:05"):

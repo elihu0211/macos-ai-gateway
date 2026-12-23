@@ -18,7 +18,8 @@ from typing import Any, NamedTuple
 
 Line = Mapping[str, Any]  # text, plain, bbox
 
-_AMOUNT = re.compile(r"(?:NT\$?|TWD|\$|新[台臺]幣)*(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:元|圓)?整?")
+# NT and $ apart: with NT\$? next to \$, a line of $NT$NT... could be read in twice as many ways with each one more
+_AMOUNT = re.compile(r"(?:NT|TWD|\$|新[台臺]幣)*(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:元|圓)?整?")
 _DATE = re.compile(r"(?<!\d)(\d{2,4})\s*(?:年|[/.-])\s*(\d{1,2})\s*(?:月|[/.-])\s*(\d{1,2})(?!\d)")
 _CAPITALS = re.compile(r"[零壹貳貮參叁肆伍陸柒捌玖拾佰仟萬億]{2,}(?=[元圓])")
 _DIGITS = {digit: value for value, digits in enumerate(("零", "壹", "貳貮", "參叁", "肆", "伍", "陸", "柒", "捌", "玖"))
@@ -32,7 +33,7 @@ _TOTAL = re.compile("總計|總額|總金額|合計|總保險費|[應實]?[收�
 _PAID = re.compile("(?<!應)[收付繳]金額")
 _PAID_ON = re.compile("(?:繳費|收費|繳款|收款|付款|交易|消費)日期")
 # what may stand between a label and its amount in capitals: brackets, the currency, 大寫 and the same amount in figures
-_BETWEEN = r"(?:[():\d,.元圓整]|新[台臺]幣|NT\$?|TWD|\$|中文|國字|大寫)*"
+_BETWEEN = r"(?:[():\d,.元圓整]|新[台臺]幣|NT|TWD|\$|中文|國字|大寫)*"
 _NAMED_TOTAL = re.compile(f"(?:{_TOTAL.pattern}|^金額(?=.*大寫)|^(?=.*大寫)){_BETWEEN}$")
 _NO_NAME = re.compile(_BETWEEN)
 _AFTER_CAPITALS = re.compile(r"[元圓][整正]?(?:\(.*|\))?。?")
