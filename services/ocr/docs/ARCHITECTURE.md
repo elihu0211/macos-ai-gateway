@@ -237,6 +237,7 @@ services/ocr/
 │   │   ├── preprocessor.py      轉正、解析度、去噪、傾斜、二值化；座標可換回原圖
 │   │   ├── detector.py          偵測、透視拉正、空白過濾、超寬切段
 │   │   ├── stamps.py            找出壓在深色字上的紅章、去掉它的墨、換掉被壓到的行
+│   │   ├── reread.py            章下沒把握的行換個寬度再讀，取多數
 │   │   ├── layout.py            閱讀順序
 │   │   ├── structure.py         版面區塊、表格格子、Markdown
 │   │   ├── form_fields.py       表單欄位：表格的標籤與右邊那格、「標籤：內容」的行

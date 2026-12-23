@@ -32,6 +32,7 @@ PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling l
 `pp-ocr` and `hybrid-ocr` first take a red stamp off the dark writing it lies over, then look for the lines under it again: dark ink stays dark in the red channel. This goes by colour and shape, with no model. In [our measurements](ocr-evaluation.md#writing-under-a-red-stamp) the fields read correctly went from 3% to 95%.
 
 - **A line under a stamp is always for a person to check** (its `status` is `review`), however sure the reader is: the stamp may hide a stroke.
+- When PP-OCRv6 reads a line under a stamp with a confidence below 0.7, the line is read three more times, a little narrower or softer, and the reading that comes up most often is taken. So a 明 written wide apart does not turn into 日明. The [gain](ocr-evaluation.md#writing-under-a-red-stamp) is small, and the line is still for a person to check.
 - Every other line stays as it was: a stamp on empty paper, red pen and red print are read from the original image, and boxes keep their coordinates.
 - The stamp's own characters stay in `lines` and in the full text, but not in the [field value](api.md#fields-of-a-form) of the same cell.
 - `sikadeer-ocr` and `kv` read the original page and skip this step.
