@@ -1,4 +1,5 @@
 import base64
+import errno
 import http.server
 import json
 import os
@@ -58,7 +59,8 @@ def completion(result=RESULT, finish="stop"):
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
-    """Answers from `script`, one reply per call: (status, body, headers)."""
+    """Answers from `script`, one reply per call: (status, body, headers). Without a status the body goes out as it
+    is, in place of the whole answer, and the connection closes."""
 
     script: list = []
     seen: list = []
@@ -68,6 +70,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         Gateway.seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, json.loads(self.rfile.read(length))))
         status, body, headers = Gateway.script.pop(0)
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        if status is None:
+            self.wfile.write(raw)
+            return
         self.send_response(status)
         for name, value in headers.items():
             self.send_header(name, value)
@@ -269,6 +274,36 @@ class Client(unittest.TestCase):
             dead.read(b"png")
         self.assertIsNone(caught.exception.status)
         self.assertEqual(len(self.slept), 1)
+
+    def test_an_answer_cut_off_on_its_way_is_no_answer(self):
+        cut = (b"HTTP/1.0 200 OK\r\nContent-Length: 500\r\n\r\n" + b'{"choices"',  # less than it promised
+               b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n" + b'{"choices"',
+               b"not HTTP at all\r\n\r\n")
+        for raw in cut:
+            with self.subTest(raw=raw):
+                Gateway.script, Gateway.seen = [(None, raw, {})] * 3, []
+                self.slept.clear()
+                with self.assertRaises(Unavailable) as caught:
+                    self.client.read(b"png")
+                self.assertIsNone(caught.exception.status)
+                self.assertEqual((len(Gateway.seen), len(self.slept)), (3, 2))  # asked again, like with no connection
+        Gateway.script = [(None, cut[0], {}), (200, file_answer(file_page(1)), {})]
+        self.assertEqual(len(self.client.read_file(b"%PDF-").pages), 1)  # and the next try can be the one that works
+
+    def test_a_network_that_fails_while_the_answer_is_read_is_no_answer(self):
+        class Reply:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def read(self):
+                raise OSError(errno.ENETDOWN, "Network is down")  # not a ConnectionError, and outside of URLError
+
+        with mock.patch.object(self.client.opener, "open", return_value=Reply()), self.assertRaises(Unavailable):
+            self.client.read(b"png")
+        self.assertEqual(len(self.slept), 2)
 
     def test_a_body_that_is_not_the_result_is_invalid(self):
         for body in (b"<html>", {"choices": []}, completion({"text": "x"}),
