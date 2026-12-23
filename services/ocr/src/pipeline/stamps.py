@@ -1,5 +1,5 @@
 """Red and blue stamps over dark writing: find them, take a red stamp's ink off so that the writing can be read, and
-mark the lines under either.
+mark the lines under either; and find every such stamp, for the places of a form that should carry one.
 
 Dark ink under a red stamp stays dark in the red channel, where the stamp is nearly as light as the paper, so the ink
 of a red stamp that lies over dark writing is taken off. A blue stamp is not taken off: a scan blends it into the
@@ -19,9 +19,9 @@ Found by colour and shape alone, with no model. The de-identification service lo
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
+from typing import Literal, NamedTuple
 
 import cv2
 import numpy as np
@@ -32,6 +32,7 @@ class Colour:
     """The ink of a stamp. OpenCV hue runs 0 to 179, and red lies around 0. Saturation and value are those of the ink on
     white paper, 0 to 255: a faint stamp is pale, and dark ink can have a tint too."""
 
+    name: Literal["red", "blue"]
     channel: int  # of RGB, the one in which this ink is nearly as light as paper
     hues: tuple[tuple[int, int], ...]
     min_saturation: int
@@ -39,8 +40,8 @@ class Colour:
     closed: bool  # only a patch with a closed outline is a stamp: pens have this colour too
 
 
-RED = Colour(0, ((0, 10), (170, 179)), 38, 128, False)
-BLUE = Colour(2, ((95, 130),), 60, 60, True)
+RED = Colour("red", 0, ((0, 10), (170, 179)), 38, 128, False)
+BLUE = Colour("blue", 2, ((95, 130),), 60, 60, True)
 OUTLINE, FULL = 0.85, 0.75  # a closed outline: ink along this share of it, and a patch that fills this share of it
 PAPER = 0.2  # of the longer side: the paper is the brightest within half of this
 WORKING_SIDE = 1000  # the longer side the page is shrunk to for the search
@@ -63,6 +64,16 @@ MOST_LINES = 20  # whole lines within a stamp: around more of them it is a colou
 COLOURED_LINE = 0.1  # share of a line that is ink of this colour: such a line is printed or written in it
 RING = 0.5  # share of a blue stamp that its ink may fill: more, and the patch is a printed block
 INNER = 0.05  # share of the inside of a blue stamp that is its own ink: a printed ring has black text, not blue
+# of a stamp that is looked for whether it lies over writing or not
+SMALLEST = 0.035  # share of the shorter side of the page: 7 mm on A4, larger than print and smaller than a seal
+MAX_ELONGATION = 4  # times as long as wide
+MAX_SIDE = 0.5  # share of the shorter side of the page
+BORDER = 0.05  # of the stamp's width: ink this close to its outline is its border
+MIN_BORDER = 0.8  # share of the outline
+WHOLE = 0.95  # the same for a frame that is taken out of a larger patch
+WITHIN = 0.12  # of the stamp's width: past this, its ink is its text
+MIN_INSIDE = 0.02  # share of what is within
+MIN_TAKEN = 0.9  # share of the ink of a patch that the stamps in it have
 
 Part = Literal["over", "text"]  # what a stamp is to a line: it lies over it, or the line is the stamp's own text
 
@@ -81,6 +92,13 @@ class Stamp:
     def at(self) -> tuple[slice, slice]:
         x0, y0, x1, y1 = self.box
         return np.s_[y0:y1, x0:x1]
+
+
+class Found(NamedTuple):
+    """A stamp, whether it lies over writing or not."""
+
+    box: Sequence[float]  # x0, y0, x1, y1
+    colour: Literal["red", "blue"]
 
 
 def paper_around(image: np.ndarray) -> np.ndarray:
@@ -109,20 +127,22 @@ def coloured_ink(page: np.ndarray, paper: np.ndarray, colour: Colour,
     return (found & (image[..., colour.channel] >= cv2.max(*others))).astype(np.uint8)
 
 
-def _without_rulings(ink: np.ndarray, length: int) -> np.ndarray:
+def _without_rulings(ink: np.ndarray, length: int, upright: int | None = None) -> np.ndarray:
     """The mask (0 or more) without the lines of a form: thin, at least this long, level or upright. In a photo they
-    slant by some degrees."""
+    slant by some degrees. `upright`: another length for the upright ones."""
     ink = (ink > 0).astype(np.uint8)
     near = cv2.dilate(ink, np.ones((3, 3), np.uint8))
     # a seal of solid ink, and the writing that cuts it into strips, is not thin
     thin = max(4, length // 10)
     solid = cv2.morphologyEx(near, cv2.MORPH_CLOSE, np.ones((thin, thin), np.uint8))
     near = cv2.subtract(near, cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((2 * thin, 2 * thin), np.uint8)))
-    for size, extent in (((1, length // 2), cv2.CC_STAT_WIDTH), ((length // 2, 1), cv2.CC_STAT_HEIGHT)):
+    upright = upright or length
+    for size, extent, least in (((1, length // 2), cv2.CC_STAT_WIDTH, length),
+                                ((upright // 2, 1), cv2.CC_STAT_HEIGHT, upright)):
         # a slanting line is a chain of short level pieces
         pieces = cv2.morphologyEx(near, cv2.MORPH_OPEN, np.ones(size, np.uint8))
         _, labels, stats, _ = cv2.connectedComponentsWithStats(pieces)
-        long = stats[:, extent] >= length
+        long = stats[:, extent] >= least
         long[0] = False  # the background
         lines = long[labels.astype(np.intp)].astype(np.uint8)
         ink = cv2.subtract(ink, cv2.dilate(lines, np.ones((3, 3), np.uint8)))
@@ -150,8 +170,12 @@ def _closed(contour: np.ndarray, ink: np.ndarray) -> bool:
     return bool(np.count_nonzero(near[around > 0]) >= OUTLINE * np.count_nonzero(around))
 
 
-def outlines(image: np.ndarray, paper: np.ndarray, colour: Colour = RED) -> list[np.ndarray]:
-    """The patches of ink of one colour on an RGB page, as convex outlines (n, 2) in its pixels."""
+def outlines(image: np.ndarray, paper: np.ndarray, colour: Colour = RED, closed: bool | None = None,
+             rulings: bool = False, gap: float = GAP) -> list[np.ndarray]:
+    """The patches of ink of one colour on an RGB page, as convex outlines (n, 2) in its pixels. `closed`: only those
+    with an outline of their own; omitted, as the colour asks for. `rulings`: long straight lines are left in, among them
+    the frame of a large square stamp. `gap`: ink closer than this is one patch."""
+    closed = colour.closed if closed is None else closed
     height, width = image.shape[:2]
     shrink = min(1.0, WORKING_SIDE / max(height, width))
     small = image if shrink == 1 else cv2.resize(image, (max(1, round(width * shrink)), max(1, round(height * shrink))),
@@ -160,11 +184,12 @@ def outlines(image: np.ndarray, paper: np.ndarray, colour: Colour = RED) -> list
     if not ink.any():
         return []
     # the lines of a form printed in this colour would join every stamp on it into one patch
-    ink = _without_rulings(ink, max(8, round(RULING * max(ink.shape))))
+    if not rulings:
+        ink = _without_rulings(ink, max(8, round(RULING * max(ink.shape))))
     side = min(ink.shape)
-    gap = max(2, round(GAP * side))
+    reach = max(1, round(gap * side))
     # the ring and the characters of one stamp are apart
-    joined = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * gap + 1,) * 2))
+    joined = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1,) * 2))
     # in a photo the table under the page can be red: it goes first, for the stamps within a frame are not looked at
     for contour in cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
         if _surface(contour, joined.shape):
@@ -172,22 +197,115 @@ def outlines(image: np.ndarray, paper: np.ndarray, colour: Colour = RED) -> list
             cv2.floodFill(joined, None, (int(x), int(y)), (0,), flags=8)
     found = []
     for contour in cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        if min(cv2.minAreaRect(contour)[1]) >= MIN_SIDE * side and (not colour.closed or _closed(contour, ink)):
+        if min(cv2.minAreaRect(contour)[1]) >= MIN_SIDE * side and (not closed or _closed(contour, ink)):
             found.append(cv2.convexHull(contour).reshape(-1, 2) / shrink)
     return found
 
 
+def _around(outline: np.ndarray, image: np.ndarray, margin: int) -> tuple[tuple[int, int, int, int], np.ndarray]:
+    """(the box of an outline with a margin, within the image; the outline filled, cut to that box)"""
+    x0, y0 = (max(0, int(v) - margin) for v in outline.min(0))
+    x1, y1 = (min(limit, int(v) + margin + 1) for v, limit in zip(outline.max(0), image.shape[1::-1]))
+    area = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.fillConvexPoly(area, np.round(outline - (x0, y0)).astype(np.int32), 1)
+    return (x0, y0, x1, y1), area
+
+
+def _on_paper(part: np.ndarray, area: np.ndarray, ink: float, margin: int) -> bool:
+    """A stamp is on paper; a flower, a hand or a face in a photograph has something darker around it. `part`: the
+    channel of the stamp's colour."""
+    around = part[(cv2.dilate(area, np.ones((2 * (margin // 2) + 1,) * 2, np.uint8)) > 0) & (area == 0)]
+    return bool(np.count_nonzero(around > 0.9 * ink) >= MIN_PAPER * around.size)
+
+
+def on_page(image: np.ndarray) -> list[Found]:
+    """Every red or blue stamp on an RGB page, over writing or on empty paper, from the top down; boxes in its pixels.
+
+    A stamp has a border, or is solid red ink: its ink follows its outline nearly all the way round, and there is more of
+    it within. Printing and handwriting in these colours touch their outline here and there only. A stamp without a
+    border is therefore not found, and a printed frame with text in it, both in one of these colours, is.
+    """
+    paper = paper_around(image)
+    # bluish black writing within a circle drawn by a pen would pass for the text of a blue stamp
+    found = [Found(box, colour.name) for colour in (RED, replace(BLUE, min_value=RED.min_value))
+             for box in _of_colour(image, paper, colour)]
+    return sorted(found, key=lambda stamp: (stamp.box[1], stamp.box[0]))
+
+
+def _of_colour(image: np.ndarray, paper: np.ndarray, colour: Colour) -> list[tuple[int, int, int, int]]:
+    side = min(image.shape[:2])
+    margin = max(2, round(GAP * side))
+
+    def ink_in(box: tuple[int, int, int, int]) -> np.ndarray:
+        x0, y0, x1, y1 = box
+        # a line that runs on past the stamp belongs to the form, and is no part of a border
+        return _without_rulings(coloured_ink(image, paper, colour, np.s_[y0:y1, x0:x1]), round(0.95 * (x1 - x0)),
+                                round(0.95 * (y1 - y0)))
+
+    def is_stamp(outline: np.ndarray, least: float) -> bool:
+        short, long = sorted(cv2.minAreaRect(outline.astype(np.float32))[1])
+        if short < SMALLEST * side or long > MAX_ELONGATION * short or long > MAX_SIDE * side:
+            return False
+        box, area = _around(outline, image, margin)
+        stamped = ink_in(box) & area
+        if not stamped.any() or (colour.closed and stamped.sum() > RING * area.sum()):
+            return False
+        part = image[box[1]:box[3], box[0]:box[2], colour.channel]
+        border, inside = _framed(stamped, area, short)
+        return (border >= least and inside >= MIN_INSIDE
+                and _on_paper(part, area, float(np.median(part[stamped > 0])), margin))
+
+    found: list[tuple[int, int, int, int]] = []
+    for rulings in (True, False):
+        # two stamps that touch, or a stamp and the edges of dark writing, make one patch. It falls apart into stamps with
+        # nothing much left over, which a name written in this colour does not
+        pieces = [outline for outline in outlines(image, paper, colour, False, rulings, GAP / 4)
+                  if is_stamp(outline, WHOLE)]
+        for patch in outlines(image, paper, colour, False, rulings):
+            box, area = _around(patch, image, margin)
+            inside = [piece for piece in pieces if cv2.pointPolygonTest(
+                patch.astype(np.float32), [float(at) for at in piece.mean(0)], False) >= 0]
+            taken = [patch] if is_stamp(patch, MIN_BORDER) else []
+            if len(inside) > len(taken):
+                ink = ink_in(box) & area
+                if np.count_nonzero(ink[_filled(ink.shape, [piece - box[:2] for piece in inside])]) >= MIN_TAKEN * ink.sum():
+                    taken = inside
+            for outline in taken:
+                low, high = np.floor(outline.min(0)).astype(int), np.ceil(outline.max(0)).astype(int)
+                found.append((max(0, int(low[0])), max(0, int(low[1])),
+                              min(image.shape[1], int(high[0])), min(image.shape[0], int(high[1]))))
+    # most stamps are found more than once, and a frame holds what is in it
+    kept: list[tuple[int, int, int, int]] = []
+    for box in sorted(found, key=lambda box: (box[0] - box[2]) * (box[3] - box[1])):
+        if all(shared(box, other) < MOST * (box[2] - box[0]) * (box[3] - box[1]) for other in kept):
+            kept.append(box)
+    return kept
+
+
+def shared(box: Sequence[float], other: Sequence[float]) -> float:
+    """The area two boxes have in common."""
+    return (max(0.0, min(box[2], other[2]) - max(box[0], other[0]))
+            * max(0.0, min(box[3], other[3]) - max(box[1], other[1])))
+
+
+def _framed(ink: np.ndarray, area: np.ndarray, short: float) -> tuple[float, float]:
+    """(share of the outline with ink along it, share of what is within the border that is ink)"""
+    reach = 2 * max(1, round(BORDER * short)) + 1
+    contour = cv2.findContours(area, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0][0].reshape(-1, 2).astype(np.intp)
+    near = cv2.dilate(ink, np.ones((reach, reach), np.uint8))
+    deep = 2 * max(1, round(WITHIN * short)) + 1
+    within = cv2.erode(area, np.ones((deep, deep), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=(0,))
+    return (float(near[contour[:, 1], contour[:, 0]].mean()),
+            float(np.count_nonzero(ink & within)) / max(1, int(np.count_nonzero(within))))
+
+
 def over_writing(image: np.ndarray, paper: np.ndarray, colour: Colour = RED) -> list[Stamp]:
     """The stamps of one colour on an RGB page that lie over dark writing."""
-    height, width = image.shape[:2]
-    margin = max(2, round(GAP * min(height, width)))
+    margin = max(2, round(GAP * min(image.shape[:2])))
     stamps = []
     for outline in outlines(image, paper, colour):
-        x0, y0 = (max(0, int(v) - margin) for v in outline.min(0))
-        x1, y1 = (min(limit, int(v) + margin + 1) for v, limit in zip(outline.max(0), (width, height)))
+        (x0, y0, x1, y1), area = _around(outline, image, margin)
         part = image[y0:y1, x0:x1, colour.channel]
-        area = np.zeros(part.shape[:2], np.uint8)
-        cv2.fillConvexPoly(area, np.round(outline - (x0, y0)).astype(np.int32), 1)
         stamped = (coloured_ink(image, paper, colour, np.s_[y0:y1, x0:x1]) & area) > 0
         if not stamped.any() or (colour.closed and stamped.sum() > RING * area.sum()):
             continue
@@ -204,13 +322,11 @@ def over_writing(image: np.ndarray, paper: np.ndarray, colour: Colour = RED) -> 
             showing = (area > 0) & (part > 0.9 * ink)
             paper_gray = float(np.median(gray[showing])) if showing.any() else 255.0
             dark |= (area > 0) & (gray < UNDER * paper_gray) & (spread < NEUTRAL)
-        dark = _without_rulings(dark.astype(np.uint8), max(8, max(dark.shape) // 2)) & area
+        dark = cv2.bitwise_and(_without_rulings(dark.astype(np.uint8), max(8, max(dark.shape) // 2)), area)
         # the edges of dark brown writing pass for red ink; the ink of a stamp is also found away from the writing
         apart = stamped & (cv2.dilate(dark, np.ones((9, 9), np.uint8)) == 0)
-        # a stamp is on paper; a flower, a hand or a face in a photograph has something darker around it
-        around = part[(cv2.dilate(area, np.ones((2 * (margin // 2) + 1,) * 2, np.uint8)) > 0) & (area == 0)]
-        on_paper = np.count_nonzero(around > 0.9 * ink) >= MIN_PAPER * around.size
-        if on_paper and dark.sum() >= MIN_DARK * area.sum() and apart.sum() >= MIN_APART * area.sum():
+        if (_on_paper(part, area, ink, margin) and dark.sum() >= MIN_DARK * area.sum()
+                and apart.sum() >= MIN_APART * area.sum()):
             stamps.append(Stamp((x0, y0, x1, y1), area > 0, dark > 0, ink, colour))
     return stamps
 

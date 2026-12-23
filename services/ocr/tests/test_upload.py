@@ -80,6 +80,29 @@ class Upload(Served):
         self.assertEqual((out["source"]["media_type"], out["pages"][0]["text"]), ("image/png", "144x72"))
         self.assertEqual(rendered, [])  # an image is not written to disk
 
+    async def test_places_to_be_stamped(self):
+        asked = []
+
+        async def submit(pool, function, payload, request, batch=False):
+            source, result, task, fields = payload
+            asked.append((task, list(fields)))
+            return {**result, "regions": [], "fields": [], "stamps": [], "stamp_places": []}
+
+        uri = "data:image/png;base64," + base64.b64encode(file_of("PNG")).decode()
+        gateway = {"document": {"type": "image_url", "image_url": uri}, "stamp_fields": ["公司章", "主管"]}
+        with mock.patch.object(worker, "submit", submit):
+            for body in (multipart(file_of("PNG"), stamp_fields="公司章, 主管"),
+                         (json.dumps(gateway).encode(), "application/json")):
+                out = await post(*body)
+                self.assertEqual([(found["field"], found["status"]) for found in out["stamp_checks"]],
+                                 [("公司章", "unknown"), ("主管", "unknown")])
+        self.assertEqual(asked, [("markdown", ["公司章", "主管"])] * 2)
+        for more, status in (({"task": "text"}, 400), ({"model": "sikadeer-ocr"}, 400), ({"stamp_fields": [" ："]}, 422),
+                             ({"stamp_fields": ["章"] * (worker.MAX_STAMP_FIELDS + 1)}, 422)):
+            with self.subTest(more), self.assertRaises(HTTPException) as raised:
+                await post(json.dumps({**gateway, **more}).encode(), "application/json")
+            self.assertEqual(raised.exception.status_code, status)
+
     async def test_every_page_of_a_pdf_at_the_resolution_asked_for(self):
         out = await post(*multipart(file_of("PDF", 2), dpi="144"))
         self.assertEqual(out["source"]["page_count"], 2)

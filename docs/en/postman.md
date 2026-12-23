@@ -67,6 +67,14 @@ Then look in three places:
 
 How to write the schema, and its limits: [Fields of a form](api.md#fields-of-a-form).
 
+## Check for missing stamps
+
+1. In folder 1, open 上傳表單，檢查漏蓋章 (upload a form, missing stamps) and pick the file.
+2. In `extra_body`, change the names in `stamp_fields` to the labels on your form.
+3. Click **Send**. The **Visualize** tab lists each place as stamped, missing or not certain; for programs the same is in `stamp_checks`.
+
+Red and blue stamps count, black ones do not: [rules and limits](api.md#missing-stamps).
+
 ## The other requests
 
 | Folder | Use | Note |

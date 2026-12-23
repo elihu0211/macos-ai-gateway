@@ -89,7 +89,7 @@ def ocr_spec(worker) -> dict:
             **text, "description": "The text of its lines, or the HTML of a table"}})}}, "index", "markdown")
     schemas = {
         "Source": request["$defs"]["Source"],
-        "ExtraBody": thing({name: fields[name] for name in ("task", "dpi", "banned_chars", "char_boxes")},
+        "ExtraBody": thing({name: fields[name] for name in ("task", "dpi", "banned_chars", "char_boxes", "stamp_fields")},
                            description="What Mistral's API has no field for. At the top level the gateway drops it"),
         "OcrRequest": thing({"model": model, "document": {"$ref": "#/components/schemas/Source"}, **shared},
                             "model", "document"),

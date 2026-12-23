@@ -60,6 +60,7 @@ Options inside `extra_body`:
 | `task` | `markdown`, `text`, `json`, `kv` | `markdown` if omitted; `apple-vision` has only `text` and uses it. Which engine supports what: [below](#request) |
 | `dpi` | 72 to 300, default 200 | Resolution PDF pages are rendered at |
 | `banned_chars`, `char_boxes` | | As in [Chat Completions](#request) |
+| `stamp_fields` | A list of 1 to 50 labels | Checks whether these places carry a red or blue stamp, see [Missing stamps](#missing-stamps) |
 
 > [!IMPORTANT]
 > The gateway silently drops these options at the top level of the request: no error, and no effect. Always put them inside `extra_body`.
@@ -161,6 +162,42 @@ Fields a person should look at are in `warnings`, where `field` is the path of t
 | `annotation_repeated` | Without properties: a label came up again; every value is in `pages[].fields` |
 
 Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 or under a stamp gets that warning, and any other misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
+
+### Missing stamps
+
+Name the places that should be stamped in `stamp_fields`, by their labels as printed on the form. It works with `pp-ocr` and `hybrid-ocr` and the tasks `markdown` (the default here) and `json`; anything else gets 400.
+
+```bash
+curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=pp-ocr -F file=@samples/form.png -F 'extra_body={"stamp_fields": ["姓名", "收受單位確認章"]}' | jq '{stamps, stamp_checks}'
+```
+
+An answer for a form with a stamp in the first place and none in the second:
+
+```json
+{
+  "stamps": [{"id": "p1-s1", "page": 1, "bbox": [354, 419, 505, 572], "color": "red", "confidence": null}],
+  "stamp_checks": [
+    {"field": "姓名", "status": "stamped", "page": 1, "label": "姓名", "bbox": [43, 458, 1058, 535], "stamp_ids": ["p1-s1"], "review": false},
+    {"field": "收受單位確認章", "status": "missing", "page": 1, "label": "收受單位確認章", "bbox": [4, 305, 267, 342], "stamp_ids": [], "review": true}
+  ]
+}
+```
+
+| `status` | Meaning | `review` |
+| :--- | :--- | :--- |
+| `stamped` | A red or blue stamp stands in this place; its `color` is in `stamps` | `false` |
+| `missing` | The label is on the page, and no red or blue stamp was found in its place | `true` |
+| `unknown` | The label was not found (`page` is `null`), or it is not clear which of two places a stamp belongs to | `true` |
+
+| Rule | Content |
+| :--- | :--- |
+| Where the place is | In a table the cell of the label and the one beside it, or below it where the labels stand on top; elsewhere what follows the label on its row, or lies right below it |
+| How a label is found | As for [form fields](#fields-of-a-form); `label` is the text that was found. A sentence that only mentions the place does not count |
+| The same label in several places | One entry for all of them: `stamped` only when each has a stamp |
+| What counts as a stamp | Red or blue ink with a border most of the way round and something of the same colour within; in red also solid ink. By colour and shape, with no model, so `confidence` is `null` |
+| Sheets on top of one another, sticky notes | A stamp counts only for a place on the same sheet; stamps on sticky notes are left out |
+
+It answers whether there is a stamp, **not whose it is or whether it is genuine**. Black stamps, solid blue ones, stamps without a border and greyscale scans come out as `missing`; a printed red or blue frame with text of the same colour in it, or very large print in these colours, can pass for a stamp. Two stamps that overlap are often not found. [What was measured](ocr-evaluation.md#missing-stamps).
 
 ### With Mistral's SDK
 

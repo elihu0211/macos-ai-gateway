@@ -20,6 +20,7 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
@@ -70,6 +71,8 @@ def cost(pool, workers, cores):
     """Less than COST where the settings ask for more processes than that lets work at the same time."""
     return max(1, min(COST[pool], cores // workers))
 
+
+MAX_STAMP_FIELDS, MAX_STAMP_LABEL = 50, 100  # each one is compared with every line and cell of a page
 
 # processes per pool, and jobs that may wait for each
 WORKERS = {
@@ -302,6 +305,11 @@ class OcrRequest(BaseModel):
         'The fields wanted, as `{"type": "json_schema", "json_schema": {"name": ..., "schema": {...}}}`. A property is '
         "found by its label on the page: its name, `title` or `description`. The answer is in `document_annotation`"))
 
+    stamp_fields: list[Annotated[str, Field(min_length=1, max_length=MAX_STAMP_LABEL, pattern=r"[^\s:：*/()（）]")]] = Field(
+        default=[], max_length=MAX_STAMP_FIELDS, description=(
+            "Labels of the places that should carry a red or blue stamp, as printed on the form. The answer is in "
+            "`stamp_checks`, and the stamps found are in `stamps`; pp-ocr and hybrid-ocr with markdown or json"))
+
     def annotation(self) -> Annotation | None:
         if not self.document_annotation_format or self.document_annotation_format == {"type": "text"}:
             return None
@@ -323,7 +331,7 @@ class OcrRequest(BaseModel):
 
     def chat(self) -> ChatRequest:
         model = self.model.removeprefix("openai/")
-        usual = "markdown" if self.document and model != "apple-vision" else "text"
+        usual = "markdown" if (self.document or self.stamp_fields) and model != "apple-vision" else "text"
         if usual == "markdown" and self.document_annotation_format and not structured(model, usual):
             usual = "kv"  # the only task of the full model that finds fields
         return ChatRequest(model=self.model, task=self.task or usual, banned_chars=self.banned_chars,
@@ -368,7 +376,7 @@ async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
         # not written to disk, like an image of the chat endpoint
         numbers = select_pages(wanted, 1)
         source = f"data:{kind};base64," + base64.b64encode(data).decode("ascii")
-        return [await read_one(chat, source, request)], numbers, 1
+        return [await read_one(chat, source, request, body.stamp_fields)], numbers, 1
     # pages are rendered by the workers, from a file only this user can read, gone when the request ends
     with tempfile.NamedTemporaryFile(suffix=".upload") as file:
         await asyncio.to_thread(file.write, data)
@@ -378,7 +386,8 @@ async def ocr_pages(body: OcrRequest, chat: ChatRequest, data: bytes, kind: str,
         if len(numbers) > settings.ocr_sync_max_pages:
             raise HTTPException(413, f"{len(numbers)} pages; this endpoint reads up to {settings.ocr_sync_max_pages}, "
                                      "choose some with `pages` or send the file to /v1/documents")
-        results = [await read_one(chat, PageRef(file.name, kind, number, body.dpi), request) for number in numbers]
+        results = [await read_one(chat, PageRef(file.name, kind, number, body.dpi), request, body.stamp_fields)
+                   for number in numbers]
         return results, numbers, count
 
 
@@ -498,7 +507,7 @@ async def ocr_document(request: Request):
     A request with `document` also gets the fields of Mistral's OCR API."""
     async with bodies.admit(request) as place:
         if upload.is_multipart(request.headers):
-            fields, data = await upload.read_form(request.scope, await read_body(request, place))
+            fields, data = await upload.read_form(request.scope, await read_body(request, place), ("stamp_fields",))
             try:
                 body = OcrRequest.model_validate(fields)
             except ValidationError as error:
@@ -513,9 +522,11 @@ async def ocr_document(request: Request):
         if annotation and chat.task != "kv" and not structured(model_of(chat), chat.task):
             raise HTTPException(400, f"{chat.model} finds no fields with task {chat.task}; use pp-ocr or hybrid-ocr "
                                      "with markdown or json, or hybrid-ocr or sikadeer-ocr with kv")
+        if body.stamp_fields and not structured(model_of(chat), chat.task):
+            raise HTTPException(400, "stamp_fields works with pp-ocr and hybrid-ocr on the markdown and json tasks")
         ignored = mistral.without_effect(body.model_extra or {}) if body.document else []
         results, numbers, count = await ocr_pages(body, chat, data, kind, request)
-        out = await asyncio.to_thread(document.ocr, results, kind, data, chat.task, numbers, count)
+        out = await asyncio.to_thread(document.ocr, results, kind, data, chat.task, numbers, count, body.stamp_fields)
         if not body.document:
             return out
         return await asyncio.to_thread(mistral.answer, out, body.dpi, len(data), ignored, annotation)
@@ -528,7 +539,7 @@ def model_of(body: ChatRequest) -> str:
     return name
 
 
-async def read_one(body: ChatRequest, source, request: Request) -> dict:
+async def read_one(body: ChatRequest, source, request: Request, stamp_fields: Sequence[str] = ()) -> dict:
     """One page, given as a data URI or a PageRef, read with the engine and task the caller asked for."""
     name = model_of(body)
     started = time.perf_counter()
@@ -551,7 +562,7 @@ async def read_one(body: ChatRequest, source, request: Request) -> dict:
     else:
         (width, height), result = await run_hybrid(source, options, request)
     if layout:  # the request already holds its place in a lane
-        result = await submit("fast", jobs.describe, (source, result, body.task), request)
+        result = await submit("fast", jobs.describe, (source, result, body.task, stamp_fields), request)
     result.update(engine=name, width=width, height=height, seconds=round(time.perf_counter() - started, 3))
     return result
 

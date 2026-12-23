@@ -3,7 +3,7 @@ no row, table or field of the paper under it.
 
 Found by colour and shape alone, with no model. Coloured paper is no note, for it is the whole page; nor is a table
 header with a coloured ground, which has rulings around it or several cells in it; nor a stroke of a marker pen, which
-is as high as one line of print. A printed highlight, a tinted button and a photograph are no note either: the patch
+is as high as one line of print; nor a pale seal of solid ink, whose characters are bare paper. A printed highlight, a tinted button and a photograph are no note either: the patch
 of a note is its own light colour almost throughout, and that colour stays clear even where it is palest.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ PAPER = 0.8  # share of the patch that is the note's own light colour
 EVEN = 30  # of 255: saturation at the 20th percentile; print, a pale wash and a photograph fall below
 VIVID = 110  # of 255: median saturation; a printed bar is stronger than the paper of a note
 INK = 0.08  # share of the patch that is dark: a QR code, not the writing on a note
+CARVED = 0.05  # share of the inside that is as light as the rest with less than half its colour: characters cut out of a seal
 RULED = 0.5  # share of a side with a dark ruling along it: the ground of a cell
 DARK = 110  # of 255: a ruling or writing
 CELLS = 3  # its writing falls apart into this many pieces side by side: a header
@@ -91,11 +92,17 @@ def find(image: np.ndarray) -> list[np.ndarray]:
 
 
 def _paper(image: np.ndarray, polygon: np.ndarray) -> bool:
-    """Whether the patch is one light colour, not a highlight with gaps, a pale button or a photograph."""
+    """Whether the patch is one light colour, not a highlight with gaps, a pale button, a seal or a photograph."""
     mask = np.zeros(image.shape[:2], np.uint8)
     cv2.fillConvexPoly(mask, np.round(polygon).astype(np.int32), 1)
-    pixels = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)[mask > 0]
+    hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
+    pixels = hsv[mask > 0]
     if not len(pixels):
+        return False
+    rim = 2 * round(0.06 * float(min(np.linalg.norm(polygon[0] - polygon[1]), np.linalg.norm(polygon[1] - polygon[2])))) + 1
+    inside = hsv[cv2.erode(mask, np.ones((rim, rim), np.uint8)) > 0].astype(np.int16)
+    _, colour, light = np.median(inside, axis=0) if len(inside) else (0, 0, 0)
+    if np.count_nonzero((inside[:, 1] < 0.5 * colour) & (inside[:, 2] >= light - 5)) > CARVED * len(inside):
         return False
     coloured = (pixels[:, 1] >= MIN_SATURATION) & (pixels[:, 2] >= MIN_VALUE)
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)[mask > 0]

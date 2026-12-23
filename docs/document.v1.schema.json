@@ -521,6 +521,124 @@
      }
     }
    }
+  },
+  "stamps": {
+   "description": "Only when the request has stamp_fields",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "page",
+     "bbox",
+     "color",
+     "confidence"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "page": {
+      "type": "integer"
+     },
+     "bbox": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4
+     },
+     "color": {
+      "enum": [
+       "red",
+       "blue"
+      ]
+     },
+     "confidence": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "stamp_checks": {
+   "description": "Only when the request has stamp_fields: one entry a field",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "field",
+     "status",
+     "page",
+     "label",
+     "bbox",
+     "stamp_ids",
+     "review"
+    ],
+    "properties": {
+     "field": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "stamped",
+       "missing",
+       "unknown"
+      ]
+     },
+     "page": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "bbox": {
+      "anyOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "stamp_ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "review": {
+      "type": "boolean"
+     }
+    }
+   }
   }
  }
 }

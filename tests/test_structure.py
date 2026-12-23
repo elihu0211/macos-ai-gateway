@@ -12,6 +12,7 @@ from pipeline import orientation  # noqa: E402
 from pipeline.preprocessor import quarter_turn  # noqa: E402
 from pipeline.structure import Cell, Region, Structure, decode_table, fill, move, ruled_cells, table_html  # noqa: E402
 from pipeline.structure import table_tokens  # noqa: E402
+from test_stamps import BLUE, RED, stamp  # noqa: E402
 
 
 def line(text, x0, y0, x1, y1, **more):
@@ -31,6 +32,17 @@ class RuledTables(unittest.TestCase):
     def test_merged_cells_get_their_spans(self):
         cells = ruled_cells(ruled([[20, 100, 320], [20, 100, 200, 250, 320]]), 18)
         self.assertEqual([(c.row, c.colspan) for c in cells], [(0, 1), (0, 3), (1, 1), (1, 1), (1, 1), (1, 1)])
+
+    def test_the_frame_of_a_stamp_is_not_a_cell(self):
+        table = np.full((240, 640, 3), 255, np.uint8)
+        for left, right in ((20, 200), (200, 620)):
+            for top in (20, 120):
+                cv2.rectangle(table, (left, top), (right, top + 100), (0, 0, 0), 2)
+        whole = ruled_cells(table, 18)
+        stamped = table.copy()
+        cv2.rectangle(stamped, (400, 30), (480, 110), (200, 40, 50), 4)
+        self.assertGreater(len(ruled_cells(stamped, 18)), len(whole))
+        self.assertEqual(ruled_cells(stamped, 18, [(398, 28, 482, 112)]), whole)
 
     def test_a_page_without_rulings_is_left_to_the_model(self):
         image = np.full((200, 340, 3), 255, np.uint8)
@@ -130,6 +142,25 @@ class Page(unittest.TestCase):
         self.assertEqual([(field["key"], field["value"], field["sheet"]) for field in page["fields"]],
                          [("姓名", "甲", 1), ("編號", "乙", 2)])
         self.assertEqual((int(seen[0].min()), seen[1].shape[:2]), (250, (100, 100)))
+
+    def test_a_stamp_counts_for_a_place_on_the_same_sheet(self):
+        structure = Structure.__new__(Structure)
+        setattr(structure, "layout", lambda image: [])
+        corners = lambda x0, y0, x1, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]  # noqa: E731
+        image = np.full((1000, 800, 3), 250, np.uint8)
+        image[700:880, 500:780] = (235, 170, 190)  # a pink note
+        for centre, ink in (((640, 200), RED), ((300, 800), BLUE), ((640, 790), RED)):
+            image = stamp(image, centre, ink)
+        result = {"rotation": 0, "sheets": [{"sheet": 2, "polygon": corners(500, 60, 790, 400)}],
+                  "notes": [{"note": 1, "polygon": corners(500, 700, 780, 880)}],
+                  "lines": [line("公司章：", 380, 185, 480, 215, sheet=1), line("主管：", 100, 785, 180, 815, sheet=1),
+                            line("出納：", 380, 640, 460, 670, sheet=1), line("店章：", 510, 90, 590, 115, sheet=2)]}
+        page = structure.describe(image, result, ["公司章", "主管", "出納", "店章"])
+        self.assertEqual([found["color"] for found in page["stamps"]], ["red", "blue"])
+        self.assertEqual({place["field"]: (place["status"], place["stamps"], place["bbox"]) for place in page["stamp_places"]},
+                         {"公司章": ("missing", [], [380, 185, 480, 215]), "主管": ("stamped", [1], [100, 785, 180, 815]),
+                          "出納": ("missing", [], [380, 640, 460, 670]), "店章": ("stamped", [0], [510, 90, 590, 115])})
+        self.assertNotIn("stamps", structure.describe(image, result))
 
     def test_amounts_that_contradict_one_another_are_for_a_person(self):
         structure = Structure.__new__(Structure)

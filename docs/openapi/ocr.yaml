@@ -168,6 +168,18 @@ components:
           description: Add lines[].chars, a polygon a character; pp-ocr and hybrid-ocr only
           title: Char Boxes
           type: boolean
+        stamp_fields:
+          default: []
+          description: Labels of the places that should carry a red or blue stamp, as printed on the form. The answer
+            is in `stamp_checks`, and the stamps found are in `stamps`; pp-ocr and hybrid-ocr with markdown or json
+          items:
+            maxLength: 100
+            minLength: 1
+            pattern: '[^\s:：*/()（）]'
+            type: string
+          maxItems: 50
+          title: Stamp Fields
+          type: array
       description: What Mistral's API has no field for. At the top level the gateway drops it
     OcrRequest:
       type: object
@@ -589,6 +601,79 @@ components:
                 type: array
                 items:
                   type: string
+        stamps:
+          description: Only when the request has stamp_fields
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - page
+            - bbox
+            - color
+            - confidence
+            properties:
+              id:
+                type: string
+              page:
+                type: integer
+              bbox:
+                type: array
+                items:
+                  type: number
+                minItems: 4
+                maxItems: 4
+              color:
+                enum:
+                - red
+                - blue
+              confidence:
+                anyOf:
+                - type: number
+                - type: 'null'
+        stamp_checks:
+          description: 'Only when the request has stamp_fields: one entry a field'
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - status
+            - page
+            - label
+            - bbox
+            - stamp_ids
+            - review
+            properties:
+              field:
+                type: string
+              status:
+                enum:
+                - stamped
+                - missing
+                - unknown
+              page:
+                anyOf:
+                - type: integer
+                - type: 'null'
+              label:
+                anyOf:
+                - type: string
+                - type: 'null'
+              bbox:
+                anyOf:
+                - type: array
+                  items:
+                    type: number
+                  minItems: 4
+                  maxItems: 4
+                - type: 'null'
+              stamp_ids:
+                type: array
+                items:
+                  type: string
+              review:
+                type: boolean
     OcrAnswer:
       allOf:
       - $ref: '#/components/schemas/DocumentV1'

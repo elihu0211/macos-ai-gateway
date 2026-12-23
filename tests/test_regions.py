@@ -123,10 +123,15 @@ class Notes(unittest.TestCase):
             for x in range(210, 410, 16):
                 if (x + y) // 16 % 2 == 0:
                     cv2.rectangle(code, (x, y), (x + 10, y + 10), (40, 70, 120), -1)
+        seal = blank()
+        cv2.rectangle(seal, (200, 400), (320, 520), (240, 190, 195), -1)
+        for x in (225, 270):
+            write(seal, x, 425, x + 30, 30, (254, 254, 254))
+            write(seal, x, 470, x + 30, 30, (254, 254, 254))
         for name, page in (("a header with rulings", header), ("a header without", open_header), ("a marker pen", marker),
                            ("coloured paper", np.full((1400, 1000, 3), MINT, np.uint8)), ("something round", photo),
                            ("plain text", text_page()), ("a printed highlight", highlight), ("a photograph", picture),
-                           ("a printed bar", bar), ("a QR code", code)):
+                           ("a printed bar", bar), ("a QR code", code), ("a pale solid seal", seal)):
             with self.subTest(name):
                 self.assertEqual(notes.find(page), [])
 

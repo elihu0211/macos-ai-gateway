@@ -20,7 +20,7 @@ _NUMBERED = re.compile(r"\d{2}")  # labels are words: a date, an amount or a tel
 
 class Place(NamedTuple):
     """A table cell: where it is, the rows it covers and the lines in it."""
-    bbox: tuple[float, float, float, float]
+    bbox: Sequence[float]
     row: int
     rowspan: int
     lines: Sequence[dict[str, Any]]
@@ -59,6 +59,11 @@ def _split(text: str) -> list[tuple[str, str]]:
             parts.append(part)
     found = [match for match in map(_LABELLED.match, parts) if match]
     return [(match[1], match[2].strip()) for match in found if _is_label(match[1])]
+
+
+def labels_in(text: str) -> list[str]:
+    """The labels of a line that carries its own: "label: value"."""
+    return [label for label, _ in _split(text)]
 
 
 def of_table(cells: Sequence[Place]) -> list[dict[str, Any]]:

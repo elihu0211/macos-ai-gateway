@@ -60,6 +60,7 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 | `task` | `markdown`、`text`、`json`、`kv` | 不給是 `markdown`；`apple-vision` 只有 `text`，不給也是它。各引擎支援哪些見[下面](#請求) |
 | `dpi` | 72 到 300，預設 200 | PDF 渲染成影像的解析度 |
 | `banned_chars`、`char_boxes` | | 和 [Chat Completions](#請求) 相同 |
+| `stamp_fields` | 1 至 50 個標籤的陣列 | 檢查這些欄位有沒有蓋紅章或藍章，見[檢查漏蓋章](#檢查漏蓋章) |
 
 > [!IMPORTANT]
 > 這些選項放在最外層會被閘道直接丟掉，不報錯也不會生效。一定要放進 `extra_body`。
@@ -161,6 +162,42 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 | `annotation_repeated` | 沒列屬性時，同一標籤又出現一次；全部的值在 `pages[].fields` |
 
 用 `hybrid-ocr`：兩個辨識器互相核對，不一致就有 `annotation_review`。`pp-ocr` 較快但只讀一次，只有信心值低於 0.5 或被印章壓到的欄位會有提示，其他讀錯而信心值高的不會。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
+
+### 檢查漏蓋章
+
+把該蓋章的欄位寫進 `stamp_fields`，用表單上印的標籤。適用 `pp-ocr` 與 `hybrid-ocr` 的 `markdown`（這裡的預設）與 `json`，其他組合回 400。
+
+```bash
+curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=pp-ocr -F file=@samples/form.png -F 'extra_body={"stamp_fields": ["姓名", "收受單位確認章"]}' | jq '{stamps, stamp_checks}'
+```
+
+第一欄有章、第二欄沒有章的表單，回應像這樣：
+
+```json
+{
+  "stamps": [{"id": "p1-s1", "page": 1, "bbox": [354, 419, 505, 572], "color": "red", "confidence": null}],
+  "stamp_checks": [
+    {"field": "姓名", "status": "stamped", "page": 1, "label": "姓名", "bbox": [43, 458, 1058, 535], "stamp_ids": ["p1-s1"], "review": false},
+    {"field": "收受單位確認章", "status": "missing", "page": 1, "label": "收受單位確認章", "bbox": [4, 305, 267, 342], "stamp_ids": [], "review": true}
+  ]
+}
+```
+
+| `status` | 意思 | `review` |
+| :--- | :--- | :--- |
+| `stamped` | 這一欄有紅章或藍章，顏色在 `stamps` 的 `color` | `false` |
+| `missing` | 頁面上有這個標籤，欄內沒有找到紅章或藍章 | `true` |
+| `unknown` | 找不到這個標籤（`page` 是 `null`），或分不清章屬於哪一欄 | `true` |
+
+| 規則 | 內容 |
+| :--- | :--- |
+| 欄位的範圍 | 表格裡是標籤那格與右邊那格，標籤在上方時是下面那格；表格外是同一行標籤之後，或緊接在標籤下方 |
+| 怎麼找標籤 | 和[表單欄位](#取回表單欄位)相同，`label` 是實際找到的文字。只是在句子裡提到的不算 |
+| 同一標籤出現多處 | 合成一筆，每一處都有章才是 `stamped` |
+| 怎樣算章 | 紅色或藍色、外框大致完整，裡面還有同色的內容；紅色的整塊實心也算。只看顏色與形狀，不用模型，所以 `confidence` 是 `null` |
+| 疊放的單據與便利貼 | 章只算給同一張單據上的欄位；便利貼上的章不算 |
+
+它只回答有沒有章，**不判斷是誰的章，也不驗真偽**。黑章、整塊實心的藍章、沒有外框的章與灰階掃描都會回 `missing`；印刷的紅框或藍框裡有同色的字，或很大的紅字、藍字，可能被當成章；兩個章互相重疊時常找不到。[實測結果](ocr-evaluation.md#檢查漏蓋章)。
 
 ### 用 Mistral 的 SDK
 

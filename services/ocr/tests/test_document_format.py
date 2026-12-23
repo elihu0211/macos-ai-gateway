@@ -52,6 +52,26 @@ JOB = {"id": "doc_1", "status": "failed", "model": "pp-ocr", "task": "text", "me
 
 
 class Format(unittest.TestCase):
+    def test_places_to_be_stamped(self):
+        def page(*places, stamps=1):
+            return {**READ, "stamps": [{"bbox": [0, 0, 9, 9], "color": color} for color in ("red", "blue")[:stamps]], "stamp_places": [
+                {"field": field, "way": way, "label": "章", "status": status, "stamps": at, "bbox": [0, 0, 20, 9]}
+                for field, way, status, at in places]}
+
+        out = document.ocr([page(("甲", 0, "stamped", [0]), ("乙", 0, "stamped", [0]), ("丙", 1, "missing", [])),
+                            page(("乙", 0, "missing", []), ("丙", 0, "stamped", [1]), stamps=2)],
+                           "image/tiff", b"x", "markdown", [2, 5], 9, ["甲", "乙", "丙", "丁", "甲"])
+        check(out, SCHEMA)
+        self.assertEqual([(stamp["id"], stamp["color"]) for stamp in out["stamps"]],
+                         [("p2-s1", "red"), ("p5-s1", "red"), ("p5-s2", "blue")])
+        self.assertEqual([(found["field"], found["status"], found["page"], found["stamp_ids"], found["review"])
+                          for found in out["stamp_checks"]],
+                         [("甲", "stamped", 2, ["p2-s1"], False),
+                          ("乙", "missing", 5, [], True),  # one of its two places has none
+                          ("丙", "stamped", 5, ["p5-s2"], False),  # the label that fits better
+                          ("丁", "unknown", None, [], True)])
+        self.assertNotIn("stamps", document.ocr([READ], "image/png", b"x", "text"))
+
     def test_an_ocr_reading_fits_the_schema(self):
         out = document.ocr([READ], "image/png", b"x", "text")
         check(out, SCHEMA)
