@@ -51,7 +51,7 @@ flowchart TB
   style read fill:transparent,stroke:#f59e0b,stroke-width:1.5px
 ```
 
-Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration and no review marks. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
+Two readers that generate no text read every line; the language model sees only disputed Chinese lines and whole-page field extraction. `pp-ocr` reads once with PP-OCRv6: no arbitration, and only lines under a red stamp are marked for review. Modules and arbitration rules are in the [dual-read architecture](../../services/ocr/docs/ARCHITECTURE.md) (Chinese).
 
 ## Components
 

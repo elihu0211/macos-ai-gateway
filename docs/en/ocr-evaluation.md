@@ -88,6 +88,25 @@ The price is 2 to 4 percentage points more lines to review.
 - The readings come from version `0f26037`, in which Flash could still write Simplified forms.
 - Lines that all three readers got more than half wrong cannot be matched to the truth and are left out.
 
+## Writing under a red stamp
+
+Synthetic registration forms: names in handwriting fonts under randomly placed round approval stamps, date stamps and square seals, with faint and opaque stamps, photos in uneven light, blue pen, pink paper, forms printed in red and stamps over print. The same 79 pages were read before and after [taking stamps off](ocr-models.md#writing-under-a-red-stamp) (M5 Max, 2026-12-23). A cell is right only when its whole text is; "no mark" is a wrong value with no call for a review.
+
+| Field values (cells) | Measure | `pp-ocr` before → after | `hybrid-ocr` before → after |
+| :--- | :--- | ---: | ---: |
+| Under a red stamp (472) | Right | 13 → **444** | 18 → **442** |
+| Under a red stamp (472) | Wrong, no mark | 288 → **2** | 113 → **2** |
+| No stamp, handwriting (220) | Right | 214 → 214 | 213 → 213 |
+| No stamp, print (296) | Right | 296 → 296 | 294 → 294 |
+| Red pen (48) | Right | 48 → 48 | 48 → 48 |
+
+Of the 459 cells `pp-ocr` got wrong before, about a third (147) had the line itself right and the stamp's own characters in the field value; in the others that line was wrong too.
+
+- **Time**: the same page read in turns with and without this step, three times each, took 2.36 s and 2.39 s without a stamp on it, and 2.6 s became 3.6 s with stamps, because the detector runs again (`pp-ocr`, medians, on a machine that was doing other work).
+- **Still wrong**: a line under a stamp that breaks into pieces, printed text beside it that is joined on, look-alike characters (勳 read as 動, 筱 as 後). All of these are marked for review. Of the 2 without a mark, one has a very faint stamp that was not found, so its characters joined the value; in the other the last character of the name lies wholly under the stamp and was not read.
+- **A red table**: on another 16 forms photographed on a red table, 1 of 83 cells under a stamp was right before and 77 after, and the wrong ones are marked. The rules were changed after looking at some of these pages, so this figure is optimistic.
+- **Magazine pages get slightly worse**: in the Traditional Chinese part of MDPBench, 20 of 531 images changed, mostly because a coloured background or title was taken for a stamp, and the wrong characters on these 20 (8,312 characters) went from 5,612 to 5,642 (`pp-ocr`).
+
 ## Tables and page direction (`markdown`)
 
 Eight synthetic pages of a waste disposal plan with 16 ruled tables and 370 cells, each clean, scanned and blurred. "In place" means the cell's text appears in the right row and column.

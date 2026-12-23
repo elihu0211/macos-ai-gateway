@@ -48,6 +48,15 @@ class InTables(unittest.TestCase):
         self.assertEqual(of_table(cells), [{"key": "地址", "value": "臺北市信義區虛構路1號", "confidence": 0.4,
                                             "bbox": [100, 0, 180, 19], "review": True}])
 
+    def test_the_characters_of_a_stamp_are_not_the_value(self):
+        name = line("王小明", 100, 5, 160, 15, stamp="over", review=True)
+        seal = line("覆核", 150, 0, 190, 8, stamp="text")
+        label = Place((0, 0, 100, 20), 0, 1, [line("姓名")])
+        value = (100, 0, 200, 20)
+        self.assertEqual(of_table([label, Place(value, 0, 1, [name, seal])]),
+                         [{"key": "姓名", "value": "王小明", "confidence": None, "bbox": [100, 5, 160, 15], "review": True}])
+        self.assertEqual(read(of_table([label, Place(value, 0, 1, [seal])])), [("姓名", "覆核")])  # nothing else is there
+
     def test_the_same_label_in_two_groups(self):
         cells = [cell("產出", 0, 0, 2), cell("名稱", 1, 0), cell("甲廠", 2, 0), cell("電話", 1, 1), cell("甲", 2, 1),
                  cell("收受", 0, 2, 2), cell("名稱", 1, 2), cell("乙廠", 2, 2), cell("地址", 1, 3), cell("乙", 2, 3)]
@@ -75,6 +84,7 @@ class OnLines(unittest.TestCase):
                          [{"key": "姓名", "value": "王小明", "confidence": None, "bbox": [50, 2, 100, 20], "review": True}])
         for other in (line("遠處", 300, 0, 340, 20), line("電話：1", 50, 0, 100, 20)):
             self.assertEqual(read(of_lines([label, other]))[0], ("姓名", ""))
+        self.assertEqual(read(of_lines([label, line("覆核", 45, 0, 60, 20, stamp="text"), value])), [("姓名", "王小明")])
 
 
 class OnAPage(unittest.TestCase):

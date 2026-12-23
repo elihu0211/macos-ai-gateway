@@ -110,7 +110,8 @@ def _read_page(at: int, result: Mapping[str, Any],
                       "review": disputed or doubtful, "bbox": line["bbox"], "polygon": line.get("polygon"), "writing": None,
                       **({"chars": line["chars"]} if "chars" in line else {})})
         if disputed:
-            review.append({"page": at, "line_id": f"p{at}-l{number}", "reason": "readers_disagree",
+            review.append({"page": at, "line_id": f"p{at}-l{number}",
+                           "reason": "under_stamp" if line.get("stamp") == "over" else "readers_disagree",
                            "alternatives": [{"text": reading["text"], "source": source}
                                             for source, reading in line.get("readings", {}).items()]})
         elif doubtful:

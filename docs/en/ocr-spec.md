@@ -19,7 +19,7 @@ Not done:
 | # | Requirement | How it is met | How it is checked |
 | :--- | :--- | :--- | :--- |
 | O1 | All reading happens on this machine | Inference services listen on `127.0.0.1` and fetch no address; models come from the config file alone and cannot be added in the Admin UI | `store_model_in_db: false` in [`gateway/config.yaml`](../../gateway/config.yaml) and the addresses the services start on |
-| O2 | Uncertain characters are visible | `hybrid-ocr` compares two readers, writes what it cannot settle as `⟦a\|b⟧` and lists it for review | `tests/test_arbiter.py`, [measurements](ocr-evaluation.md) |
+| O2 | Uncertain characters are visible | `hybrid-ocr` compares two readers, writes what it cannot settle as `⟦a\|b⟧` and lists it for review; a line under a red stamp is listed too, also with `pp-ocr` | `tests/test_arbiter.py`, `tests/test_stamps.py`, [measurements](ocr-evaluation.md) |
 | O3 | On the default path no language model rewrites the page | Only disputed lines that are mostly Chinese go to the full model, and only to confirm PP-OCRv6's reading; its own text never enters the result | `tests/test_arbiter.py`, [measurements](ocr-evaluation.md#the-third-reading-only-confirms-pp-ocrv6) |
 | O4 | A result points back to a place on the page | `apple-vision`, `pp-ocr` and `hybrid-ocr` give a box per line; the last two also a polygon and, when asked, a box per character | `tests/test_char_boxes.py` |
 | O5 | A long document does not tie up the caller's connection | The Documents API answers `202` at once and reads page by page in the background | `services/ocr/tests/test_documents_api.py` |

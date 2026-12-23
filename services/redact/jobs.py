@@ -49,7 +49,7 @@ class Result(TypedDict):
     pages: list[PageReport] | None
     dpi: int | None
     ocr_model: str
-    review: int  # lines hybrid-ocr could not settle; mask_review paints them
+    review: int  # lines hybrid-ocr could not settle, and with either engine those under a red stamp
     truncated: bool  # the reading ran too long, so lines may be missing
 
 
@@ -173,7 +173,7 @@ def run_image(job: Job, raw: bytes, media_type: str, client: aigw_client.OcrClie
         width=reading.width, height=reading.height,
         pages=None, dpi=None,
         ocr_model=reading.engine,
-        review=reading.review,  # lines hybrid-ocr could not settle; mask_review paints them
+        review=reading.review,
         truncated=reading.truncated,  # the reading ran too long, so lines may be missing
     )
 
