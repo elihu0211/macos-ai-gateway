@@ -58,7 +58,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120 | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | The same for the full model, whether it runs on the CPU or the GPU |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
-| `OCR_COREML` | `coreml.enabled`, off | `true` runs reader A on the GPU; each `fast` process takes about 2 GB more, so the default number of processes counts 6 GB for each instead of 3; halve `OCR_FAST_WORKERS` if you set it. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
+| `OCR_COREML` | `coreml.enabled`, off | `true` runs the detector and reader A of PP-OCRv6 on the GPU, in [one inference process](architecture.md#inference-the-full-model-on-the-gpu-the-rest-on-the-cpu) that every worker uses. It takes about 9 GB, which the default number of processes leaves room for; lower `OCR_FAST_WORKERS` and `OCR_DUAL_WORKERS` if you set them and the memory is short. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, `pp-ocr` and `hybrid-ocr` (`text`, `markdown`, `json`) write no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used. A file of your own needs only the keys that differ |
@@ -169,7 +169,7 @@ See the [Documents API](documents-api.md).
 | :--- | :--- |
 | `~/macos-ai-gateway/` | Code and configuration (git) |
 | `~/macos-ai-gateway/models/` | Weights, not in version control |
-| `~/macos-ai-gateway/var/` | Files generated at run time, not in version control; with the GPU on, `coreml/` holds the compiled models (about 2.5 GB, safe to delete) |
+| `~/macos-ai-gateway/var/` | Files generated at run time, not in version control; with the GPU on, `coreml/` holds the compiled models (about 1.5 GB, safe to delete) |
 | `~/Library/Application Support/macos-ai-gateway/` | `settings.env`, `backups/`, `documents/` (document jobs, not backed up) |
 | `~/Library/Logs/macos-ai-gateway/` | One log per job; rotated above 20 MB by the backup job |
 | `~/Library/Application Support/macos-ai-gateway/allowed_signers` | Who may sign versions for [automatic updates](operations.md#automatic-updates); you create it |

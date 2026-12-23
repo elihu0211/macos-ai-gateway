@@ -31,7 +31,7 @@ coreml:
   rec_widths: [320, 480, 640, 960, 1280, 1920]   # canvas widths; height = recognizer.a_height. Fewer pad more
   rec_batch: 2                   # lines in one GPU call; 8 took about 3 times the memory of 2 and hardly read faster
   # [height, width] of pages for the detector; the two large ones take about 2.7 GB each. []: it stays on the CPU, which
-  # takes 3.5 GB less and reads about half as many pages a minute
+  # reads less than half as many pages a minute and saves memory only with few fast processes
   det_shapes: [[1024, 1024], [2048, 1536], [1536, 2048]]
 
 preprocess:
