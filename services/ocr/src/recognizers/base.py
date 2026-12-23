@@ -25,6 +25,11 @@ class ReadOptions:
     char_boxes: bool = False  # also report a box for every character of the lines that PP-OCRv6 read
 
 
+def simplified_indices(table: list[str]) -> list[int]:
+    """Classes of a CTC table that write a Simplified form."""
+    return [i for i, entry in enumerate(table) if len(entry) == 1 and is_simplified(entry)]
+
+
 def banned_indices(table: list[str], banned: str) -> list[int]:
     """Classes of a CTC table that write one of the banned characters. A multi-character entry is never banned."""
     wanted = set(banned)

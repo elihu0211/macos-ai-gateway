@@ -134,19 +134,21 @@ def third_opinion(verdict: Verdict, a: str, b: str, third: str) -> Verdict:
     return Verdict(third, marked, REVIEW, verdict.confidence, verdict.agreement, differences)
 
 
-def apply_third_readings(result: dict, readings: list[str], banned: str = "") -> dict:
+def apply_third_readings(result: dict, readings: list[str], banned: str = "", traditional_only: bool = False) -> dict:
     """Fold the third reader's texts into the lines of for_decoder(), in the order first_pass() gave their crops.
 
-    banned: characters the caller does not want. The decoder generates text and cannot be held to a list, so a
-    reading that holds one counts for nothing and the line stays as the two CTC readers left it."""
+    banned: characters the caller does not want; traditional_only: nor any Simplified form. The decoder generates
+    text and cannot be held to a list, so a reading that holds one counts for nothing and the line stays as the two
+    CTC readers left it."""
     disputed = [line for line in result["lines"] if for_decoder(line)]
     for line, reading in zip(disputed, readings):
         first, second = (line["readings"][name]["text"] for name in ("pp_ocrv6", "sikadeer_flash"))
-        rejected = any(character in banned for character in reading)
+        rejected = ("banned_chars" if any(character in banned for character in reading) else
+                    "simplified" if traditional_only and simplified(reading) else None)
         verdict = third_opinion(line.pop("verdict"), first, second, "" if rejected else reading)
         line.update(text=verdict.text, marked=verdict.marked, status=verdict.status,
                     differences=[asdict(d) for d in verdict.differences])
-        line["readings"]["sikadeer_decoder"] = {"text": "", "rejected": "banned_chars"} if rejected else {"text": reading}
+        line["readings"]["sikadeer_decoder"] = {"text": "", "rejected": rejected} if rejected else {"text": reading}
     return finalise(result)
 
 

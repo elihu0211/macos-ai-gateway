@@ -92,6 +92,16 @@ class Rows(unittest.TestCase):
         page = [{"name": name, "text": "vertical", "bbox": [x, 0, x + 20, 400]} for name, x in (("left", 0), ("right", 100))]
         self.assertEqual(names(page), "right left")
 
+    def test_punctuation_found_on_its_own_does_not_turn_vertical_writing_into_rows(self):
+        columns = [{"name": f"c{i}", "text": "答人生為什麼這問題", "bbox": [100 * i, 0, 100 * i + 60, 900]} for i in (0, 1, 2)]
+        marks = [{"name": f"m{i}", "text": "。", "bbox": [100 * i + 62, 200, 100 * i + 80, 218]} for i in (0, 1, 2)]
+        marks += [{"name": f"n{i}", "text": "0", "bbox": [100 * i + 62, 600, 100 * i + 80, 618]} for i in (0, 1)]
+        self.assertEqual([name for name in names(columns + marks).split() if name[0] == "c"], ["c2", "c1", "c0"])
+
+    def test_a_note_down_the_margin_does_not_turn_rows_into_columns(self):
+        note = {"name": "note", "text": "write nothing here", "bbox": [900, 100, 920, 500]}
+        self.assertEqual(names([*column("L", 0), note]), "L0 L1 L2 L3 note")
+
 
 if __name__ == "__main__":
     unittest.main()

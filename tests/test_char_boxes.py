@@ -201,17 +201,24 @@ class ThirdReading(unittest.TestCase):
                            "verdict": None,
                            "readings": {"pp_ocrv6": {"text": a}, "sikadeer_flash": {"text": b}}}]}
 
-    def run_it(self, third, banned=""):
+    def run_it(self, third, banned="", traditional_only=False):
         from pipeline.arbiter import Verdict
         verdict = Verdict("\u6de8\u91cd", "\u27e6\u51c0\u91cd|\u6de8\u91cd\u27e7", "review", 0.5, 0.5, ())
         result = self.result()
         result["lines"][0]["verdict"] = verdict
-        return apply_third_readings(result, [third], banned)["lines"][0]
+        return apply_third_readings(result, [third], banned, traditional_only)["lines"][0]
 
     def test_a_decoder_reading_with_a_banned_character_counts_for_nothing(self):
         line = self.run_it("\u51c0\u91cd", banned="\u51c0")
         self.assertEqual(line["status"], "review")
         self.assertEqual(line["readings"]["sikadeer_decoder"], {"text": "", "rejected": "banned_chars"})
+
+    def test_a_simplified_decoder_reading_counts_for_nothing_where_only_traditional_is_wanted(self):
+        third = "\u51c0\u8f66"
+        line = self.run_it(third, traditional_only=True)
+        self.assertEqual((line["text"], line["status"]), ("\u6de8\u91cd", "review"))
+        self.assertEqual(line["readings"]["sikadeer_decoder"], {"text": "", "rejected": "simplified"})
+        self.assertEqual(self.run_it(third)["text"], third)  # the setting decides
 
     def test_a_decoder_that_changes_the_text_still_leaves_every_character_a_box(self):
         line = self.run_it("\u6de8\u91cc")  # a reading neither reader saw: the line text changes

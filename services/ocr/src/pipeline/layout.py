@@ -78,8 +78,11 @@ def _set_side_by_side(columns: list[list[dict]]) -> bool:
 
 def reading_order(lines: list[dict]) -> list[dict]:
     """Mostly columns of vertical text: right to left. Otherwise rows top to bottom, left to right within a row;
-    but where the page is set in columns, one column after the other, between the lines that run across them."""
-    if sum(map(is_column, lines)) * 2 > len(lines):
+    but where the page is set in columns, one column after the other, between the lines that run across them.
+
+    Characters are counted, not lines: beside vertical text the detector often finds the punctuation marks as lines
+    of their own, more of them than there are columns."""
+    if sum(len(line["text"]) for line in lines if is_column(line)) * 2 > sum(len(line["text"]) for line in lines):
         return sorted(lines, key=lambda line: -line["bbox"][0])
     gutters = _gutters(lines)
     if not gutters:

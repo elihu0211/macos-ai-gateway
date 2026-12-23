@@ -44,7 +44,7 @@ class DualReadEngine:
         ppocr = config.models.ppocr
         self.detector = TextDetector(ppocr / "det", config.detector, config.cpu.det_threads, config.coreml)
         self.reader_a = PPOCRv6Reader(ppocr / "rec", config.cpu.reader_a_threads, recognizer.a_height,
-                                      recognizer.a_max_ratio, recognizer.a_batch, recognizer.a_traditional_only, config.coreml)
+                                      recognizer.a_max_ratio, recognizer.a_batch, recognizer.traditional_only, config.coreml)
         folder = config.models.orientation
         wanted = config.preprocess.orientation and (folder / "inference.onnx").is_file()
         self.orientation = Orientation(folder, config.cpu.det_threads, self.detector) if wanted else None
@@ -61,7 +61,7 @@ class DualReadEngine:
             recognizer = self.config.recognizer
             self._reader_b = SikaDeerFlashReader(self.config.models.sikadeer, self.config.cpu.reader_b_threads,
                                                  recognizer.b_backend, recognizer.b_height, recognizer.b_max_ratio,
-                                                 recognizer.b_batch)
+                                                 recognizer.b_batch, recognizer.traditional_only)
         return self._reader_b
 
     def versions(self) -> dict[str, str | None]:
@@ -176,6 +176,7 @@ class DualReadEngine:
         if self.third_reader is None or not crops:
             return attach(finalise(result))
         started = time.perf_counter()
-        result = attach(apply_third_readings(result, self.third_reader(crops), options.banned))
+        result = attach(apply_third_readings(result, self.third_reader(crops), options.banned,
+                                             self.config.recognizer.traditional_only))
         result["timings"]["third"] = round(time.perf_counter() - started, 3)
         return result

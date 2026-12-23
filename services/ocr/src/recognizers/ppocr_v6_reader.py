@@ -13,7 +13,7 @@ from config import Coreml
 from pipeline.fixed_shapes import on_gpu
 from pipeline.detector import cpu_session, infer, read_yaml, split_wide
 from pipeline.versions import version_of
-from recognizers.base import LineRead, banned_indices, frames_to_text, is_simplified
+from recognizers.base import LineRead, banned_indices, frames_to_text, simplified_indices
 
 
 class PPOCRv6Reader:
@@ -32,7 +32,7 @@ class PPOCRv6Reader:
         self.gpu = on_gpu(folder / "inference.onnx", self.session,
                           [(self.gpu_batch, 3, height, w) for w in coreml.rec_widths], coreml) if coreml else None
         # the model is multilingual and writes Simplified forms on poor Traditional pages
-        self.banned = [i for i, c in enumerate(self.table) if traditional_only and len(c) == 1 and is_simplified(c)]
+        self.banned = simplified_indices(self.table) if traditional_only else []
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
 
     def classes(self, banned: str) -> list[int]:
