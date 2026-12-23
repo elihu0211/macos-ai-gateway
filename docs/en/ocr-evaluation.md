@@ -20,6 +20,21 @@ The full model reads single lines best and drops filled-in values on forms; `hyb
 
 `hybrid-ocr` left 33 of 60 small handwriting images (lines, vertical, touching, low resolution) without any review mark, and 6 of those still held a wrong character. **No mark does not mean right.**
 
+## Low confidence
+
+`pp-ocr` reads once, so nothing shows when it is wrong; lines with a confidence below 0.5 are therefore marked for review. The limit was measured on 985 lines of the Traditional Chinese part of MDPBench (lines of 3 characters or more; a line counts as wrong when its text is not in the reference, 242 lines):
+
+| Limit | Lines marked | Of those, really wrong | Wrong lines found |
+| ---: | ---: | ---: | ---: |
+| 0.3 | 9% | 91% | 85 of 242 |
+| **0.5** | 13% | 84% | 108 of 242 |
+| 0.7 | 29% | 51% | 147 of 242 |
+| 0.9 | 44% | 41% | 177 of 242 |
+
+Above 0.5 most of the extra lines are right. It found 16 of the 18 wrong lines on handwritten pages, 43 of 60 in vertical text and only 38 of 153 in print. **More than half of the wrong lines have a higher confidence: no mark does not mean right.**
+
+`hybrid-ocr` uses the same limit on top of comparing its two readers; its effect there was not measured.
+
 ## Print
 
 | Images (count) | `pp-ocr` | `hybrid-ocr` |

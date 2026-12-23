@@ -57,6 +57,27 @@ class Format(unittest.TestCase):
         check(out, SCHEMA)
         self.assertEqual(out["pages"][0]["blocks"][0]["line_ids"], ["p1-l1"])
 
+    def test_a_line_read_with_low_confidence_is_for_a_person(self):
+        def flags(engine: str, confidence: float | None) -> tuple[bool, bool, list[str]]:
+            line = {"text": "甲", "confidence": confidence, "bbox": [0, 0, 10, 10]}
+            field = {"key": "姓名", "value": "甲", "confidence": confidence, "bbox": [0, 0, 10, 10], "review": False}
+            out = document.ocr([{**READ, "engine": engine, "text": "甲", "lines": [line], "fields": [field]}],
+                               "image/png", b"x", "markdown")
+            check(out, SCHEMA)
+            page = out["pages"][0]
+            return page["lines"][0]["review"], page["fields"][0]["review"], [entry["reason"] for entry in out["review"]]
+
+        for engine in ("pp-ocr", "hybrid-ocr"):
+            self.assertEqual(flags(engine, 0.49), (True, True, ["low_confidence"]))
+            self.assertEqual(flags(engine, 0.5), (False, False, []))
+        self.assertEqual(flags("apple-vision", 0.3), (False, False, []))  # another scale
+        self.assertEqual(flags("pp-ocr", None), (False, False, []))
+
+    def test_a_disputed_line_is_listed_once(self):
+        line = {**READ["lines"][0], "confidence": 0.1}
+        out = document.ocr([{**READ, "engine": "hybrid-ocr", "lines": [line]}], "image/png", b"x", "text")
+        self.assertEqual([entry["reason"] for entry in out["review"]], ["readers_disagree"])
+
     def test_the_fields_of_a_layout_and_of_the_full_model(self):
         field = {"key": "甲", "value": "乙", "confidence": None, "bbox": [0, 0, 10, 10], "review": False}
         out = document.ocr([{**READ, "fields": [field]}], "image/png", b"x", "markdown")

@@ -153,14 +153,14 @@ Fields a person should look at are in `warnings`, where `field` is the path of t
 
 | `code` | Meaning |
 | :--- | :--- |
-| `annotation_review` | There is a value, but the readers disagree about it: a person has to check |
+| `annotation_review` | There is a value, but the readers disagree about it or its confidence is below 0.5: a person has to check |
 | `annotation_label` | The label on the page is not quite the one asked for; the one used is in `labels` |
 | `annotation_missing` | No such label on the page |
 | `annotation_ambiguous` | Several fields match and their content differs; they are in `labels` |
 | `annotation_type` | There is content, but not the number asked for or a value of the `enum` |
 | `annotation_repeated` | Without properties: a label came up again; every value is in `pages[].fields` |
 
-Use `hybrid-ocr`: two readers check each other, and only that gives `annotation_review`. `pp-ocr` is faster but reads once, so a misread value shows only as a low `fields[].confidence`, with no warning. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
+Use `hybrid-ocr`: two readers check each other, and a disagreement gives `annotation_review`. `pp-ocr` is faster but reads once: only a value with a confidence below 0.5 gets that warning, and one misread with a high confidence does not. For a form with neither a table nor colons, use `task=kv` in `extra_body`, where the full model finds the fields; `sikadeer-ocr` always does. `apple-vision` cannot return fields.
 
 ### With Mistral's SDK
 

@@ -153,14 +153,14 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 
 | `code` | 意義 |
 | :--- | :--- |
-| `annotation_review` | 有值，但辨識器彼此不同意，要由人核對 |
+| `annotation_review` | 有值，但辨識器彼此不同意，或信心值低於 0.5，要由人核對 |
 | `annotation_label` | 頁面上的標籤和要求的不完全相同，實際用的在 `labels` |
 | `annotation_missing` | 頁面上沒有這個標籤 |
 | `annotation_ambiguous` | 有好幾個欄位都符合而且內容不同，列在 `labels` |
 | `annotation_type` | 有內容，但不是要求的數字或 `enum` 裡的值 |
 | `annotation_repeated` | 沒列屬性時，同一標籤又出現一次；全部的值在 `pages[].fields` |
 
-用 `hybrid-ocr`：兩個辨識器互相核對，才會有 `annotation_review`。`pp-ocr` 較快但只讀一次，讀錯時只有 `fields[].confidence` 偏低，不會有提示。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
+用 `hybrid-ocr`：兩個辨識器互相核對，不一致就有 `annotation_review`。`pp-ocr` 較快但只讀一次，只有信心值低於 0.5 的欄位會有提示，讀錯而信心值高的不會。沒有表格也沒有冒號的表單改用 `extra_body` 的 `task=kv`，由完整模型找欄位；`sikadeer-ocr` 固定用這種。`apple-vision` 不能取回欄位。
 
 ### 用 Mistral 的 SDK
 
