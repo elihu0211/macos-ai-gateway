@@ -315,12 +315,12 @@ The detector and the recognition (reader A) of PP-OCRv6 can also run on the GPU,
 
 | What runs on the GPU | `fast` processes | Pages per minute | Peak memory of the whole service | Wrong characters |
 | :--- | ---: | ---: | ---: | ---: |
-| Nothing | 9 | 68 | 12.9 GB | 43.1 % |
-| Reader A, sessions in every process | 6 | 127 | 20.6 GB | 42.8 % |
-| Reader A, one inference process | 9 | 135 | 16.2 GB | 42.8 % |
-| Detector and reader A, one inference process | 9 | 309 | 15.5 GB | 42.8 % |
+| Nothing | 9 | 67 | 12.9 GB | 39.9 % |
+| Reader A, sessions in every process | 6 | 127 | 20.4 GB | 39.6 % |
+| Reader A, one inference process | 9 | 135 | 16.2 GB | 39.6 % |
+| Detector and reader A, one inference process | 9 | 304 | 15.4 GB | 39.7 % |
 
-The set is a hard one, from 7 % wrong on plain printed pages to 61 % on photos of mixed ones; each kind is within 2 points in all four. With the full model loaded, 9 `fast` and 4 `dual` processes, on 40 of these images:
+The set is a hard one, from 7 % wrong on plain printed pages to 60 % on photos of mixed ones; each kind is within 2 points in all four. The speeds of the two middle rows were taken just before v1.0.0; the other two have changed by less than 2 % since. With the full model loaded, 9 `fast` and 4 `dual` processes, on 40 of these images:
 
 | Load | Pages per minute, CPU | GPU | Peak memory, CPU | GPU | Cores in use, CPU | GPU |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -328,7 +328,7 @@ The set is a hard one, from 7 % wrong on plain printed pages to 61 % on photos o
 | `hybrid-ocr`, 8 callers | 29 | 40 | 14.5 GB | 18.6 GB | 10.6 | 4.7 |
 | Both, 8 + 4 callers | 45 + 13 | 170 + 20 | 19.6 GB | 20.0 GB | 16.8 | 4.1 |
 
-One page at a time takes 0.4 seconds instead of 3.5 with `pp-ocr`, and 2.7 instead of 7.4 with `hybrid-ocr`. The text is not the same, but as good: 1.4 % of the characters of `pp-ocr` differ and 3.5 % of those of `hybrid-ocr`, with 41.3 % wrong on both sides and 46.5 % against 46.3 %. More `dual` processes do not help: with 9 instead of 4, `hybrid-ocr` read 39 pages a minute alone and 21 beside `pp-ocr`, for 2 GB more, while most cores were free. So the numbers of processes are the same with the GPU, except for the memory.
+One page at a time takes 0.4 seconds instead of 3.5 with `pp-ocr`, and 2.7 instead of 7.4 with `hybrid-ocr`. The text is not the same, but as good: 1.4 % of the characters of `pp-ocr` differ and 3.5 % of those of `hybrid-ocr`, with 41.3 % wrong on both sides and 46.5 % against 46.3 % (the second table and these are from just before v1.0.0). More `dual` processes do not help: with 9 instead of 4, `hybrid-ocr` read 39 pages a minute alone and 21 beside `pp-ocr`, for 2 GB more, while most cores were free. So the numbers of processes are the same with the GPU, except for the memory.
 
 Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So a model on the GPU is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). Core ML keeps GPU buffers for every shape, so more shapes and larger batches cost memory: with 8 lines at a time, 6 widths and 12 detector shapes, a process took 21 GB. A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=false` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
 
