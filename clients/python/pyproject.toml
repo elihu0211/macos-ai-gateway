@@ -1,6 +1,6 @@
 [project]
 name = "macos-ai-gateway-client"
-version = "0.3.2"
+version = "0.3.3"
 description = "Client of the OCR interface of macos-ai-gateway: typed results, retries, errors. Standard library only."
 license = "MIT"
 requires-python = ">=3.11"

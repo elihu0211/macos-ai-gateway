@@ -274,6 +274,28 @@ def refused_client_certificate(error: BaseException) -> bool:
     return "ALERT" in alert and ("CERTIFICATE" in alert or "UNKNOWN_CA" in alert)
 
 
+ALERT_WAIT = 2.0  # seconds; the alert follows the handshake at once, and a gateway that has none says nothing
+
+
+class _Listener(http.client.HTTPSConnection):
+    """A connection that only listens: it sends nothing after the handshake, not even the request."""
+
+    def connect(self) -> None:
+        super().connect()
+        self.sock.settimeout(ALERT_WAIT)
+        self.sock.recv(1)  # raises the alert
+        raise ConnectionError("no alert")
+
+
+class _Listen(urllib.request.HTTPSHandler):
+    def __init__(self, context: ssl.SSLContext | None) -> None:
+        super().__init__(context=context)
+        self.given = context
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Listener, req, context=self.given)
+
+
 class OcrClient:
     """base_url: where `/v1/chat/completions` and `/v1/ocr` live, without the path.
 
@@ -313,6 +335,7 @@ class OcrClient:
                 self.context.load_cert_chain(client_cert, client_key)
             handlers.append(urllib.request.HTTPSHandler(context=self.context))
         self.opener = urllib.request.build_opener(*handlers)
+        self.listener = urllib.request.build_opener(_Listen(self.context))
         self.sleep, self.jitter = sleep, jitter
 
     def request(self, image: bytes, media_type: str, banned_chars: str, char_boxes: bool, task: str) -> bytes:
@@ -354,14 +377,13 @@ class OcrClient:
             raise InvalidResponse(f"the answer is not JSON: {error}") from error
 
     def _ask_why(self, url: str) -> None:
-        """A gateway that refuses the client certificate closes while a large page is still on its way, and the alert
-        that says so is lost with it. Ask again with nothing to send, neither key nor page: the alert can be read then."""
+        """A gateway that refuses the client certificate says so and closes at once. When our request is still on its
+        way then, sending it fails and the alert cannot be read any more. The same can happen to any other request,
+        however small, so connect again and only listen."""
         if not url.lower().startswith("https://"):
             return
         try:
-            self.opener.open(urllib.request.Request(url, method="GET"),  # noqa: S310 - the same URL
-                             timeout=self.timeout).close()
-        # an HTTP error is an OSError too: it means the certificate was not the problem
+            self.listener.open(url, timeout=self.timeout)
         except (OSError, http.client.HTTPException) as error:
             if refused_client_certificate(error):
                 raise Unauthorized(NO_CLIENT_CERTIFICATE) from error

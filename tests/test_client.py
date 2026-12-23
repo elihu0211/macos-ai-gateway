@@ -1,5 +1,6 @@
 import base64
 import errno
+import http.client
 import http.server
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 import unittest
 from typing import Any
@@ -20,6 +22,7 @@ sys.path[:0] = [str(ROOT / "clients" / "python" / "src"), str(ROOT / "lib")]
 from aigw import document  # noqa: E402
 from aigw_client import (Document, DocumentLine, GatewayError, InvalidResponse, OcrClient, Page,  # noqa: E402
                          RateLimited, Rejected, Unauthorized, Unavailable, Untrusted)
+from aigw_client import ocr  # noqa: E402
 from aigw_client.ocr import parse  # noqa: E402
 
 RESULT = {
@@ -586,6 +589,30 @@ class ClientCertificates(unittest.TestCase):
             OcrClient(self.gateway, "key", timeout=5, max_retries=2, sleep=self.slept.append,
                       ca_file=self.root).read(b"x" * 8_000_000)
         self.assertEqual((Gateway.seen, self.slept), ([], []))
+
+    def test_the_reason_is_not_lost_when_the_gateway_is_faster(self):
+        # it has closed before the first byte of the request, which is what happens now and then on a busy computer
+        connect = http.client.HTTPSConnection.connect
+
+        def late(connection):
+            connect(connection)
+            time.sleep(0.1)
+
+        with mock.patch.object(http.client.HTTPSConnection, "connect", late):
+            self.refused()
+            self.refused(client_cert=self.stranger[0], client_key=self.stranger[1])
+
+    def test_a_connection_that_breaks_for_another_reason_is_retried(self):
+        send, broken = http.client.HTTPSConnection.send, [BrokenPipeError(), ConnectionResetError()]
+
+        def breaks(connection, data):
+            if broken and not isinstance(connection, ocr._Listener):
+                raise broken.pop()
+            send(connection, data)
+
+        with mock.patch.object(http.client.HTTPSConnection, "send", breaks), mock.patch.object(ocr, "ALERT_WAIT", 0.1):
+            self.assertEqual(self.read(client_cert=self.both).text, RESULT["text"])
+        self.assertEqual((len(Gateway.seen), len(self.slept)), (1, 2))  # the questions in between sent nothing
 
     def test_a_certificate_without_tls_is_refused(self):
         with self.assertRaises(ValueError):
