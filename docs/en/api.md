@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/api.md)
 
-For client developers: which endpoint to call, what to send, what comes back and how to handle errors. Requests ready to import are in the [Postman collection](../postman/), and the machine-readable definitions in [OpenAPI](../openapi/).
+For client developers: which endpoint to call, what to send, what comes back and how to handle errors. Requests ready to import are in the [Postman collection](postman.md), and the machine-readable definitions in [OpenAPI](../openapi/).
 
 ## Choose an endpoint
 
@@ -30,24 +30,7 @@ The public address has a public certificate; programs need no extra setting. A r
 
 ### Try it in Postman
 
-| File | Use |
-| :--- | :--- |
-| [`macos-ai-gateway.postman_collection.json`](../postman/macos-ai-gateway.postman_collection.json) | Every endpoint: requests, explanations (in Chinese), checks and example answers |
-| [`local.postman_environment.json`](../postman/local.postman_environment.json) | On the server itself |
-| [`server.postman_environment.json`](../postman/server.postman_environment.json) | From another machine; change `gateway` to your address first |
-
-1. In Postman click **Use resources or import** (v11: **Import** in the sidebar), then **Import**, and drop the collection and one environment file in together. Without a copy of the repository, paste these two addresses instead, one at a time:
-
-   ```text
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/macos-ai-gateway.postman_collection.json
-   https://raw.githubusercontent.com/elihu0211/macos-ai-gateway/main/docs/postman/server.postman_environment.json
-   ```
-
-2. Select the imported environment at the top right. With `server`, change `gateway` to your address, without `/v1`.
-3. Put the key in `api_key`. A value stays in your own Postman by default: do not click **Share**, which syncs it to Postman's cloud. To keep it encrypted, click **Secure** and choose the Local Vault. The VS Code extension still has two columns: use Current value, not Initial value.
-4. Send the two requests of folder 0, which check the connection, then go to folder 1. Requests that upload need you to pick the file under `file` in **Body** first.
-
-Importing a newer collection leaves the address and the key in the environment alone. All sample data is invented.
+Importing the files, setting the key, uploading an image and getting the fields of a form: see [Call the API from Postman](postman.md).
 
 ## The OCR endpoint
 
