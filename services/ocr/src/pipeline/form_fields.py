@@ -61,6 +61,11 @@ def _split(text: str) -> list[tuple[str, str]]:
     return [(match[1], match[2].strip()) for match in found if _is_label(match[1])]
 
 
+def labels_in(text: str) -> list[str]:
+    """The labels of a line that carries its own: "label: value"."""
+    return [label for label, _ in _split(text)]
+
+
 def of_table(cells: Sequence[Place]) -> list[dict[str, Any]]:
     """Label cells, each with its value in the next cell of the row."""
     rows: dict[int, list[Place]] = {}

@@ -95,6 +95,7 @@ The response body is the object below; its fields are also given as a [JSON Sche
 | `redactions` | What was painted out, see [de-identification](#de-identification) |
 | `output` | A produced file: `{media_type, data}`, `data` being a data URI; de-identification only |
 | `warnings` | `{page, code}`, for example `truncated` or `decoder_busy`, or `ignored_<option>` for an option that had no effect. `annotation_…` also has `field` and `labels`, see [Fields of a form](api.md#fields-of-a-form); `fields_unreadable` means the output of `task=kv` could not be parsed |
+| `stamps`, `stamp_checks` | Only when `stamp_fields` was asked for: every red stamp found, and for each field whether it has one, see [Missing stamps](api.md#missing-stamps). A check to look at has `review` set there and is not repeated in the top-level `review` |
 
 ### Page
 

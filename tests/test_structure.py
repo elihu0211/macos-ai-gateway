@@ -32,6 +32,17 @@ class RuledTables(unittest.TestCase):
         cells = ruled_cells(ruled([[20, 100, 320], [20, 100, 200, 250, 320]]), 18)
         self.assertEqual([(c.row, c.colspan) for c in cells], [(0, 1), (0, 3), (1, 1), (1, 1), (1, 1), (1, 1)])
 
+    def test_the_frame_of_a_stamp_is_not_a_cell(self):
+        table = np.full((240, 640, 3), 255, np.uint8)
+        for left, right in ((20, 200), (200, 620)):
+            for top in (20, 120):
+                cv2.rectangle(table, (left, top), (right, top + 100), (0, 0, 0), 2)
+        whole = ruled_cells(table, 18)
+        stamped = table.copy()
+        cv2.rectangle(stamped, (400, 30), (480, 110), (200, 40, 50), 4)
+        self.assertGreater(len(ruled_cells(stamped, 18)), len(whole))
+        self.assertEqual(ruled_cells(stamped, 18, [(398, 28, 482, 112)]), whole)
+
     def test_a_page_without_rulings_is_left_to_the_model(self):
         image = np.full((200, 340, 3), 255, np.uint8)
         cv2.putText(image, "no borders here", (20, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)

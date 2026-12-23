@@ -95,6 +95,7 @@ curl -s http://127.0.0.1:8002/v1/redact -F file=@scan.png -F entities=tw_id,phon
 | `redactions` | 塗掉的地方，見[去識別化](#去識別化) |
 | `output` | 產生的檔案：`{media_type, data}`，`data` 是 data URI；只有去識別化有 |
 | `warnings` | `{page, code}`，例如 `truncated`、`decoder_busy`，或沒有作用的選項 `ignored_<選項>`。`annotation_…` 另有 `field` 與 `labels`，見[取回表單欄位](api.md#取回表單欄位)；`fields_unreadable` 表示 `task=kv` 的輸出無法解析 |
+| `stamps`、`stamp_checks` | 要求 `stamp_fields` 時才有：找到的每個紅章，與每個欄位有沒有章，見[檢查漏蓋章](api.md#檢查漏蓋章)。要人看的項目在該筆標 `review`，不會重複列在最上層的 `review` |
 
 ### 頁
 

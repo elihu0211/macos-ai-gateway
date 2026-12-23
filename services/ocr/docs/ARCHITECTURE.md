@@ -244,6 +244,8 @@ services/ocr/
 │   │   ├── layout.py            閱讀順序
 │   │   ├── structure.py         版面區塊、表格格子、Markdown
 │   │   ├── form_fields.py       表單欄位：表格的標籤與右邊那格、「標籤：內容」的行
+│   │   ├── stamp_check.py       指定的欄位有沒有蓋紅章
+│   │   ├── labels.py            呼叫端給的標籤與頁面上的標籤是不是同一個
 │   │   ├── arbiter.py           對齊、比分、第三讀（只用標準函式庫）
 │   │   └── dual_read_engine.py  主控管線
 │   ├── recognizers/

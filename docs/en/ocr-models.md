@@ -36,6 +36,7 @@ PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling l
 - Every other line stays as it was: a stamp on empty paper, red pen and red print are read from the original image, and boxes keep their coordinates.
 - The stamp's own characters stay in `lines` and in the full text, but not in the [field value](api.md#fields-of-a-form) of the same cell.
 - `sikadeer-ocr` and `kv` read the original page and skip this step.
+- To find out whether a place that should be stamped is empty, use [`stamp_fields`](api.md#missing-stamps).
 
 ## Where a language model is involved
 

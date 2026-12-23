@@ -128,11 +128,12 @@ def first_pass(job):
 
 
 def describe(job):
-    """markdown and json: layout and tables over lines already read -> the result with Markdown and regions."""
-    source, result, task = job
+    """markdown and json: layout and tables over lines already read -> the result with Markdown and regions, and
+    with the places that should carry a stamp where the caller names some."""
+    source, result, task, *stamp_fields = job
     _, pixels = page(source)
     models = structure()
-    document = models.describe(pixels, result)
+    document = models.describe(pixels, result, *stamp_fields)
     document["model_versions"] = {**result.get("model_versions", {}),
                                   "layout": models.layout.version, "table": models.table.version}
     if task == "json":

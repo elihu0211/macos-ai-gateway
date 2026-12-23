@@ -81,13 +81,39 @@ def _fields(text: str, width: int, height: int, turned: bool) -> list[dict[str, 
 
 
 def ocr(results: Sequence[Mapping[str, Any]], kind: str, data: bytes, task: str,
-        numbers: Sequence[int] | None = None, count: int | None = None) -> dict[str, Any]:
+        numbers: Sequence[int] | None = None, count: int | None = None,
+        stamp_fields: Sequence[str] = ()) -> dict[str, Any]:
     """The readings of the pages of one file, each as the `json_object` content of the chat endpoint -> a document.
-    `numbers` and `count`: which pages of the file they are, and how many it has; omitted: all of them."""
-    read = [_read_page(at, result, task) for at, result in zip(numbers or range(1, len(results) + 1), results)]
+    `numbers` and `count`: which pages of the file they are, and how many it has; omitted: all of them.
+    `stamp_fields`: the places that were looked at for a stamp; with any, the document has `stamps` and `stamp_checks`."""
+    numbers = numbers or range(1, len(results) + 1)
+    read = [_read_page(at, result, task) for at, result in zip(numbers, results)]
+    stamps = _stamps(numbers, results, stamp_fields) if stamp_fields else {}
     return _document(results[0]["engine"], _source(kind, data, count or len(read)), [page for page, _, _ in read],
                      review=[entry for _, review, _ in read for entry in review],
-                     warnings=[entry for _, _, warnings in read for entry in warnings])
+                     warnings=[entry for _, _, warnings in read for entry in warnings], **stamps)
+
+
+def _stamps(numbers: Sequence[int], results: Sequence[Mapping[str, Any]], fields: Sequence[str]) -> dict[str, Any]:
+    """Every stamp found, and one check for each field. A label found in several places, also on several pages, stands
+    for all of them: the check is that of the first one without a stamp."""
+    found = [{"id": f"p{at}-s{number}", "page": at, "bbox": stamp["bbox"], "color": "red", "confidence": None}
+             for at, result in zip(numbers, results) for number, stamp in enumerate(result.get("stamps", []), 1)]
+    checks: list[dict[str, Any]] = []
+    for field in dict.fromkeys(fields):
+        places: list[Mapping[str, Any]] = [{**place, "page": at} for at, result in zip(numbers, results)
+                                           for place in result.get("stamp_places", []) if place["field"] == field]
+        surest = min((place["way"] for place in places), default=0)
+        places = [place for place in places if place["way"] == surest]
+        if not places:
+            checks.append({"field": field, "status": "unknown", "page": None, "label": None, "bbox": None,
+                           "stamp_ids": [], "review": True})
+            continue
+        place = min(places, key=lambda place: ("missing", "unknown", "stamped").index(place["status"]))
+        checks.append({"field": field, "status": place["status"], "page": place["page"], "label": place["label"],
+                       "bbox": place["bbox"], "stamp_ids": [f"p{place['page']}-s{at + 1}" for at in place["stamps"]],
+                       "review": place["status"] != "stamped"})
+    return {"stamps": found, "stamp_checks": checks}
 
 
 def _doubtful(engine: str | None, read: Mapping[str, Any]) -> bool:

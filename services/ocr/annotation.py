@@ -6,13 +6,14 @@ null, also where the schema wants a string. Whatever a person should look at is 
 """
 from __future__ import annotations
 
-import difflib
 import re
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from fastapi import HTTPException
+
+from pipeline.labels import WAYS, bare, equal
 
 OPTION = "document_annotation_format"
 MAX_PROPERTIES, MAX_DEPTH, MAX_LABEL = 200, 5, 200  # labels are compared with every field
@@ -22,11 +23,6 @@ _AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 def _refuse(why: str) -> HTTPException:
     return HTTPException(400, f"{OPTION}: {why}")
-
-
-def _bare(text: object) -> str:
-    """What two spellings of one label share."""
-    return re.sub(r"[\s:*/()]", "", unicodedata.normalize("NFKC", str(text))).casefold()
 
 
 class Annotation:
@@ -95,7 +91,7 @@ class Annotation:
 
     def fill(self, pages: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """-> (the object, warnings)"""
-        fields = [{**field, "page": page["page"], "label": _bare(field["key"])} for page in pages
+        fields = [{**field, "page": page["page"], "label": bare(field["key"])} for page in pages
                   for field in page["fields"]]
         filling = _Filling(fields, pages[0]["page"], _names(self.tree))
         return filling.object(self.tree, ""), filling.warnings
@@ -105,32 +101,14 @@ def _names(node: Mapping[str, Any]) -> set[str]:
     """Every label that is asked for."""
     found: set[str] = set()
     for name, part in node.get("properties", {}).items():
-        found |= {_bare(name), *map(_bare, part["labels"])} | _names(part)
+        found |= {bare(name), *map(bare, part["labels"])} | _names(part)
     return found
-
-
-# from the surest to the loosest way in which a label asked for can be the one on the page
-def _equal(asked: str, read: str) -> bool:
-    return asked == read
-
-
-def _contained(asked: str, read: str) -> bool:
-    return min(len(asked), len(read)) >= 2 and (asked in read or read in asked)
-
-
-def _alike(asked: str, read: str) -> bool:
-    """One character misread in four."""
-    matcher = difflib.SequenceMatcher(None, asked, read)
-    return min(len(asked), len(read)) >= 3 and matcher.real_quick_ratio() >= 0.75 and matcher.ratio() >= 0.75
-
-
-WAYS: tuple[Callable[[str, str], bool], ...] = (_equal, _contained, _alike)
 
 
 class _Filling:
     def __init__(self, fields: Sequence[dict[str, Any]], page: int, asked: set[str]):
         # in a table with its labels on top, the label of the next column stands where a value would
-        self.fields = [field for field in fields if field["label"] and _bare(field["value"]) not in asked]
+        self.fields = [field for field in fields if field["label"] and bare(field["value"]) not in asked]
         self.page = page
         self.used: list[dict[str, Any]] = []
         self.warnings: list[dict[str, Any]] = []
@@ -153,7 +131,7 @@ class _Filling:
         return out
 
     def value(self, name: str, node: Mapping[str, Any], path: str) -> Any:
-        labels = [label for label in map(_bare, (name, *node["labels"])) if label]
+        labels = [label for label in map(bare, (name, *node["labels"])) if label]
         for way in WAYS:
             for label in labels:
                 hits = [field for field in self.fields if way(label, field["label"])]
@@ -163,7 +141,7 @@ class _Filling:
                     return None
                 if written:
                     self.used += hits
-                    if way is not _equal:
+                    if way is not equal:
                         self.warn("label", path, written[0], labels=[written[0]["key"]])
                     return self.convert(written[0], node, path)
         self.warn("missing", path)
@@ -176,7 +154,7 @@ class _Filling:
         if node["kind"] != "string":
             value = _number(text, node["kind"] == "integer")
         if node["enum"] is not None:
-            value = next((option for option in node["enum"] if option is not None and _bare(option) == _bare(value)), None)
+            value = next((option for option in node["enum"] if option is not None and bare(option) == bare(value)), None)
         if value is None and text:
             self.warn("type", path, field)
         elif field["review"]:

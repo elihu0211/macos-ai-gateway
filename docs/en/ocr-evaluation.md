@@ -115,6 +115,23 @@ Of the 459 cells `pp-ocr` got wrong before, about a third (147) had the line its
 - **Doubtful lines read three more times** (lines under a stamp that `pp-ocr` reads with a confidence below 0.7): in four more sets of these forms 9 lines with a name went from wrong to right (楊齊雨 to 楊育雨, for one) and 1 from right to wrong, all of them still marked. Two of the sets served to choose the method; in the two that did not, the field values `hybrid-ocr` got right went from 827 to 829 of 884. The table above was measured before this step. Lines without a stamp are left out: a narrower line sometimes loses a character, and those lines are not always marked.
 - **Magazine pages get slightly worse**: in the Traditional Chinese part of MDPBench, 20 of 531 images changed, mostly because a coloured background or title was taken for a stamp, and the wrong characters on these 20 (8,312 characters) went from 5,612 to 5,642 (`pp-ocr`).
 
+## Missing stamps
+
+Synthetic forms with places to be stamped: rows with the label beside or on top, room under the label in the same cell, and labels outside a table. A place holds a round, square or solid red stamp, sometimes over a name, or nothing, a name in black or red pen, or red print. Eight kinds: plain, photographed, faint stamps, large stamps, pink paper, a red title, and forms printed in red, also photographed. `pp-ocr`, 80 pages made after the rules were set, everything on them made up:
+
+| What is there | Places | `stamped` | `missing` | `unknown` |
+| :--- | ---: | ---: | ---: | ---: |
+| A stamp | 191 | **178** | 6 | 7 |
+| No stamp | 301 | **0** | 291 | 10 |
+| Label not on the form | 80 | 0 | 0 | 80 |
+
+- **No place without a stamp passed for stamped**, among them 65 with a name in red pen and 71 with red print. The 13 stamps that were not credited all have `review` set.
+- **Photographs are the hardest**: of the 17 places that came out as `unknown`, 16 were on photographed pages, mostly because the label was not read or the table was cut wrongly.
+- **Two earlier sets of 40 and 80 pages** were used to find mistakes and change the rules. They now give 253 of 267 stamps, and none where there is none.
+- **Tables gain from it too**: the frame of a square stamp used to pass for a table cell. With it left out, 9 of the 80 pages give more form fields than before, and one photographed page lost two.
+- **Time**: about 0.05 s for an image of 1100 × 985 pixels.
+- **Not measured**: scans of real stamped forms, and hand-made stamps with a worn border. Try it on your own forms before you rely on it.
+
 ## Tables and page direction (`markdown`)
 
 Eight synthetic pages of a waste disposal plan with 16 ruled tables and 370 cells, each clean, scanned and blurred. "In place" means the cell's text appears in the right row and column.

@@ -6,13 +6,14 @@ Every character comes from a recognised line, so nothing is written that is not 
 from __future__ import annotations
 
 import html
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from pipeline import form_fields
+from pipeline import form_fields, stamp_check, stamps
 from pipeline.detector import MEAN, STD, cpu_session, infer, read_yaml
 from pipeline.preprocessor import quarter_turn
 from pipeline.versions import version_of
@@ -134,15 +135,32 @@ def cluster(values: list[float], gap: float) -> list[float]:
     return [sum(group) / len(group) for group in groups]
 
 
-def ruled_cells(image: np.ndarray, text_height: float) -> list[Cell]:
+def _without_frames(lines: np.ndarray, stamps: Sequence[Sequence[float]], reach: tuple[int, int]) -> np.ndarray:
+    """A mask of straight lines without those that lie within a stamp: the frame of a square one would pass for a cell.
+    The lines of the table under a stamp go on beyond it; in a photo they slant and break into pieces, which `reach`
+    (rows, columns) joins again."""
+    if not stamps:
+        return lines
+    _, labels, found, _ = cv2.connectedComponentsWithStats(cv2.dilate(lines, np.ones(reach, np.uint8)))
+    x, y, width, height = found[:, :4].T
+    kept = np.ones(len(found), bool)
+    down, right = (size // 2 + 2 for size in reach)
+    for x0, y0, x1, y1 in stamps:
+        kept &= ~((x >= x0 - right) & (y >= y0 - down) & (x + width <= x1 + right) & (y + height <= y1 + down))
+    kept[0] = True  # the background is 0 in the mask anyway
+    return np.where(kept[labels.astype(np.intp)], lines, 0).astype(np.uint8)
+
+
+def ruled_cells(image: np.ndarray, text_height: float, stamps: Sequence[Sequence[float]] = ()) -> list[Cell]:
     """Cells of a table drawn with ruling lines, exact where a model guesses; [] when the lines do not close
-    into a grid, as in a table without borders."""
+    into a grid, as in a table without borders. `stamps` are the boxes of the red stamps on the image."""
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     ink = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
     # a stroke of this length is a ruling line: longer than any stroke inside a character
     length = max(8, int(text_height * 1.1))
     across = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (length * 2, 1)))
     down = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, length)))
+    across, down = _without_frames(across, stamps, (3, length)), _without_frames(down, stamps, (length, 3))
     lines = cv2.dilate(cv2.bitwise_or(across, down), np.ones((3, 3), np.uint8))
     count, _, stats, _ = cv2.connectedComponentsWithStats(255 - lines, connectivity=4)
     height, width = gray.shape
@@ -199,16 +217,21 @@ def move(box: list[float] | tuple[float, ...], matrix: np.ndarray) -> list[int]:
     return [round(float(low[0])), round(float(low[1])), round(float(high[0])), round(float(high[1]))]
 
 
+def _shifted(box: Sequence[float], x: float, y: float) -> tuple[float, float, float, float]:
+    return box[0] + x, box[1] + y, box[2] + x, box[3] + y
+
+
 class Structure:
     def __init__(self, folder: Path, threads: int):
         self.layout = Layout(folder / "layout", threads)
         self.table = Table(folder / "table", threads)
 
-    def describe(self, image: np.ndarray, result: dict) -> dict:
+    def describe(self, image: np.ndarray, result: dict, stamp_fields: Sequence[str] = ()) -> dict:
         """The page as sent and what was read on it -> the same result, its text now Markdown, plus regions and fields.
 
         Disputed characters keep their marks; a field has the chosen reading and `review` instead. Boxes stay in the
-        coordinates of the image as sent.
+        coordinates of the image as sent. With `stamp_fields` also the red stamps, and for each of these fields where it
+        stands and whether it is stamped (stamp_check.places).
         """
         turn = result.get("rotation", 0)
         upright = quarter_turn(turn, image.shape[1], image.shape[0])
@@ -216,14 +239,24 @@ class Structure:
                   "review": line.get("status") == "review", "confidence": line.get("confidence"),
                   "stamp": line.get("stamp"), "bbox": move(line["bbox"], upright)}
                  for line in result["lines"]]
-        document = self(np.ascontiguousarray(np.rot90(image, turn // 90)), lines)
+        page = np.ascontiguousarray(np.rot90(image, turn // 90))
+        found = stamps.on_page(page)
+        document = self(page, lines, found)
         back = np.linalg.inv(upright)
+        checked: dict[str, list] = {}
+        if stamp_fields:
+            places = stamp_check.places(stamp_fields, document["tables"], document["outside"], found)
+            checked = {"stamps": [{"bbox": move(box, back)} for box in found],
+                       "stamp_places": [{**place, "bbox": move(place["bbox"], back)} for place in places]}
         for part in (*document["regions"], *document["fields"]):
             part["bbox"] = move(part["bbox"], back)
-        return {**result, "text": document["markdown"], "regions": document["regions"], "fields": document["fields"]}
+        return {**result, "text": document["markdown"], "regions": document["regions"], "fields": document["fields"],
+                **checked}
 
-    def __call__(self, image: np.ndarray, lines: list[dict]) -> dict:
-        """Upright RGB page and its lines (bbox in page coordinates) -> {markdown, regions, fields}."""
+    def __call__(self, image: np.ndarray, lines: list[dict], found: Sequence[Sequence[float]] = ()) -> dict:
+        """Upright RGB page, its lines and its red stamps (boxes in page coordinates) -> {markdown, regions,
+        fields, tables, outside}: the last two are the cells of every table with their lines, and the lines outside
+        them."""
         regions = self.layout(image)
         owner: dict[int, list[dict]] = {i: [] for i in range(len(regions))}
         loose = []
@@ -236,6 +269,7 @@ class Structure:
                 owner[best].append(line)
         blocks = []
         outside, fields = list(loose), []  # the lines outside every table; what the tables hold
+        tables: list[list[form_fields.Place]] = []
         for i, region in enumerate(regions):
             block = {"type": region.type, "bbox": [round(v) for v in region.bbox], "score": round(region.score, 2)}
             if region.type == "table":
@@ -245,10 +279,14 @@ class Structure:
                 cells = []
                 if min(crop.shape[:2]) >= 16:
                     heights = sorted(line["bbox"][3] - line["bbox"][1] for line in owner[i])
-                    cells = ruled_cells(crop, heights[len(heights) // 2] if heights else 24) or self.table(crop)
+                    cells = ruled_cells(crop, heights[len(heights) // 2] if heights else 24,
+                                        [_shifted(box, -x0, -y0) for box in found]) or self.table(crop)
                 local = [{**line, "bbox": [line["bbox"][0] - x0, line["bbox"][1] - y0,
                                            line["bbox"][2] - x0, line["bbox"][3] - y0]} for line in owner[i]]
                 held, left = fill(cells, local)
+                tables.append([form_fields.Place(_shifted(cell.bbox, x0, y0), cell.row, cell.rowspan, [
+                    {**line, "bbox": _shifted(line["bbox"], x0, y0)} for line in inside])
+                    for cell, inside in zip(cells, held)])
                 block["html"] = table_html(cells, held)
                 for field in form_fields.of_table([form_fields.Place(cell.bbox, cell.row, cell.rowspan, inside)
                                                    for cell, inside in zip(cells, held)]):
@@ -264,7 +302,8 @@ class Structure:
             at = next((n for n, b in enumerate(blocks) if b["bbox"][1] > line["bbox"][1]), len(blocks))
             blocks.insert(at, {"type": "text", "bbox": [round(v) for v in line["bbox"]], "score": 0.0,
                                "text": line["text"]})
-        return {"markdown": markdown(blocks), "regions": blocks, "fields": form_fields.of_lines(outside) + fields}
+        return {"markdown": markdown(blocks), "regions": blocks, "fields": form_fields.of_lines(outside) + fields,
+                "tables": tables, "outside": outside}
 
 
 def markdown(blocks: list[dict]) -> str:

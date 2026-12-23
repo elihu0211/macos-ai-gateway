@@ -637,6 +637,124 @@
      ]
     },
     {
+     "name": "上傳表單，檢查漏蓋章",
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"狀態碼 200\", () => {",
+         "    pm.response.to.have.status(200);",
+         "});",
+         "const doc = pm.response.json();",
+         "pm.test(\"每個要檢查的欄位都有一筆結果\", () => {",
+         "    const asked = JSON.parse(pm.request.body.formdata.get('extra_body')).stamp_fields;",
+         "    pm.expect(doc.stamp_checks.map(entry => entry.field)).to.eql(asked);",
+         "});",
+         "// 「Visualize」分頁：每一欄有沒有章",
+         "const words = { stamped: '有章', missing: '沒有章', unknown: '無法確定' };",
+         "const rows = doc.stamp_checks.map(entry => ({ field: entry.field, status: words[entry.status], page: entry.page || '找不到這個標籤' }));",
+         "pm.visualizer.set(`<table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse;font-family:sans-serif\">",
+         "<tr><th>欄位</th><th>結果</th><th>頁</th></tr>",
+         "{{#each rows}}<tr><td>{{this.field}}</td><td>{{this.status}}</td><td>{{this.page}}</td></tr>{{/each}}</table>`, { rows });"
+        ]
+       }
+      }
+     ],
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{gateway}}/v1/ocr",
+       "host": [
+        "{{gateway}}"
+       ],
+       "path": [
+        "v1",
+        "ocr"
+       ]
+      },
+      "description": "檢查指定的欄位有沒有蓋紅章。把 `stamp_fields` 改成你的表單上該蓋章的標籤。\n\n`stamp_checks` 每欄一筆：`stamped` 有章、`missing` 沒有章、`unknown` 找不到標籤或分不清屬於哪一欄；後兩種的 `review` 是 `true`，要由人看過。找到的章與位置在 `stamps`。\n\n只認紅章，不判斷是誰的章，也不驗真偽。範例圖沒有章：「姓名」是 `missing`，表單上沒有的「收受單位確認章」是 `unknown`。規則見 [API](https://github.com/elihu0211/macos-ai-gateway/blob/main/docs/zh-TW/api.md#檢查漏蓋章)。",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "model",
+         "type": "text",
+         "value": "pp-ocr",
+         "description": "pp-ocr 或 hybrid-ocr"
+        },
+        {
+         "key": "file",
+         "type": "file",
+         "src": "samples/form.png",
+         "description": "要送的檔案；第一次使用請按右側選檔"
+        },
+        {
+         "key": "extra_body",
+         "type": "text",
+         "value": "{\n  \"stamp_fields\": [\n    \"姓名\",\n    \"收受單位確認章\"\n  ]\n}",
+         "description": "stamp_fields 放在這裡面；放在最外層會被閘道丟掉"
+        }
+       ]
+      }
+     },
+     "response": [
+      {
+       "name": "200（pp-ocr 讀 samples/form.png）",
+       "originalRequest": {
+        "method": "POST",
+        "header": [],
+        "url": {
+         "raw": "{{gateway}}/v1/ocr",
+         "host": [
+          "{{gateway}}"
+         ],
+         "path": [
+          "v1",
+          "ocr"
+         ]
+        },
+        "body": {
+         "mode": "formdata",
+         "formdata": [
+          {
+           "key": "model",
+           "type": "text",
+           "value": "pp-ocr",
+           "description": "pp-ocr 或 hybrid-ocr"
+          },
+          {
+           "key": "file",
+           "type": "file",
+           "src": "samples/form.png",
+           "description": "要送的檔案；第一次使用請按右側選檔"
+          },
+          {
+           "key": "extra_body",
+           "type": "text",
+           "value": "{\n  \"stamp_fields\": [\n    \"姓名\",\n    \"收受單位確認章\"\n  ]\n}",
+           "description": "stamp_fields 放在這裡面；放在最外層會被閘道丟掉"
+          }
+         ]
+        }
+       },
+       "status": "OK",
+       "code": 200,
+       "_postman_previewlanguage": "json",
+       "header": [
+        {
+         "key": "Content-Type",
+         "value": "application/json"
+        }
+       ],
+       "cookie": [],
+       "body": "{\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"status\": \"ok\",\n      \"width\": 900,\n      \"height\": 420,\n      \"rotation\": 0,\n      \"text\": \"清運登記表（虛構資料）\\n姓名\\n王小明\\n身分證字號\\nA123456789\\n聯絡電話\\n0912-345-678\\n地址\\n臺北市信義區松仁路100號7樓\\n重量\\n230 公斤\",\n      \"markdown\": \"清運登記表（虛構資料）\\n\\n<table><tr><td>姓名</td><td>王小明</td></tr><tr><td>身分證字號</td><td>A123456789</td></tr><tr><td>聯絡電話</td><td>0912-345-678</td></tr><tr><td>地址</td><td>臺北市信義區松仁路100號7樓</td></tr><tr><td>重量</td><td>230 公斤</td></tr></table>\",\n      \"lines\": [\n        {\n          \"id\": \"p1-l1\",\n          \"text\": \"清運登記表（虛構資料）\",\n          \"confidence\": 0.896,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            301,\n            22,\n            610,\n            56\n          ],\n          \"polygon\": [\n            [\n              302,\n              23\n            ],\n            [\n              610,\n              23\n            ],\n            [\n              610,\n              56\n            ],\n            [\n              302,\n              56\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l2\",\n          \"text\": \"姓名\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            48,\n            86,\n            125,\n            139\n          ],\n          \"polygon\": [\n            [\n              49,\n              86\n            ],\n            [\n              125,\n              86\n            ],\n            [\n              125,\n              139\n            ],\n            [\n              49,\n              139\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l3\",\n          \"text\": \"王小明\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            294,\n            87,\n            394,\n            138\n          ],\n          \"polygon\": [\n            [\n              295,\n              87\n            ],\n            [\n              394,\n              90\n            ],\n            [\n              393,\n              138\n            ],\n            [\n              294,\n              136\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l4\",\n          \"text\": \"身分證字號\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            59,\n            156,\n            208,\n            196\n          ],\n          \"polygon\": [\n            [\n              60,\n              157\n            ],\n            [\n              208,\n              158\n            ],\n            [\n              208,\n              196\n            ],\n            [\n              60,\n              194\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l5\",\n          \"text\": \"A123456789\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            298,\n            155,\n            474,\n            194\n          ],\n          \"polygon\": [\n            [\n              299,\n              155\n            ],\n            [\n              474,\n              158\n            ],\n            [\n              473,\n              194\n            ],\n            [\n              299,\n              192\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l6\",\n          \"text\": \"聯絡電話\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            56,\n            220,\n            178,\n            260\n          ],\n          \"polygon\": [\n            [\n              57,\n              220\n            ],\n            [\n              178,\n              220\n            ],\n            [\n              178,\n              260\n            ],\n            [\n              57,\n              260\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l7\",\n          \"text\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            298,\n            221,\n            489,\n            256\n          ],\n          \"polygon\": [\n            [\n              299,\n              221\n            ],\n            [\n              489,\n              221\n            ],\n            [\n              489,\n              256\n            ],\n            [\n              299,\n              256\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l8\",\n          \"text\": \"地址\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            50,\n            278,\n            124,\n            330\n          ],\n          \"polygon\": [\n            [\n              50,\n              278\n            ],\n            [\n              124,\n              278\n            ],\n            [\n              124,\n              330\n            ],\n            [\n              50,\n              330\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l9\",\n          \"text\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 0.999,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            301,\n            287,\n            698,\n            320\n          ],\n          \"polygon\": [\n            [\n              302,\n              287\n            ],\n            [\n              698,\n              287\n            ],\n            [\n              698,\n              320\n            ],\n            [\n              302,\n              320\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l10\",\n          \"text\": \"重量\",\n          \"confidence\": 1.0,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            48,\n            342,\n            125,\n            395\n          ],\n          \"polygon\": [\n            [\n              49,\n              343\n            ],\n            [\n              125,\n              343\n            ],\n            [\n              125,\n              395\n            ],\n            [\n              49,\n              395\n            ]\n          ],\n          \"writing\": null\n        },\n        {\n          \"id\": \"p1-l11\",\n          \"text\": \"230 公斤\",\n          \"confidence\": 0.757,\n          \"status\": null,\n          \"review\": false,\n          \"bbox\": [\n            294,\n            344,\n            421,\n            393\n          ],\n          \"polygon\": [\n            [\n              296,\n              344\n            ],\n            [\n              421,\n              347\n            ],\n            [\n              420,\n              393\n            ],\n            [\n              295,\n              390\n            ]\n          ],\n          \"writing\": null\n        }\n      ],\n      \"blocks\": [\n        {\n          \"id\": \"p1-b1\",\n          \"type\": \"figure_title\",\n          \"bbox\": [\n            296,\n            22,\n            615,\n            56\n          ],\n          \"line_ids\": [\n            \"p1-l1\"\n          ],\n          \"html\": null,\n          \"top_left_x\": 296,\n          \"top_left_y\": 22,\n          \"bottom_right_x\": 615,\n          \"bottom_right_y\": 56,\n          \"content\": \"清運登記表（虛構資料）\"\n        },\n        {\n          \"id\": \"p1-b2\",\n          \"type\": \"table\",\n          \"bbox\": [\n            37,\n            79,\n            863,\n            402\n          ],\n          \"line_ids\": [\n            \"p1-l2\",\n            \"p1-l3\",\n            \"p1-l4\",\n            \"p1-l5\",\n            \"p1-l6\",\n            \"p1-l7\",\n            \"p1-l8\",\n            \"p1-l9\",\n            \"p1-l10\",\n            \"p1-l11\"\n          ],\n          \"html\": \"<table><tr><td>姓名</td><td>王小明</td></tr><tr><td>身分證字號</td><td>A123456789</td></tr><tr><td>聯絡電話</td><td>0912-345-678</td></tr><tr><td>地址</td><td>臺北市信義區松仁路100號7樓</td></tr><tr><td>重量</td><td>230 公斤</td></tr></table>\",\n          \"top_left_x\": 37,\n          \"top_left_y\": 79,\n          \"bottom_right_x\": 863,\n          \"bottom_right_y\": 402,\n          \"content\": \"<table><tr><td>姓名</td><td>王小明</td></tr><tr><td>身分證字號</td><td>A123456789</td></tr><tr><td>聯絡電話</td><td>0912-345-678</td></tr><tr><td>地址</td><td>臺北市信義區松仁路100號7樓</td></tr><tr><td>重量</td><td>230 公斤</td></tr></table>\"\n        }\n      ],\n      \"fields\": [\n        {\n          \"key\": \"姓名\",\n          \"value\": \"王小明\",\n          \"confidence\": 1.0,\n          \"bbox\": [\n            294,\n            87,\n            394,\n            138\n          ],\n          \"review\": false\n        },\n        {\n          \"key\": \"身分證字號\",\n          \"value\": \"A123456789\",\n          \"confidence\": 1.0,\n          \"bbox\": [\n            298,\n            155,\n            474,\n            194\n          ],\n          \"review\": false\n        },\n        {\n          \"key\": \"聯絡電話\",\n          \"value\": \"0912-345-678\",\n          \"confidence\": 1.0,\n          \"bbox\": [\n            298,\n            221,\n            489,\n            256\n          ],\n          \"review\": false\n        },\n        {\n          \"key\": \"地址\",\n          \"value\": \"臺北市信義區松仁路100號7樓\",\n          \"confidence\": 0.999,\n          \"bbox\": [\n            301,\n            287,\n            698,\n            320\n          ],\n          \"review\": false\n        },\n        {\n          \"key\": \"重量\",\n          \"value\": \"230 公斤\",\n          \"confidence\": 0.757,\n          \"bbox\": [\n            294,\n            344,\n            421,\n            393\n          ],\n          \"review\": false\n        }\n      ],\n      \"model_versions\": {\n        \"pp_ocrv6_det\": \"sha256:eb13b44b25bb\",\n        \"pp_ocrv6_rec\": \"sha256:9c09abf0957f\",\n        \"orientation\": \"sha256:af9a0a4f317f\",\n        \"layout\": \"sha256:45bf71750b00\",\n        \"table\": \"sha256:7790c0c13ce0\"\n      },\n      \"error\": null,\n      \"index\": 0,\n      \"images\": [],\n      \"dimensions\": {\n        \"dpi\": 200,\n        \"width\": 900,\n        \"height\": 420\n      }\n    }\n  ],\n  \"schema\": \"document.v1\",\n  \"id\": null,\n  \"status\": \"completed\",\n  \"model\": \"pp-ocr\",\n  \"source\": {\n    \"media_type\": \"image/png\",\n    \"sha256\": \"2f2858cb201bde51e9bfe29050e67e130fb4afe5873eded397e25fe360949ace\",\n    \"page_count\": 1\n  },\n  \"review\": [],\n  \"redactions\": [],\n  \"output\": null,\n  \"warnings\": [],\n  \"stamps\": [],\n  \"stamp_checks\": [\n    {\n      \"field\": \"姓名\",\n      \"status\": \"missing\",\n      \"page\": 1,\n      \"label\": \"姓名\",\n      \"bbox\": [\n        43,\n        83,\n        858,\n        142\n      ],\n      \"stamp_ids\": [],\n      \"review\": true\n    },\n    {\n      \"field\": \"收受單位確認章\",\n      \"status\": \"unknown\",\n      \"page\": null,\n      \"label\": null,\n      \"bbox\": null,\n      \"stamp_ids\": [],\n      \"review\": true\n    }\n  ],\n  \"document_annotation\": null,\n  \"usage_info\": {\n    \"pages_processed\": 1,\n    \"doc_size_bytes\": 20960\n  }\n}"
+      }
+     ]
+    },
+    {
      "name": "指定頁與輸出",
      "event": [
       {
