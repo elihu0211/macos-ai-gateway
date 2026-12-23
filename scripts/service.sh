@@ -1,5 +1,5 @@
 #!/bin/bash
-# launchd services: one per model service, the gateway and the daily backup.
+# launchd services: one per model service, the gateway, the daily backup and, when asked for, WireGuard.
 # Usage: scripts/service.sh install | uninstall [--documents] | restart | status
 #   --documents also deletes the uploads and results of the documents API, which nothing expires any more
 source "$(dirname "$0")/env.sh"
@@ -9,6 +9,8 @@ PREFIX=local.macos-ai-gateway
 DOMAIN="gui/$(id -u)"
 
 long_running="$(services) gateway"
+# last, because it waits for the gateway: see scripts/wireguard.sh
+[ "$WIREGUARD" != true ] || long_running="$long_running wireguard"
 # the daily jobs; the update to the newest signed release only when settings.env asks for it
 scheduled=backup
 [ "$AUTO_UPDATE" != true ] || scheduled="backup update"
@@ -27,6 +29,7 @@ write_plist() {
   backup) script=scripts/backup.sh hour=3 ;;
   update) script=scripts/update.sh hour=4 arguments="<string>--release</string>" ;;
   gateway) script=gateway/run.sh ;;
+  wireguard) script=scripts/wireguard.sh ;;
   *) script="services/$name/run.sh" ;;
   esac
   if [ -n "$hour" ]; then
@@ -140,7 +143,7 @@ restart)
   ;;
 status)
   for name in $long_running $scheduled; do
-    printf '%-8s ' "$name"
+    printf '%-9s ' "$name"
     if ! info="$(launchctl print "$DOMAIN/$PREFIX.$name" 2>/dev/null)"; then
       echo "not installed"
       continue

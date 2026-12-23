@@ -1,5 +1,5 @@
 #!/bin/bash
-# LiteLLM Proxy and Admin UI. Listens on loopback; publish it with Cloudflare Tunnel.
+# LiteLLM Proxy and Admin UI. Listens on loopback; other machines come in through Cloudflare Tunnel or WireGuard.
 source "$(dirname "$0")/../scripts/env.sh"
 cd "$ROOT"
 [ -x gateway/.venv/bin/litellm ] || die "not installed, run scripts/setup.sh first"

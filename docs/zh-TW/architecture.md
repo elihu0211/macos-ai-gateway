@@ -63,7 +63,7 @@ config:
 flowchart TB
   C["呼叫端<br/>OpenAI SDK、上傳程式"]
   A["管理者瀏覽器"]
-  E["Cloudflare Tunnel<br/>選用，TLS"]
+  E["Cloudflare Tunnel 或 WireGuard<br/>選用，加密"]
   subgraph gw["閘道：LiteLLM Proxy，4000 埠"]
     direction LR
     L["驗金鑰與模型權限<br/>記用量"] ~~~ U["管理介面"]
@@ -135,6 +135,7 @@ deploy/           對外入口的設定範本
 | python-stdnum | 去識別化 | 卡號的 Luhn 檢查 | LGPL-2.1-or-later |
 | PostgreSQL 18、uv、Node.js | 系統（Homebrew） | 閘道的資料庫、Python 環境、Prisma | PostgreSQL License、MIT 或 Apache-2.0、MIT |
 | cloudflared | 系統（選用） | 其他機器連入的入口（Cloudflare Tunnel） | Apache-2.0 |
+| wireproxy | 系統（選用） | 其他機器連入的入口（WireGuard，在使用者空間執行） | ISC |
 
 `clients/python` 只用標準函式庫。
 
@@ -154,6 +155,7 @@ flowchart TB
   subgraph srv["Mac 伺服器，使用者已登入"]
     subgraph ld["launchd LaunchAgents"]
       P["cloudflared，選用<br/>Cloudflare Tunnel"]
+      V["wireguard，選用<br/>wireproxy"]
       G["gateway"]
       S["每個服務一個<br/>ocr、redact"]
       B["backup<br/>每天 03:30"]
@@ -166,7 +168,9 @@ flowchart TB
   end
   R -->|"update.sh 拉取：由你執行，或 update 工作"| srv
   C -->|"HTTPS，經 Cloudflare"| P
+  C -->|"WireGuard"| V
   P --> G
+  V --> G
   A -->|"4000 埠 /ui"| G
   G --> S
   G --> DB
@@ -334,9 +338,13 @@ macOS 上的 Linux 容器跑在虛擬機裡，用不到 Metal 與 Apple Vision�
 
 ### TLS 是獨立的一塊
 
-閘道只聽本機，其他機器經前面的 Cloudflare Tunnel 連入，見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。不裝它，閘道照常服務本機。
+閘道只聽本機，其他機器經前面的 Cloudflare Tunnel 或 WireGuard 連入，見[讓其他機器連入](deploy-server.md#10-讓其他機器連入)。兩個都不裝，閘道照常服務本機。
 
 Cloudflare [對多數情境建議在 Dashboard 管理 Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/)，好處是任何機器都能改設定。這裡用伺服器上的設定檔，因為「哪些路徑公開」是安全邊界：範本在版控裡，測試會檢查它放行與拒絕哪些路徑。
+
+WireGuard 用 wireproxy，不用 macOS 的 WireGuard App 或 `wg-quick`：它不建網路介面，所以不需要管理員權限，也不會讓對端連到這台 Mac 的其他埠。代價是它轉的是 TCP 連線，不能限制路徑。
+
+launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在執行：`Endpoint` 的主機名它只查一次。所以由 `scripts/wireguard_watch.py` 執行它，每分鐘看一次各對端最後的握手時間，重啟有用時才結束。所有對端共用一個行程。每個對端一個行程可以讓重啟不影響別人，代價是每個對端都要一份設定檔與一個工作；這裡改成只有一個對端停著時不重啟。wireproxy 會拒絕啟動時（例如有主機名查不到）也不重啟，否則還通的通道會一起斷。
 
 ### 已處理掉的相依問題
 
@@ -350,9 +358,9 @@ Cloudflare [對多數情境建議在 Dashboard 管理 Tunnel](https://developers
 
 | 邊界 | 措施 |
 | :--- | :--- |
-| 網路 | 閘道與服務只聽 `127.0.0.1`；對外的 TLS 由 Cloudflare 提供，`cloudflared` 只往外連 |
-| 誰看得到明文 | 在伺服器上或經 SSH tunnel 呼叫時只有這台 Mac；經 Cloudflare Tunnel 時還有 Cloudflare。TLS 以外沒有另一層內容加密，OCR 必須讀到影像 |
-| 管理面 | Tunnel 設定只公開呼叫路徑，管理介面與管理路由走 SSH tunnel；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
+| 網路 | 閘道與服務只聽 `127.0.0.1`；對外的加密由 Cloudflare 的 TLS 或 WireGuard 提供，`cloudflared` 與 `wireproxy` 都只往外連 |
+| 誰看得到明文 | 在伺服器上、經 SSH tunnel 或 WireGuard 呼叫時只有兩端；經 Cloudflare Tunnel 時還有 Cloudflare。傳輸以外沒有另一層內容加密，OCR 必須讀到影像 |
+| 管理面 | Tunnel 設定只公開呼叫路徑，管理介面與管理路由走 SSH tunnel；WireGuard 的對端連得到管理介面，由登入與對端的網路限制擋；API 文件預設關閉（`API_DOCS=true` 才開）；模型只能在 `gateway/config.yaml` 增減，管理介面不行 |
 | 身分 | 呼叫端用虛擬金鑰；主金鑰只做管理 |
 | 文件 API | 閘道轉送到服務；閘道只免驗 `POST /v1/documents`，服務對每個請求向閘道確認金鑰、授權與模型，工作依使用者隔離；這條轉送路由到不了服務的其他端點 |
 | 密鑰 | 存 Keychain，不寫進檔案或行程參數 |

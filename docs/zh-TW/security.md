@@ -6,15 +6,15 @@
 
 | 題目 | 現況 | 一句話 |
 | :--- | :--- | :--- |
-| [1. SSL 檢查](#1-企業防火牆的-ssl-檢查擋得住嗎) | 擋不住 | 對外用公開憑證，信任企業 CA 的電腦會接受攔截；要請對方 IT 排除這個主機名 |
-| [2. 應用層加密](#2-https-被突破後內容還有保護嗎) | 沒做 | TLS 是唯一一層；Cloudflare 與伺服器都看得到影像 |
+| [1. SSL 檢查](#1-企業防火牆的-ssl-檢查擋得住嗎) | Cloudflare Tunnel 擋不住；WireGuard 擋得住 | Tunnel 用公開憑證，信任企業 CA 的電腦會接受攔截，要請對方 IT 排除這個主機名；WireGuard 只認交換過的公鑰 |
+| [2. 應用層加密](#2-https-被突破後內容還有保護嗎) | 沒做 | TLS 或 WireGuard 是唯一一層；伺服器看得到影像，經 Cloudflare Tunnel 時 Cloudflare 也看得到 |
 | [3. 假公鑰](#3-怎麼確認拿到的是真的憑證) | 一般 HTTPS 驗證 | 由系統信任區驗證；看簽發者可以發現企業的檢查設備 |
 | [4. 寫入 SSD](#4-檔案會寫進-ssd-嗎) | 會 | 文件 API 把原始檔留到工作結束，辨識結果再留 24 小時 |
 | [5. 證明銷毀](#5-能證明檔案已經銷毀嗎) | 部分 | 有簽章的刪除紀錄；它不能證明沒有其他複本，也不能證明 SSD 區塊已清除 |
 | [6. 崩潰殘留](#6-崩潰後會留下檔案嗎) | 會，重啟時清 | 強制終止時清理程式不會執行，靠下次啟動補清 |
 | [7. 金鑰](#7-金鑰放在哪裡維運人員能不能匯出) | 部分做到 | 在 Keychain，但能登入服務帳號的人就能匯出 |
 | [8. 側錄](#8-litellm-會不會記下檔案或辨識結果) | 大致做到 | 影像與結果不進資料庫，也不進日誌；錯誤訊息會 |
-| [9. 網路邊界](#9-推論層與外部網路怎麼隔開) | 部分做到 | 推論服務只聽本機；對外入口沒有限流 |
+| [9. 網路邊界](#9-推論層與外部網路怎麼隔開) | 部分做到 | 推論服務只聽本機；對外入口沒有限流；WireGuard 的對端連得到管理介面 |
 | [10. 記憶體](#10-多人同時上傳大檔記憶體會爆嗎) | 部分做到 | 一般掃描頁不會；全部上限同時用滿時可能會 |
 | [11. 引擎](#11-掃描件表格與繁體中文用哪個引擎) | 已做到 | 小型 CTC 模型為主，Vision 備援，語言模型只看拿不定的行 |
 | [12. 惡意 PDF](#12-怎麼防惡意-pdf) | 已做到 | 腳本不會執行；PDF 在沙箱行程解析，超過時間或記憶體只損失一件工作 |
@@ -23,25 +23,27 @@
 
 ### 1. 企業防火牆的 SSL 檢查擋得住嗎
 
-**擋不住。** 其他機器經 Cloudflare 連入，用的是公開憑證。電腦若已信任企業自己的 CA，檢查設備就能解開連線，看到檔案、金鑰與結果。
+**經 Cloudflare Tunnel 擋不住，經 WireGuard 擋得住。** Tunnel 用的是公開憑證。電腦若已信任企業自己的 CA，檢查設備就能解開連線，看到檔案、金鑰與結果。以下是用 Tunnel 時的情形：
 
 - **TLS 1.3 本身擋不住。** 檢查設備用企業自己的 CA 簽一張假憑證，電腦若已信任那個 CA，驗證就會通過，與 TLS 版本無關。
 - **不能靠釘選憑證。** Cloudflare 會定期更換憑證，也[不支援釘選](https://developers.cloudflare.com/ssl/reference/certificate-pinning/)。
 - **請對方的 IT 把這個主機名排除在解密之外。** 有沒有被檢查，看收到的憑證是誰簽的，見[第 3 題](#3-怎麼確認拿到的是真的憑證)。
 
+[WireGuard](deploy-server.md#改用-wireguard) 不用憑證，也不看電腦信任哪些 CA：兩端各自只接受事先交換的那把公鑰，中間的設備只能放行或擋掉。但呼叫端程式到對端 WireGuard 那一段是明文 HTTP，要由對端保護。
+
 ### 2. HTTPS 被突破後，內容還有保護嗎
 
-**沒有。** 影像以 base64 放在 JSON 裡，PDF 原樣上傳；TLS 一旦被解開，檔案、虛擬金鑰與辨識結果都是明文。
+**沒有。** 影像以 base64 放在 JSON 裡，PDF 原樣上傳；TLS 或 WireGuard 一旦被解開，檔案、虛擬金鑰與辨識結果都是明文。
 
 - **「零知識」不成立。** OCR 必須讀到影像，伺服器一定看得到明文。對外請不要這樣宣稱。
 - **瀏覽器的 Web Crypto 防不了能改流量的人**，因為他也能改掉負責加密的網頁程式。本專案也沒有自己的上傳網頁。
-- **不能讓第三方看到的文件不要經 Cloudflare Tunnel。** TLS 在 Cloudflare 的節點解開，Cloudflare 看得到內容。改在伺服器上處理，或用 [SSH tunnel](deploy-server.md#8-發金鑰) 呼叫，內容到這台 Mac 才解開。
+- **不能讓第三方看到的文件不要經 Cloudflare Tunnel。** TLS 在 Cloudflare 的節點解開，Cloudflare 看得到內容。改用 [WireGuard](deploy-server.md#改用-wireguard) 或 [SSH tunnel](deploy-server.md#8-發金鑰) 呼叫，或在伺服器上處理，內容到這台 Mac 才解開。
 
 還沒做：文件 API 的信封加密（HPKE），讓只有 OCR 服務解得開。要經 Cloudflare 傳送、又不能讓它看到內容時才值得做，而且回傳的結果也要一起加密。
 
 ### 3. 怎麼確認拿到的是真的憑證
 
-**由系統的信任區驗證，和一般 HTTPS 網站一樣。不要關掉憑證驗證。** 憑證由 Cloudflare 申請，[簽發者是 Let's Encrypt、Google Trust Services 或 SSL.com](https://developers.cloudflare.com/ssl/reference/certificate-authorities/)，[效期 90 天](https://developers.cloudflare.com/ssl/reference/certificate-validity-periods/)、自動更換，所以不要核對指紋。
+**由系統的信任區驗證，和一般 HTTPS 網站一樣。不要關掉憑證驗證。**（WireGuard 沒有憑證：公鑰要由你確實認識的管理者交給你。）憑證由 Cloudflare 申請，[簽發者是 Let's Encrypt、Google Trust Services 或 SSL.com](https://developers.cloudflare.com/ssl/reference/certificate-authorities/)，[效期 90 天](https://developers.cloudflare.com/ssl/reference/certificate-validity-periods/)、自動更換，所以不要核對指紋。
 
 在呼叫端看簽發者；是企業的 CA，就代表連線途中被解開了：
 
@@ -102,6 +104,7 @@ openssl s_client -connect ai.example.com:443 -servername ai.example.com </dev/nu
 - **要防維運人員，靠帳號隔離：** 服務用專用的 macOS 帳號執行，維運人員不拿它的密碼，也沒有 `sudo`。管理工作改用個人的管理帳號，見[改用個人管理員帳號](operations.md#改用個人管理員帳號)。專用帳號的完整流程未實測。
 - **Secure Enclave 放不進主金鑰。** 它只保管自己產生的 P-256 金鑰。LiteLLM 也需要明文的金鑰才能運作。
 - **目前沒有「解密用的私鑰」**，因為沒有應用層加密。對外入口要保護的是 `~/.cloudflared/` 的[兩份憑證](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/)：`cert.pem` 能管理帳號裡所有 Tunnel，建好就刪；`<UUID>.json` 能執行這個 Tunnel，拿到的人可以另開一個連線端，接走一部分請求（推論，未實測）。
+- **WireGuard 的私鑰也在登入 Keychain**（`WIREGUARD_PRIVATE_KEY`），啟動時經環境變數交給 wireproxy，不寫進設定檔。拿到它的人可以向對端冒充這台 Mac，收到對端送來的檔案與金鑰；外洩時[換一把](deploy-server.md#使用時要知道)，並請對端換掉公鑰。
 - **要讓 PostgreSQL 驗密碼。** Homebrew 的預設不驗，同一台 Mac 上的其他帳號可以直接讀寫資料庫。`healthcheck.sh` 發現時會警告，改法見[部署第 4 步](deploy-server.md#4-安裝工具)。
 
 ### 8. LiteLLM 會不會記下檔案或辨識結果
@@ -126,8 +129,10 @@ LiteLLM 有兩個環境變數會讓內容開始被記錄，所以 `settings.env`
 | OCR、去識別化服務 | `127.0.0.1` | 寫死，不能用設定改 |
 | LiteLLM | 預設 `127.0.0.1` | `GATEWAY_HOST` 可以打開，但那是明文 HTTP，只適合測試 |
 | `cloudflared` | 不開對內的埠；本機有一個指標埠 | 往外連到 Cloudflare，只轉呼叫路徑，管理介面不公開 |
+| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000，不在這台 Mac 的網路介面上；往外連用一個隨機的 UDP 埠；本機有一個狀態埠 | 只有交換過公鑰的對端連得到；它轉的是整個連線，不分路徑。這台 Mac 上的任何程式都能從狀態埠看到對端的公鑰、位址與流量，看不到私鑰 |
 
 - **對外入口沒有限流。** Cloudflare Free 只有[一條速率限制規則，而且只能依 IP 計數](https://developers.cloudflare.com/waf/rate-limiting-rules/)，部署步驟沒有設定它。改由 LiteLLM 限制每把金鑰：新金鑰預設同時 16 件、每分鐘 600 件，可以[另外指定](deploy-server.md#8-發金鑰)。在這個預設之前建的金鑰沒有上限，要自己補設。文件上傳不受閘道的速率限制，只有件數上限。
+- **WireGuard 的對端連得到管理介面與管理 API。** 它不像 Cloudflare Tunnel 能只放行呼叫路徑，只剩登入與金鑰擋著。在對端用防火牆或網路政策限制誰能連，並且不要把主金鑰交給對端。
 - **綁 `127.0.0.1` 不分帳號。** 同一台 Mac 上的任何程式都能不帶金鑰使用推論服務，但看不到別人的文件工作。
 
 ## 記憶體、引擎與惡意檔案
@@ -203,7 +208,8 @@ LiteLLM 有兩個環境變數會讓內容開始被記錄，所以 `settings.env`
 
 **可以說：**
 
-- 傳輸使用 TLS。從其他機器呼叫時，TLS 在 Cloudflare 解開，再經 Cloudflare Tunnel 送到伺服器；Cloudflare 是看得到內容的第三方。
+- 經 Cloudflare Tunnel 呼叫時，傳輸使用 TLS，在 Cloudflare 解開，再送到伺服器；Cloudflare 是看得到內容的第三方。
+- 經 WireGuard 呼叫時，內容在兩端之間加密，不經過第三方的解密點。
 - 透過文件 API 上傳的原始檔在工作結束後刪除，辨識結果在完成 24 小時後刪除，也可以隨時要求刪除。
 - 影像與辨識結果不寫入閘道的資料庫與日誌；用量紀錄保存 90 天。
 - 文件刪除後可取得伺服器簽章的刪除紀錄。

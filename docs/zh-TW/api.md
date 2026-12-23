@@ -26,7 +26,7 @@
 | 可用的模型 | `GET /v1/models`。金鑰綁了還沒在管理介面建立的使用者時，清單是空的，但模型照樣能用 |
 | 逾時 | 含排隊可能要數分鐘，呼叫端的逾時請設 600 秒 |
 
-對外位址用公開憑證，程式不用另外設定。經 Cloudflare Tunnel 的請求要在 125 秒內有回應，更久的工作用[文件 API](documents-api.md)。
+對外位址用公開憑證，程式不用另外設定。經 Cloudflare Tunnel 的請求要在 125 秒內有回應，更久的工作用[文件 API](documents-api.md)。經 WireGuard 時沒有這個限制，位址是 `http://` 加伺服器的 VPN 位址。
 
 ### 用 Postman 試
 

@@ -201,16 +201,23 @@ Without the SikaDeer weights, give `client.py` and `curl` the model `pp-ocr` and
 
 ## 10. Let other machines in
 
-The gateway listens on loopback only. Skip this step if every caller runs on the server. Other machines come in through Cloudflare Tunnel: `cloudflared` connects from the server out to Cloudflare, so no inbound port is opened. You need a [domain whose DNS Cloudflare manages](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/); the examples use `ai.example.com`.
+The gateway listens on loopback only. Skip this step if every caller runs on the server. Other machines come in by one of two ways. In both this Mac connects outwards, so no inbound port is opened, and you can use both at once:
 
-| | Cloudflare Tunnel (checked 2026-12) |
-| :--- | :--- |
-| Certificate | Public, nothing to install for callers. It [covers the domain and one level below it](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/) only, so do not use a name such as `api.ai.example.com` |
-| Path of the data | Passes through Cloudflare and is decrypted there |
-| Limits | [100 MB upload](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/) on Free and Pro; [125 seconds to answer](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), then 524 |
-| Firewall | Only [outbound port 7844](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/): UDP for QUIC, TCP when that is blocked |
+- **The caller is a cluster or server of your own: use [WireGuard](#use-wireguard-instead).** The content passes no third party.
+- **The caller cannot run a VPN, or you need a public address: use Cloudflare Tunnel**, with the steps below.
 
-**Documents that no third party may see do not belong here.** Process them on the server, or call `http://127.0.0.1:4000` through the SSH tunnel of step 8: the content is then opened only on this Mac.
+| | Cloudflare Tunnel (checked 2026-12) | WireGuard |
+| :--- | :--- | :--- |
+| What the caller needs | Nothing to install | WireGuard, with a UDP port that this Mac can reach |
+| Path of the data | Passes through Cloudflare and is decrypted there | Encrypted from end to end of the VPN; nobody on the way can open it |
+| Who can connect | Anyone, to the calling paths only | Only peers whose public key you have; they reach the whole gateway, `/ui` included |
+| Address and certificate | `https://` with a public certificate, which [covers the domain and one level below it](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/) only: do not use a name such as `api.ai.example.com` | `http://` and the VPN address, no certificate |
+| Limits | [100 MB upload](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/) on Free and Pro; [125 seconds to answer](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), then 524 | None of its own |
+| Firewall of this Mac | Only [outbound port 7844](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-with-firewall/): UDP for QUIC, TCP when that is blocked | Outbound UDP to the peer's port |
+
+**Documents that no third party may see do not belong in Cloudflare Tunnel.** Use WireGuard, process them on the server, or call `http://127.0.0.1:4000` through the SSH tunnel of step 8: the content is then opened only on this Mac.
+
+Cloudflare Tunnel needs a [domain whose DNS Cloudflare manages](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/); the examples use `ai.example.com`.
 
 ### Create the tunnel
 
@@ -312,6 +319,136 @@ curl -s -o /dev/null -w '%{http_code}\n' https://ai.example.com/ui
 
 Callers use `https://ai.example.com/v1`. Anyone can reach this address, so give every caller its own key with a rate limit. To admit only certain machines, Cloudflare can ask for an [Access service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) or a [client certificate](https://developers.cloudflare.com/ssl/client-certificates/) (not tried with this project).
 
+### Use WireGuard instead
+
+This Mac runs [wireproxy](https://github.com/windtf/wireproxy) (ISC licence), which connects out to every peer and passes what a peer sends to TCP 4000 of the VPN address on to the gateway. It runs in user space: no network interface and no administrator rights, and the gateway still listens on `127.0.0.1` only.
+
+First exchange these values with whoever runs the peer. Each private key stays on the machine that made it and is never exchanged:
+
+| You give | You get |
+| :--- | :--- |
+| The public key of this Mac | The public key of the peer |
+| The VPN address of this Mac | The VPN address of the peer |
+| | The public address and UDP port of the peer's WireGuard |
+
+For the VPN addresses choose private ones that no network on either side uses, one for each end; `192.0.2.1` below is reserved for documentation. The peer's firewall has to let that UDP port in, and the network of this Mac has to let UDP out.
+
+#### Install
+
+`wireguard-tools` is only for making the key:
+
+```bash
+brew install wireguard-tools
+```
+
+wireproxy is not in Homebrew. Take the official release and compare its hash, which has to print `OK`:
+
+```bash
+curl -fL -o /tmp/wireproxy.tar.gz https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_darwin_arm64.tar.gz
+```
+
+```bash
+echo '28d34342c48c309b628d9c06ab4efc05b82fba49821f360605c02139c02547a5  /tmp/wireproxy.tar.gz' | shasum -a 256 -c && mkdir -p ~/.local/bin && tar -xzf /tmp/wireproxy.tar.gz -C ~/.local/bin wireproxy && rm /tmp/wireproxy.tar.gz
+```
+
+#### Make the key
+
+The private key goes straight into the Keychain, neither shown nor written to a file ([unlock it](#3-unlock-the-keychain-over-ssh) first over SSH). If there is one already this fails and leaves it alone:
+
+```bash
+printf 'add-generic-password -a "%s" -s WIREGUARD_PRIVATE_KEY -w "%s"\n' "$USER" "$(wg genkey)" | security -i
+```
+
+Print the public key and give it to the peer:
+
+```bash
+security find-generic-password -a "$USER" -s WIREGUARD_PRIVATE_KEY -w | wg pubkey
+```
+
+#### Fill in the configuration
+
+```bash
+conf="$HOME/Library/Application Support/macos-ai-gateway/wireproxy.conf"; mkdir -p "$(dirname "$conf")" && cp ~/macos-ai-gateway/deploy/wireproxy.example.conf "$conf" && chmod 600 "$conf"
+```
+
+In `wireproxy.conf` fill in both VPN addresses and the peer's public key, public address and port, with one `[Peer]` section for each peer. Leave the `PrivateKey` line as it is. Then check that the file is valid; it has to print `Config OK`:
+
+```bash
+cd ~/macos-ai-gateway && scripts/wireguard.sh --check
+```
+
+#### Run WireGuard as a service
+
+```bash
+echo 'WIREGUARD=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+```
+
+`install` restarts every service, and nothing can be read until the models are loaded:
+
+```bash
+cd ~/macos-ai-gateway && scripts/service.sh install
+```
+
+#### Check WireGuard
+
+`wireguard` has to be `running` in `scripts/service.sh status`. That only says the program runs; once the two ends have met, the log has this line:
+
+```bash
+grep "Received handshake response" ~/Library/Logs/macos-ai-gateway/wireguard.log | tail -3
+```
+
+Then call the VPN address of this Mac from the peer. Without a key the answer has to be 401:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://192.0.2.1:4000/v1/models
+```
+
+Callers use `http://<VPN address of this Mac>:4000/v1`. That there is no `https://` is as it should be: WireGuard encrypts everything between the two ends. The way from the calling program to the peer's WireGuard is for the peer to protect.
+
+#### Check that it recovers by itself
+
+Do this before callers depend on it. Nobody may have to step in; try the `curl` above from the peer each time:
+
+| Do | Passes when |
+| :--- | :--- |
+| End the program: `pkill -x wireproxy` | It answers again within a minute |
+| Take this Mac off the network for ten minutes, then connect it again | It answers within 7 minutes of that |
+| Restart this Mac and log in | It answers within 7 minutes of the gateway being up |
+| Have the peer set up its WireGuard anew, with the same keys | It answers within 7 minutes of that |
+| With several peers, have one stop | The others keep getting answers |
+| Leave it alone for 24 hours | The command below prints nothing from that time |
+
+```bash
+grep "starting again" ~/Library/Logs/macos-ai-gateway/wireguard.log
+```
+
+#### What to know when using it
+
+- **A peer reaches the whole gateway, `/ui` and the management API included**, with only the login and the keys in between. Restrict on the peer's side who may connect to port 4000, and hand out virtual keys only. No other port can be reached.
+- **The gateway sees `127.0.0.1` as the address of every call.** Tell callers apart in the usage records by their keys. When somebody keeps failing to sign in at `/ui`, administrators who come through the SSH tunnel are blocked for a while too. With `TRUST_LOCAL_PROXY=true` it is the other way round, and a peer can claim any address: do not set it unless you use Cloudflare Tunnel.
+- **While the gateway is down, a call waits until the caller's own timeout** instead of failing at once: wireproxy 1.1.3 does not close the connection when it cannot reach the gateway, which is [fixed but not released](https://github.com/windtf/wireproxy/pull/223) (checked 2026-12). On an install or a restart `wireguard` starts only after the gateway, so this mostly happens when the gateway itself crashes. Callers need a timeout.
+- **It starts again by itself when the tunnel is dead**: when no peer has answered for 5 minutes, or when one that no longer answers has a host name in `Endpoint` that now leads to another address. That takes the tunnels of all peers down for some seconds and breaks the calls under way, so callers should retry. One peer that is merely off is no reason, and leaves the others alone.
+
+After a change to `wireproxy.conf`, such as one more peer, or to the key, restart this job alone:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/local.macos-ai-gateway.wireguard
+```
+
+To change the key, delete the Keychain item (the first command below), make a new one, give the new public key to the peer, and then restart.
+
+#### Remove WireGuard
+
+Delete `WIREGUARD=true` from `settings.env` and run `scripts/service.sh install` again. Then delete the key, the configuration and the program, and ask the peer to delete the public key of this Mac:
+
+```bash
+security delete-generic-password -a "$USER" -s WIREGUARD_PRIVATE_KEY
+```
+
+```bash
+rm "$HOME/Library/Application Support/macos-ai-gateway/wireproxy.conf" ~/.local/bin/wireproxy && brew uninstall wireguard-tools
+```
+
 ## 11. Acceptance
 
 | Check | Passes when |
@@ -320,5 +457,5 @@ Callers use `https://ai.example.com/v1`. Anyone can reach this address, so give 
 | The four calls of step 9 | All three readings print text, and de-identification writes an image |
 | `scripts/backup.sh` | It prints the backup file path |
 | Run the models on your real documents | The error rate is acceptable (the [evaluation](ocr-evaluation.md) numbers do not represent your documents) |
-| A call from another machine, if step 10 applies | It succeeds over `https://`, and `/ui` is refused |
+| A call from another machine, if step 10 applies | Cloudflare Tunnel: it succeeds over `https://`, and `/ui` is refused. WireGuard: it succeeds from the peer at the VPN address |
 | [Load test](operations.md#tune-concurrency) | You have settled on the process counts |

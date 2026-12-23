@@ -80,6 +80,7 @@ class Gateway:
     trust_local_proxy: bool
     require_ci: bool
     auto_update: bool
+    wireguard: bool
     log_dir: Path
     backup_dir: Path
     backup_keep: Positive

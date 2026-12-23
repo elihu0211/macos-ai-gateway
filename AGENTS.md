@@ -12,7 +12,7 @@
 | `clients/python/` | Python 客戶端 |
 | `config/defaults.env` | 所有設定的名稱與預設值 |
 | `scripts/` | 安裝、服務管理、更新、備份、測試 |
-| `deploy/` | 對外入口的設定範本（Cloudflare Tunnel） |
+| `deploy/` | 對外入口的設定範本（Cloudflare Tunnel、WireGuard） |
 | `docs/en/`、`docs/zh-TW/` | 文件；元件與程式檔的對應見[架構](docs/zh-TW/architecture.md#元件) |
 
 ## 指令
@@ -38,7 +38,7 @@ scripts/test.sh
 - **PR 的 CI 只跑 `lint`**。綠燈不代表測試過了，推送前在本機跑 `scripts/test.sh`。改到安裝腳本、launchd 或 `gateway/config.yaml` 時，合併前另外執行 `gh workflow run ci.yml --ref <分支>`。
 - **文件與程式同一個提交**，`docs/en/` 與 `docs/zh-TW/` 一起改；索引是兩份 README。操作步驟只寫在本 repo 的文件。
 - **改了 `/v1/documents` 或 `/v1/ocr` 的欄位或路徑**，重產 OpenAPI（`uv run --project services/ocr python services/ocr/export_openapi.py`），並更新 `docs/postman/` 的集合。
-- **服務只聽 `127.0.0.1`**，本身沒有完整的認證；對外一律經閘道與 Cloudflare Tunnel。
+- **服務只聽 `127.0.0.1`**，本身沒有完整的認證；對外一律經閘道，入口是 Cloudflare Tunnel 或 WireGuard。
 - **不把密鑰放進 repo 或 CI**。密鑰在 Keychain。
 - **範例與測試只用虛構資料**。輸入與辨識結果不寫進日誌。
 - **架構圖改 `docs/assets/` 的 `.yml` 再重畫**，不直接改 PNG。
