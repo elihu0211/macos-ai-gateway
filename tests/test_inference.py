@@ -9,6 +9,7 @@ import time
 import unittest
 from multiprocessing.connection import Listener
 from typing import Any, cast
+from unittest import mock
 
 import numpy as np
 
@@ -173,7 +174,8 @@ class Served(unittest.TestCase):
 
     def test_a_run_that_fails_there_is_done_here(self):
         self.server.gpu = {"det": cast("Any", type("Broken", (), {
-            "sessions": {(1, 3, 64, 64): None}, "run": lambda self, tensor: 1 / 0})())}
+            "sessions": {(1, 3, 64, 64): None}, "fit": lambda self, shape: (1, 3, 64, 64),
+            "run": lambda self, tensor: 1 / 0})())}
         self.serve()
         link = self.link()
         link.built(5)
@@ -181,6 +183,23 @@ class Served(unittest.TestCase):
         page = np.zeros((1, 3, 64, 64), np.float32)
         self.assertEqual(float(remote.run(page).max()), 1.0)
         self.assertEqual(float(remote.run(page).max()), 1.0)  # and the link still works
+
+    def test_a_request_nobody_can_receive_is_not_waited_for(self):
+        self.serve()
+        link = self.link()
+        link.built(5)
+        with mock.patch.object(self.server, "lane", side_effect=[ZeroDivisionError, self.server.lanes[None]]), \
+                mock.patch.object(threading, "excepthook"):
+            began = time.monotonic()
+            self.assertIsNone(link.call("run", "det", np.zeros((1, 3, 64, 64), np.float32)))
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_model_that_was_not_built_is_an_error_not_a_wait(self):
+        self.serve()
+        link = self.link()
+        link.built(5)
+        for op, *extra in (("run",), ("read", np.zeros(0, np.int32))):
+            self.assertIsNone(link.call(op, "other", np.zeros((1, 3, 64, 64), np.float32), *extra))
 
 
 class Absent(unittest.TestCase):

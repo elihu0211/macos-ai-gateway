@@ -204,7 +204,7 @@ class ReaderA(unittest.TestCase):
                     mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=gpu):
                 return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
 
-    def test_the_gpu_reads_two_lines_a_call_at_the_width_those_two_need(self):
+    def test_the_gpu_reads_two_lines_a_call_at_the_width_of_the_shape_that_holds_them(self):
         asked, widest = [], []
 
         def answer(tensor):  # the class of every frame is 1, "a", as long as the canvas
@@ -220,7 +220,7 @@ class ReaderA(unittest.TestCase):
                                fixed_shapes.FixedShapes.read(gpu, t, b)):
             lines = [np.full((48, width, 3), 255, np.uint8) for width in (900, 100, 600, 200, 500)]
             read = reader.read(lines)
-        self.assertEqual([(shape[0], shape[3]) for shape in asked], [(2, 320), (2, 600), (1, 900)])
+        self.assertEqual([(shape[0], shape[3]) for shape in asked], [(2, 320), (2, 640), (1, 960)])
         self.assertEqual(widest, [320, 640, 960])  # 100 and 200, 500 and 600, 900 alone
         self.assertEqual([r.text for r in read], ["a"] * 5)
 

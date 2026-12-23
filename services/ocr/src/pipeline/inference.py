@@ -146,7 +146,8 @@ class _Server:
             lane.arrived.notify()
 
     def bucket(self, request: _Request) -> Shape | None:
-        return self.gpu[request.kind].fit((1, *request.array.shape[1:]))
+        gpu = self.gpu.get(request.kind)
+        return gpu.fit((1, *request.array.shape[1:])) if gpu else None
 
     def take(self, lane: _Lane) -> list[_Request]:
         """The next request, and for lines the waiting ones that the same shape reads."""
@@ -168,7 +169,9 @@ class _Server:
         """Answer the requests of `group`, taking each out once it is answered: a worker that had a second answer, an
         error after its result, would take the one after for the answer to its next call."""
         if group[0].op == "close":
-            group.pop().peer.close()
+            peer = group.pop().peer
+            peer.close()
+            peer.connection.close()  # one that is still there, because its request could not be received, stops waiting
             return
         gpu = self.gpu[group[0].kind]
         if group[0].op == "run":
