@@ -166,7 +166,7 @@ probs  [B, T, 18710]       18,708 個字元＋blank＋空格
 Reader B（SikaDeer-Flash）：
 
 ```
-image  [1, 3, H, W]        短邊 ≥ 48、長邊 ≤ 1280、白底補到 32 的倍數
+image  [1, 3, H, W]        短邊 ≥ 48、長邊 ≤ 1280、面積 ≤ 768×768、白底補到 32 的倍數
   └─▶ ConvNeXt stem（64/128/256）＋12 層 Transformer（768 維）
 feats  [1, H/16, W/16, 768]
   └─▶ CTC 頭：沿短軸平均 → [W/16, 768]
@@ -297,7 +297,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 ```
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
-- `enable_cpu_mem_arena = False`：一張大圖用過的記憶體會歸還。
+- `enable_cpu_mem_arena = False`：ONNX Runtime 不留用過的記憶體。macOS 的 malloc 自己也會留，而且算在程序的用量裡，所以 `worker.py` 替工作程序設 `MallocLargeCache=0`。
 - Reader A 可另建 GPU 的 session（預設關閉，`OCR_COREML=true` 開啟；偵測要在 `det_shapes` 列出形狀才會建；`pipeline/fixed_shapes.py`，設定在 `coreml:`）：`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，並用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用）。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，每批只補到這幾行需要的寬度），輸出再切回原大小。沒有形狀容得下、session 建不起來、執行失敗、`OCR_COREML=false` 都走原本的 CPU session。多個行程同時啟動時用 `var/coreml/.build.lock` 輪流編譯，建完才寫 `.complete`，被中斷的資料夾下次會被清掉重建。
 - 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
@@ -310,11 +310,10 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 | 行程 | 峰值 |
 | --- | ---: |
 | full ×1 | CPU 6.4 GB，另一次 6.6 GB；GPU（`mps`）4.9 GB |
-| dual ×2 | 各 2.3–2.6 GB |
-| fast ×4 | 各約 1 GB；做過 `markdown`、`json` 後各多約 0.6 GB |
-| 合計（含 HTTP 行程） | 約 16 GB；`fast` 全部載入版面模型時約 19 GB |
+| dual | 各 2.4 GB；允許的最大頁面 2.9 GB |
+| fast（含 `markdown`） | 各 2.1 GB；允許的最大頁面 2.7 GB |
 
-開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字。合計以 `full` 在 CPU 上計算。48 GB 機器上還有約 29 GB 給系統、閘道與資料庫。以上量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心），**48 GB 目標機未實測**。
+開啟 Core ML（預設關閉）時，每個 `fast` 行程約 3.8 GB，關閉時 1.8 GB（讀完 80 頁後的 `footprint`；RSS 看不到 GPU 記憶體）。所以開啟時把 `fast` 減半：2 個 GPU 行程的峰值合計 9.5 GB，4 個 CPU 行程 9.3 GB，而前者兩輪分別快 4.9 與 2.6 倍（機器忙碌時量的）。表中是關閉時的數字：`dual` 與 `fast` 量測於 48 GB 的 M5 Max，讀 152 張手機翻拍與掃描；`full` 與本段其餘數字量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心）。記憶體花在哪裡、全部加起來多少，見[架構](../../../docs/zh-TW/architecture.md#記憶體按峰值配)。
 
 | 工作 | 耗時 |
 | --- | --- |
