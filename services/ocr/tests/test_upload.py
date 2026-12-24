@@ -86,14 +86,15 @@ class Upload(Served):
     async def test_places_to_be_stamped(self):
         asked = []
 
-        async def submit(pool, function, payload, request, batch=False):
-            source, result, task, fields = payload
+        def described(payload):
+            source, options, task, fields = payload
             asked.append((task, list(fields)))
-            return {**result, "regions": [], "fields": [], "stamps": [], "stamp_places": []}
+            size, result = reading(jobs.Read(source, options))
+            return size, {**result, "regions": [], "fields": [], "stamps": [], "stamp_places": []}
 
         uri = "data:image/png;base64," + base64.b64encode(file_of("PNG")).decode()
         gateway = {"document": {"type": "image_url", "image_url": uri}, "stamp_fields": ["公司章", "主管"]}
-        with mock.patch.object(worker, "submit", submit):
+        with mock.patch.object(jobs, "pp_ocr_described", described):
             for body in (multipart(file_of("PNG"), stamp_fields="公司章, 主管"),
                          (json.dumps(gateway).encode(), "application/json")):
                 out = await post(*body)

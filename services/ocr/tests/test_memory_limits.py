@@ -128,18 +128,22 @@ class Pools(unittest.IsolatedAsyncioTestCase):
 
 class Processes(unittest.TestCase):
     def test_a_pool_fills_the_cores_and_stays_within_the_memory(self):
-        for cores, memory, coreml, fast, dual in (
-                (18, 48, False, 9, 4), (18, 36, False, 9, 4), (18, 48, True, 9, 4), (8, 24, False, 4, 2),
-                (8, 24, True, 2, 2),
-                (4, 16, False, 2, 1), (8, 8, False, 1, 1)):
-            with self.subTest(cores=cores, memory=memory, coreml=coreml):
-                self.assertEqual([worker.processes(pool, cores, memory, coreml) for pool in ("fast", "dual")],
+        self.assertEqual(worker.full_processes(48), 2)
+        self.assertEqual(worker.full_processes(64), 2)
+        self.assertEqual(worker.full_processes(24), 1)
+        for cores, memory, coreml, full_workers, fast, dual in (
+                (18, 48, False, 1, 9, 4), (18, 36, False, 1, 9, 4), (18, 48, True, 1, 9, 6),
+                (18, 48, True, 2, 8, 6), (8, 24, False, 1, 4, 2), (8, 24, True, 1, 2, 2),
+                (4, 16, False, 1, 2, 1), (8, 8, False, 1, 1, 1)):
+            with self.subTest(cores=cores, memory=memory, coreml=coreml, full_workers=full_workers):
+                self.assertEqual([worker.processes(pool, cores, memory, coreml, full_workers) for pool in ("fast", "dual")],
                                  [fast, dual])
 
     def test_every_process_that_was_asked_for_can_work(self):
         for workers, cores in ((9, 18), (12, 18), (30, 18), (1, 4)):
             with self.subTest(workers=workers, cores=cores):
                 self.assertGreaterEqual(cores // worker.cost("fast", workers, cores), min(workers, cores))
+        self.assertEqual(worker.cost("dual", 6, 18, coreml=True), 3)
 
 
 if __name__ == "__main__":

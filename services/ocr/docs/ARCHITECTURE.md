@@ -68,8 +68,8 @@ flowchart TB
   end
   subgraph read["逐行雙讀：CTC、不生成文字"]
     direction LR
-    A["Reader A<br/>PP-OCRv6 rec<br/>CPU，可選 GPU"] --> ARB{{"arbiter.py"}}
-    B["Reader B<br/>SikaDeer-Flash<br/>CPU"] --> ARB
+    A["Reader A<br/>PP-OCRv6 rec<br/>CPU，可選 CoreML GPU"] --> ARB{{"arbiter.py"}}
+    B["Reader B<br/>SikaDeer-Flash<br/>CPU，可選 MPS BF16"] --> ARB
   end
   T["完整版解碼器（GPU）<br/>只看這行裁圖"]
   OUT["文字與覆核標記<br/>每行框、信心度、讀法<br/>quality.py：這一頁好不好讀"]
@@ -107,7 +107,7 @@ flowchart LR
   style pools fill:transparent,stroke:#2a7de1,stroke-width:1.5px
 ```
 
-`OCR_COREML=true` 時，`fast` 與 `dual` 把偵測與 Reader A 交給持有 GPU session 的推論行程（第 6 節）。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
+`OCR_COREML=true` 時，`fast` 與 `dual` 把偵測、Reader A（CoreML）與 Reader B（SikaDeer-Flash，PyTorch MPS BF16）交給同一個持有 GPU 模型的推論行程（第 6 節），各工作行程保留 CPU ONNX session 作為退路。三個行程池讓快的工作不必排在慢的後面。`full` 佇列滿或行程當掉時，`hybrid-ocr` 不回錯誤，直接回雙讀結果並保留覆核標記。
 
 ## 3. 模型與權重拆解
 
@@ -138,7 +138,7 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 | --- | --- | ---: | --- | --- |
 | PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
 | PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
-| SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 FP32 380 MB） | ONNX Runtime CPU（或 PyTorch CPU） |
+| SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 safetensors / FP32 380 MB） | ONNX Runtime CPU（`OCR_COREML=true` 可走單一推論行程的 PyTorch MPS BF16） |
 | SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch GPU（`mps`），沒有時用 CPU |
 | PP-LCNet_x1_0_doc_ori | 整頁方向 | — | ONNX 7 MB | ONNX Runtime CPU |
 | PP-DocLayoutV3 | 版面區塊 | — | ONNX 128 MB | ONNX Runtime CPU |
@@ -295,9 +295,9 @@ result = DualReadEngine(config, full.read_lines).read(rgb)
 
 | 行程池 | 行程數（預設） | 每行程執行緒 | 依據 |
 | --- | --- | --- | --- |
-| fast | 每 2 個核心 1 個 | 偵測 4、A 4（4 條單緒並行） | 短工作，多行程提高吞吐 |
-| dual | 每 4 個核心 1 個 | 偵測 4、A 4、B 4（A、B 都是 4 條單緒並行） | 8 效能核心上，整頁每分鐘 1／2／3 行程為 38／46／41 頁（A 改成單緒並行前量的） |
-| full | 1 | PyTorch 8 | 模型大，只留一份；等待中的爭議行併成一批 |
+| fast | GPU 預設依核心與記憶體計算（M5 Max 48 GB：`8`） | 偵測 4、A 4（GPU 模式下 `rec_batch: 4`） | 短工作，多行程提高吞吐 |
+| dual | GPU 模式下每 3 核心 1 個（M5 Max 48 GB：`6`） | 偵測 4、A 4、B 4（GPU 推論合併上限 `MERGE_LINES: 64`） | 偵測與兩讀皆走 GPU 推論行程，釋放 CPU 核心 |
+| full | ≥ 48 GB 自動為 `2`（`OCR_FULL_WORKERS` 可覆寫），其餘為 `1` | PyTorch 8（CPU 備援） | 48 GB 統一記憶體可同時駐留兩份 MPS 完整版（`kv` / `sikadeer-ocr` 併發）；等待中的爭議行併批上限 `OCR_BATCH_LINES: 64` |
 
 核心不含節能核心，行程數另受記憶體限制；`fast` 與 `dual` 共用核心，誰有工作給誰，見[架構文件](../../../docs/zh-TW/architecture.md#兩個行程池共用核心)。
 
@@ -318,7 +318,12 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 
 - `allow_spinning = 0`：多行程並存時，閒置執行緒不可空轉占核心。
 - `enable_cpu_mem_arena = False`：ONNX Runtime 不留用過的記憶體。macOS 的 malloc 自己也會留，而且算在程序的用量裡，所以 `worker.py` 替工作程序設 `MallocLargeCache=0`。
-- 偵測與 Reader A 可改在 GPU 上跑（預設關閉，`OCR_COREML=true` 開啟；`det_shapes: []` 讓偵測留在 CPU）：**一個推論行程**（`pipeline/inference.py`）持有全部 CoreML session，每個 session 一個執行緒，工作行程只做前後處理。偵測輸入與文字行經共享記憶體送過去，控制訊息走 Unix socket（金鑰是行程家族的 `authkey`）。文字行在推論端取每格的最大類別與機率才送回（原始機率太大）。已經在等同一寬度的辨識請求併進同幾次推論，不為了湊批而等待（上限 32 行）。`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用），建完才寫 `.complete`，被中斷的資料夾下次清掉重建。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，只有落在同一個形狀的行才同批），輸出再切回原大小。推論行程死掉由服務重啟（退避到 60 秒），單次推論超過 120 秒自行退出。沒有形狀容得下、session 建不起來、執行失敗、推論行程不在、`OCR_COREML=false` 都走工作行程自己的 CPU session。工作行程的共享記憶體由推論端讀它的那個執行緒在請求處理完後才關閉：numpy 陣列擋不住關閉，提早關會讓推論行程 segfault。
+- 偵測、Reader A 與 Reader B（SikaDeer-Flash）預設在 GPU 上跑（針對 Mac Studio M5 Max 48 GB 伺服器調校，`OCR_COREML=false` 可關閉；`det_shapes: []` 讓偵測留在 CPU）：**一個推論行程**（`pipeline/inference.py`）持有全部 CoreML session 與 Flash MPS 模型，每個 session 與 Flash 各自一條執行緒（互不阻塞），工作行程只做前後處理。Flash 直接讀取 `models/sikadeer-flash-ocr/model.safetensors`，不存在時自動沿用 `models/sikadeer-ocr/model.safetensors` 的 `encoder.*` 與 `ctc.*` 權重（免額外下載），以 PyTorch MPS BF16 推論並於每次呼叫後釋放快取；等候中的多個小型 Flash 請求會自動合併進單次 forward pass（`read_together`，上限 64 行，各自套用自己的 `banned` 遮罩；大面積裁切仍單獨執行）；偵測輸入、文字行與 Flash 批次皆經共享記憶體送過去，控制訊息走 Unix socket（金鑰是行程家族的 `authkey`）。文字行與 Flash 在推論端取每格的最大類別與機率才送回（原始機率太大）。已經在等同一寬度的辨識請求併進同幾次推論，不為了湊批而等待（上限 `MERGE_LINES: 64` 行，CoreML `rec_batch: 4`）。`ModelFormat=MLProgram`、`MLComputeUnits=CPUAndGPU`，用 `add_free_dimension_override_by_name` 把自由維度固定成清單裡的形狀，每個形狀一個 session、一個 `ModelCacheDirectory`（`var/coreml/<模型指紋>-<形狀>`；ONNX Runtime 的快取鍵不含固定的維度，不能共用），建完才寫 `.complete`，被中斷的資料夾下次清掉重建。輸入補到容得下它的最小形狀（偵測與讀取器都補 0，Reader A 一次讀 `rec_batch` 行，只有落在同一個形狀的行才同批），輸出再切回原大小。推論行程死掉由服務重啟（退避到 60 秒），單次推論超過 120 秒自行退出。沒有形狀容得下、session 建不起來、MPS 不可用或缺權重、執行失敗、推論行程不在、`OCR_COREML=false` 都走工作行程自己的 CPU session。工作行程的共享記憶體由推論端讀它的那個執行緒在請求處理完後才關閉：numpy 陣列擋不住關閉，提早關會讓推論行程 segfault。在 M4 Pro 本機驗證（2026-12-24）：`samples/hello.png` 單圖 `DualReadEngine` 326.3 ms（CPU 380.8 ms），輸出相同；16 行 batch 合成測試 Flash MPS BF16 為 70.8 ms（ONNX CPU 174.9 ms）。48 GB Mac Studio M5 Max 建議在 `settings.env` 設定 `OCR_COREML=true`。
+- **多頁 PDF、批次吞吐與 `kv` 延遲最佳化**（M4 Pro 實測，2026-12-24）：
+  - **單檔沙盒 PDF 重用快取**（`documents/render.py` `_PdfCache`）：每個工作行程快取一個已開啟的沙盒 `pdf.Document`（鍵為 `(path, mtime_ns, size, max_pixels)`，閒置 15 秒關閉、發生例外立刻丟棄重建、`atexit` 清理），保留每檔沙盒隔離與記憶體／逾時上限。10 頁 200 DPI 合成 PDF 渲染由 595.1 ms（59.5 ms/頁）降至 **148.4 ms（14.8 ms/頁，4.01×）**。
+  - **單次解碼 `pp-ocr`＋版面／表格**（`jobs.pp_ocr_described`）：`markdown`／`json` 只渲染並解碼頁面一次，免除二次 `jobs.describe` 讀圖。
+  - **非同步 `dual` 排程器**：`Scheduler` 的 `dual` runner 由 `WORKERS["dual"] + 1` 提高為 `WORKERS["dual"] * 2`，讓已完成第一讀的頁面在等候 `full` 第三讀或 `fast` 版面組合時，不致讓 `dual` 工作行程空轉。`first_pass` 若側躺／方向校正後無新增裁切行，也跳過空的二次 `reader_b.read` 呼叫。
+  - **並行快速 `kv` 路徑**：`jobs.orientation()` 改傳入 `config.coreml` 共用 GPU 偵測；有 `ppocr` 時，`kv` 同步並發 `full`（`jobs.read_kv_fast`，只跑一次 `llm_read("kv")`）與 `fast`（`jobs.pp_ocr_lines`），再以純標準函式庫 `verify_kv_lines` 核對欄位（免在 HTTP 行程匯入 `torch`，`fast` 過載或失敗自動退回 `read_kv_checked`）。6 欄位合成表單實測：舊路徑 4,000.6 ms → 新路徑 **3,075.7 ms（1.30×，`pp_ocr_lines` 86.3 ms、`verify` 0.09 ms，欄位愈多省愈多）**。
 - 不用神經網路引擎：ONNX Runtime 保留 FP32，Core ML 不在其上跑 FP32（FP16 的 Reader A 更快也更省記憶體，但要多一個相依套件、試跑時卡住過一次，尚未採用；偵測沒有變快；Core AI 也試過，快不到 5 %）。同一個 session 內執行緒不增加吞吐（4 緒 204 行／秒，4 個 session 400，3 個行程約 820），所以靠增加行程擴充。
 - `OMP_NUM_THREADS` 不需要設：PyTorch 的執行緒數由 `full.threads` 以 `torch.set_num_threads` 指定。
 - 完整版預設 `device: auto`：有 `mps` 時用 BF16，逐行 0.24 秒、整頁 1.9 秒；在 CPU 用 FP32（BF16 在 CPU 上慢約 5 倍），逐行 0.70 秒、整頁 5.2 秒。

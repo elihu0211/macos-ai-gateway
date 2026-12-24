@@ -16,8 +16,10 @@ wait for a free place instead of being rejected, so they never push a caller out
 import asyncio
 import json
 import os
+import re
 import tempfile
 import time
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
@@ -57,27 +59,38 @@ MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr")
 CORES = performance_cores()
 # Cores one job counts for. Each of these pools has processes for the whole machine and shares it with the other.
 COST = {"fast": 2, "dual": 4}
+# With GPU inference on, det, reader A and reader B run on the GPU, so each dual worker needs fewer CPU cores.
+COST_GPU = {"fast": 2, "dual": 3}
 
 
-def processes(pool, cores, memory, coreml):
-    """As many processes as it takes to fill the cores, or fewer: 8 GB of memory are for the full model and the other
-    programs, 9 GB for the inference process with CoreML on, and a page may take 3 GB (docs/en/architecture.md,
-    "Memory")."""
-    return max(1, min(cores // COST[pool], (memory - 8 - (9 if coreml else 0)) // 3))
+def full_processes(memory):
+    """Number of full SikaDeer-OCR processes: 2 on >= 48 GB Macs, 1 otherwise."""
+    return 2 if memory >= 48 else 1
 
 
-def cost(pool, workers, cores):
+def processes(pool, cores, memory, coreml, full_workers=1):
+    """As many processes as it takes to fill the cores, or fewer: 8 GB of memory are for the first full model and the
+    other programs, 9 GB for the inference process with GPU on, 5 GB per extra full worker, and a page may take 3 GB
+    (docs/en/architecture.md, "Memory")."""
+    pool_cost = (COST_GPU if coreml else COST)[pool]
+    budget = (memory - 8 - (9 if coreml else 0) - 5 * max(0, full_workers - 1)) // 3
+    return max(1, min(cores // pool_cost, budget))
+
+
+def cost(pool, workers, cores, coreml=False):
     """Less than COST where the settings ask for more processes than that lets work at the same time."""
-    return max(1, min(COST[pool], cores // workers))
+    pool_cost = (COST_GPU if coreml else COST)[pool]
+    return max(1, min(pool_cost, cores // workers))
 
 
 MAX_STAMP_FIELDS, MAX_STAMP_LABEL = 50, 100  # each one is compared with every line and cell of a page
 
 # processes per pool, and jobs that may wait for each
+_FULL_WORKERS = config.cpu.full_workers or full_processes(memory_gb())
 WORKERS = {
-    "fast": config.cpu.fast_workers or processes("fast", CORES, memory_gb(), config.coreml.enabled),
-    "dual": config.cpu.dual_workers or processes("dual", CORES, memory_gb(), config.coreml.enabled),
-    "full": 1,  # one copy of the large model; line crops of waiting requests are merged into its calls
+    "fast": config.cpu.fast_workers or processes("fast", CORES, memory_gb(), config.coreml.enabled, _FULL_WORKERS),
+    "dual": config.cpu.dual_workers or processes("dual", CORES, memory_gb(), config.coreml.enabled, _FULL_WORKERS),
+    "full": _FULL_WORKERS,
 }
 QUEUES = {"fast": settings.ocr_queue_fast, "dual": settings.ocr_queue_dual, "full": settings.ocr_queue_full}
 # disputed line crops from waiting requests merged into one job of the full pool; 0 turns merging off
@@ -134,10 +147,73 @@ async def run_fast(function, url, request):
         return await submit("fast", function, url, request)
 
 
+def _kv_bare(text: str) -> str:
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", text))
+
+
+def _kv_edit_distance(a: str, b: str) -> int:
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        for j, cb in enumerate(b, 1):
+            curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = curr
+    return prev[-1]
+
+
+def verify_kv_lines(result: dict, reference_lines: Sequence[str]) -> dict:
+    """Pure-stdlib field verification for worker.py (avoids importing torch in the HTTP process)."""
+    try:
+        obj = json.loads(result.get("text", ""))
+    except (ValueError, TypeError):
+        return result
+    if not isinstance(obj, dict) or not isinstance(obj.get("fields"), list):
+        return result
+    norm_lines = [_kv_bare(str(line)) for line in reference_lines]
+    page_text = "".join(norm_lines)
+    for field in obj["fields"]:
+        field["source"] = "unknown"
+        value = field.get("value", "")
+        v = _kv_bare(str(value))
+        if v and v not in page_text and not any(
+            v in ln or (ln and _kv_edit_distance(v, ln) <= len(v) // 6) for ln in norm_lines
+        ):
+            field["value"] = f"⟦{value}|?⟧"
+    return {**result, "text": json.dumps(obj, ensure_ascii=False)}
+
+
+async def run_kv_fast(url, request):
+    """Run SikaDeer kv extraction and PP-OCRv6 line reading in parallel; verify fields without LLM reread."""
+    require("full")
+    full_task = asyncio.create_task(run_full_job(jobs.read_kv_fast, url, request))
+    fast_task = asyncio.create_task(run_fast(jobs.pp_ocr_lines, url, request))
+    try:
+        full_out, fast_out = await asyncio.gather(full_task, fast_task, return_exceptions=True)
+    except BaseException:
+        full_task.cancel()
+        fast_task.cancel()
+        await asyncio.gather(full_task, fast_task, return_exceptions=True)
+        raise
+    if isinstance(full_out, BaseException):
+        raise full_out
+    if isinstance(fast_out, (Overloaded, WorkerFailed)):
+        return await run_full(url, "kv", request)
+    if isinstance(fast_out, BaseException):
+        raise fast_out
+    size, result = full_out
+    return size, await asyncio.to_thread(verify_kv_lines, result, fast_out)
+
+
+async def run_full_job(function, payload, request):
+    with state["lanes"]["full"].admit():
+        return await submit("full", function, payload, request)
+
+
 async def run_full(url, task, request):
     require("full")
-    with state["lanes"]["full"].admit():
-        return await submit("full", jobs.read_page, (url, task), request)
+    return await run_full_job(jobs.read_page, (url, task), request)
 
 
 def decoder_unused(crops):
@@ -234,10 +310,29 @@ class PoolReader:
             raise Rejected(503, reason)
         source = PageRef(str(self.store.source(job["id"])), job["media_type"], number, job["dpi"])
         if job["lane"] == "full":
-            size, result = await self.run("full", jobs.read_page, (source, job["task"]))
+            if job["task"] == "kv" and jobs.present("ppocr"):
+                full_out, fast_out = await asyncio.gather(
+                    self.run("full", jobs.read_kv_fast, source),
+                    self.run("fast", jobs.pp_ocr_lines, source),
+                    return_exceptions=True,
+                )
+                if isinstance(full_out, BaseException):
+                    raise full_out
+                if isinstance(fast_out, (Overloaded, WorkerFailed)):
+                    size, result = await self.run("full", jobs.read_page, (source, "kv"))
+                elif isinstance(fast_out, BaseException):
+                    raise fast_out
+                else:
+                    size, result = full_out
+                    result = await asyncio.to_thread(verify_kv_lines, result, fast_out)
+            else:
+                size, result = await self.run("full", jobs.read_page, (source, job["task"]))
         elif job["lane"] == "fast":
-            function = jobs.apple_vision if job["model"] == "apple-vision" else jobs.pp_ocr
-            size, result = await self.run("fast", function, source)
+            if job["model"] == "pp-ocr" and job["task"] != "text":
+                size, result = await self.run("fast", jobs.pp_ocr_described, (source, ReadOptions(), job["task"], ()))
+            else:
+                function = jobs.apple_vision if job["model"] == "apple-vision" else jobs.pp_ocr
+                size, result = await self.run("fast", function, source)
         else:
             size, result, crops = await self.run("dual", jobs.first_pass, source)
             readings, decoder = None, decoder_unused(crops)
@@ -245,7 +340,9 @@ class PoolReader:
                 # a failed decoder raises, and the scheduler reads the page again
                 readings, decoder = await self.run("full", jobs.read_disputed, crops, batch=True), "used"
             result = await asyncio.to_thread(settled, result, readings, decoder)
-        if job["task"] != "text" and job["lane"] != "full":
+        if job["task"] != "text" and job["lane"] != "full" and not (
+            job["lane"] == "fast" and job["model"] == "pp-ocr"
+        ):
             result = await self.run("fast", jobs.describe, (source, result, job["task"]))
         if "status" in result:  # of the structured output; "status" of a page means something else
             result["parse_status"] = result.pop("status")
@@ -435,15 +532,17 @@ async def lifespan(application: FastAPI):
     state["pools"] = {
         name: WorkerPool(WORKERS[name], warm[name], BATCH_LINES if name == "full" else 0, JOB_TIMEOUT,
                          record=state["lanes"][name].record, memory_limit=MEMORY[name] * MB,
-                         share=(cores, name, cost(name, WORKERS[name], CORES)) if name in COST else None)
+                         share=(cores, name, cost(name, WORKERS[name], CORES, config.coreml.enabled))
+                         if name in COST else None)
         for name in WORKERS
     }
     store = Store(settings.documents_dir, ttl=settings.documents_ttl_hours * 3600,
                   record_ttl=settings.documents_record_days * 86400)
     signer = Signer(settings.documents_dir / "record-key")  # in the folder Time Machine leaves out
     signer.prepare()
-    # one dual runner more than there are processes: it waits for the decoder while the others read
-    scheduler = Scheduler(store, PoolReader(store), {"fast": WORKERS["fast"], "dual": WORKERS["dual"] + 1, "full": 1},
+    # two runners per dual and full worker keep every worker fed while finished pages wait on other pools
+    scheduler = Scheduler(store, PoolReader(store),
+                          {"fast": WORKERS["fast"], "dual": WORKERS["dual"] * 2, "full": WORKERS["full"] * 2},
                           max_pages=settings.documents_max_pages)
     gateway = Gateway(settings.documents_gateway_url)
     application.state.documents = documents_api.Documents(
@@ -595,16 +694,26 @@ async def read_one(body: ChatRequest, source, request: Request, stamp_fields: Se
                                  "markdown and json tasks")
     if layout:
         require("structure")
+    single_pass = False
     if name == "apple-vision":
         (width, height), result = await run_fast(jobs.apple_vision, source, request)
     elif name == "pp-ocr":
         require("ppocr")
-        (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(source, options), request)
+        if layout:
+            (width, height), result = await run_fast(
+                jobs.pp_ocr_described, (source, options, body.task, stamp_fields), request
+            )
+            single_pass = True
+        else:
+            (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(source, options), request)
     elif needs_full(name, body.task):
-        (width, height), result = await run_full(source, body.task, request)
+        if body.task == "kv" and jobs.present("ppocr"):
+            (width, height), result = await run_kv_fast(source, request)
+        else:
+            (width, height), result = await run_full(source, body.task, request)
     else:
         (width, height), result = await run_hybrid(source, options, request)
-    if layout:  # the request already holds its place in a lane
+    if layout and not single_pass:  # the request already holds its place in a lane
         result = await submit("fast", jobs.describe, (source, result, body.task, stamp_fields), request)
     result.update(engine=name, width=width, height=height, seconds=round(time.perf_counter() - started, 3))
     return result

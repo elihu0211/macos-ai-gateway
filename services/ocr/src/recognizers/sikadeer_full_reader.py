@@ -10,6 +10,7 @@ import contextlib
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -60,6 +61,23 @@ class SikaDeerFullReader:
             results = cast("list[tuple[str, dict[str, Any]]]", llm_read(self.model, [np.ascontiguousarray(crop) for crop in crops], "text"))
         return [text.strip() if info["stop"] == "eos" else "" for text, info in results]
 
+    def read_kv_fast(self, image: np.ndarray) -> dict:
+        """Form fields without the slow line-by-line LLM reread. Caller verifies values with verify_kv()."""
+        with self._job():
+            text, info = cast("list[tuple[str, dict[str, Any]]]", llm_read(self.model, [image], "kv"))[0]
+        obj, status = parse_structured("kv", text)
+        if status == "invalid":
+            try:
+                listed = [field for field in json.loads(text)["fields"] if "value" in field]
+            except (ValueError, KeyError, TypeError):
+                listed = []
+            if listed:
+                repaired, _ = parse_structured("kv", json.dumps({"schema_version": SCHEMA_VERSION, "fields": listed}))
+                if repaired and repaired["fields"]:
+                    obj, status = repaired, "repaired"
+        return {"text": json.dumps(obj, ensure_ascii=False) if obj is not None else text,
+                "stop": info["stop"], "status": status}
+
     def read(self, image: np.ndarray, task: str = "text") -> dict:
         """RGB page -> {text, stop, status?}."""
         with self._job():
@@ -96,3 +114,52 @@ class SikaDeerFullReader:
 
 def _bare(text: str) -> str:
     return re.sub(r"\s", "", unicodedata.normalize("NFKC", text))
+
+
+def _edit_distance(a: str, b: str) -> int:
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        for j, cb in enumerate(b, 1):
+            curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = curr
+    return prev[-1]
+
+
+def verify_kv(result: dict, reference_lines: Sequence[str]) -> dict:
+    """Verify kv fields against reference OCR lines (e.g. from PP-OCRv6).
+    Repairs invalid-with-valueless-entries outputs if possible; flags unconfirmed values with ⟦value|?⟧."""
+    text = result.get("text", "")
+    status = result.get("status", "valid")
+    obj = None
+    if status == "invalid":
+        try:
+            listed = [field for field in json.loads(text)["fields"] if "value" in field]
+        except (ValueError, KeyError, TypeError):
+            return result
+        if not listed:
+            return result
+        repaired, _ = parse_structured("kv", json.dumps({"schema_version": SCHEMA_VERSION, "fields": listed}))
+        if not repaired or not repaired["fields"]:
+            return result
+        obj, status = repaired, "repaired"
+    else:
+        try:
+            obj = json.loads(text)
+        except (ValueError, TypeError):
+            return result
+        if not isinstance(obj, dict) or not isinstance(obj.get("fields"), list):
+            return result
+    norm_lines = [_bare(str(line)) for line in reference_lines]
+    page_text = "".join(norm_lines)
+    for field in obj["fields"]:
+        field["source"] = "unknown"
+        value = field.get("value", "")
+        v = _bare(str(value))
+        if v and v not in page_text and not any(
+            v in ln or (ln and _edit_distance(v, ln) <= len(v) // 6) for ln in norm_lines
+        ):
+            field["value"] = f"⟦{value}|?⟧"
+    return {**result, "text": json.dumps(obj, ensure_ascii=False), "status": status}

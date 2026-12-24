@@ -202,6 +202,152 @@ class Served(unittest.TestCase):
             self.assertIsNone(link.call(op, "other", np.zeros((1, 3, 64, 64), np.float32), *extra))
 
 
+class FlashServed(unittest.TestCase):
+    """op='flash' over the shared-memory link with a fake Flash GPU model."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.address = str(pathlib.Path(folder.name, "s"))
+        self.flash = mock.Mock()
+        self.flash.read.side_effect = self._fake_read
+        self.server = inference._Server(fake_gpu(), flash=self.flash)
+        listener = Listener(self.address, family="AF_UNIX", authkey=inference.key())
+        self.addCleanup(listener.close)
+        threading.Thread(target=self.server.accept, args=(listener,), daemon=True).start()
+
+    @staticmethod
+    def _fake_read(tensor, sizes, vertical, banned):
+        batch = tensor.shape[0]
+        frames = 2 * (tensor.shape[3] // 16)
+        best = np.ones((batch, frames), np.int32)
+        if len(banned) and 1 in banned:
+            best[:] = 2
+        score = np.full((batch, frames), 0.9, np.float32)
+        lengths = np.full((batch,), frames, np.int32)
+        return best, score, lengths
+
+    def link(self):
+        link = inference.Link(self.address)
+        self.addCleanup(link._release)
+        return link
+
+    def test_flash_returns_best_score_and_lengths_through_shared_memory(self):
+        self.server.start()
+        link = self.link()
+        built = link.built(5)
+        assert built is not None
+        self.assertIn("flash", built)
+        remote = inference.RemoteFlash(link)
+        tensor = np.zeros((2, 3, 48, 320), np.float32)
+        sizes = np.array([[48, 300], [48, 280]], np.int64)
+        vertical = np.array([False, False], np.bool_)
+        read = remote.read(tensor, sizes, vertical, np.zeros(0, np.int32))
+        assert read is not None
+        best, score, lengths = read
+        self.assertEqual(best.shape, (2, 40))
+        self.assertTrue((best == 1).all())
+        np.testing.assert_allclose(score, 0.9, rtol=1e-6)
+        np.testing.assert_array_equal(lengths, [40, 40])
+        banned_read = remote.read(tensor, sizes, vertical, np.array([1], np.int32))
+        assert banned_read is not None
+        self.assertTrue((banned_read[0] == 2).all())
+
+    def test_flash_runs_on_its_own_lane_without_waiting_for_det(self):
+        going = threading.Event()
+        self.addCleanup(going.set)
+
+        def slow(page):
+            going.wait(5)
+            return page[:, :1] * 2
+
+        self.server.gpu["det"] = shapes(Session(PAGE), [(1, 3, 64, 64)], lambda *_: Session(PAGE, slow))
+        self.server.start()
+        pages, flash_link = self.link(), self.link()
+        pages.built(5)
+        flash_link.built(5)
+        answers: list[Any] = []
+        page = threading.Thread(target=lambda: answers.append(
+            pages.call("run", "det", np.ones((1, 3, 64, 64), np.float32))))
+        page.start()
+        read = inference.RemoteFlash(flash_link).read(
+            np.zeros((1, 3, 48, 320), np.float32),
+            np.array([[48, 300]], np.int64),
+            np.array([False], np.bool_),
+            np.zeros(0, np.int32),
+        )
+        assert read is not None
+        self.assertTrue((read[0] == 1).all())
+        self.assertEqual(answers, [])
+        going.set()
+        page.join(5)
+        self.assertEqual(float(answers[0][0].max()), 2.0)
+
+    def test_flash_error_returns_none(self):
+        self.flash.read.side_effect = RuntimeError("mps failure")
+        self.server.start()
+        link = self.link()
+        link.built(5)
+        remote = inference.RemoteFlash(link)
+        self.assertIsNone(remote.read(
+            np.zeros((1, 3, 48, 320), np.float32),
+            np.array([[48, 300]], np.int64),
+            np.array([False], np.bool_),
+            np.zeros(0, np.int32),
+        ))
+
+    def test_flash_merges_waiting_requests_with_separate_banned_masks(self):
+        merged_calls = []
+
+        def fake_together(groups):
+            merged_calls.append(len(groups))
+            out = []
+            for tensor, sizes, vertical, banned in groups:
+                out.append(self._fake_read(tensor, sizes, vertical, banned))
+            return out
+
+        self.flash.read_together.side_effect = fake_together
+        self.server.ready.set()
+        first_link, second_link = self.link(), self.link()
+        first_link.built(5)
+        second_link.built(5)
+        answers: list[Any] = [None, None]
+        tensor = np.zeros((1, 3, 48, 320), np.float32)
+        sizes = np.array([[48, 300]], np.int64)
+        vertical = np.array([False], np.bool_)
+
+        def ask(idx, link, banned):
+            answers[idx] = inference.RemoteFlash(link).read(tensor, sizes, vertical, banned)
+
+        t1 = threading.Thread(target=ask, args=(0, first_link, np.zeros(0, np.int32)))
+        t2 = threading.Thread(target=ask, args=(1, second_link, np.array([1], np.int32)))
+        t1.start()
+        t2.start()
+        deadline = time.monotonic() + 5
+        while len(self.server.lanes[None].requests) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.server.start()
+        t1.join(5)
+        t2.join(5)
+        self.assertEqual(merged_calls, [2])
+        self.assertTrue((answers[0][0] == 1).all())
+        self.assertTrue((answers[1][0] == 2).all())
+
+    def test_flash_returns_none_when_not_built(self):
+        self.server.flash = None
+        self.server.start()
+        link = self.link()
+        built = link.built(5)
+        assert built is not None
+        self.assertNotIn("flash", built)
+        self.assertIsNone(inference.RemoteFlash(link).read(
+            np.zeros((1, 3, 48, 320), np.float32),
+            np.array([[48, 300]], np.int64),
+            np.array([False], np.bool_),
+            np.zeros(0, np.int32),
+        ))
+
+
 class Absent(unittest.TestCase):
     def test_a_worker_reads_on_its_cpu_while_there_is_no_inference_process(self):
         with tempfile.TemporaryDirectory() as folder:

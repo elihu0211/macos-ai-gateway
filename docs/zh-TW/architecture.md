@@ -297,9 +297,9 @@ flowchart TB
   subgraph dflt["Apple GPU：預設"]
     FULL["SikaDeer-OCR 完整版<br/>PyTorch mps<br/>full.device: auto"]
   end
-  subgraph opt["Apple GPU：一個推論行程，OCR_COREML=true，預設關閉"]
+  subgraph opt["Apple GPU：一個推論行程，OCR_COREML=true（預設開啟）"]
     direction LR
-    DET["PP-OCRv6 偵測<br/>Core ML，3 種頁面大小"] ~~~ REC["PP-OCRv6 辨識<br/>Core ML，一次 2 行、6 種寬度"]
+    DET["PP-OCRv6 偵測<br/>Core ML，3 種頁面大小"] ~~~ REC["PP-OCRv6 辨識<br/>Core ML，一次 4 行、6 種寬度"] ~~~ FLASH["SikaDeer-Flash 辨識<br/>PyTorch MPS BF16，共用權重"]
   end
   subgraph cpu["CPU"]
     direction LR
@@ -321,7 +321,7 @@ flowchart TB
 
 整頁方向檢查會先找出這一頁的行框再判斷，接下來的讀取沿用同一份結果：偵測器記住上一頁的 SHA-256 與找到的行框，像素相同就不再看，省下一次約 1.1 秒的偵測。認為頁面轉了方向時，會把頁面轉正後再偵測一次來確認，讀取沿用這一次；之後又縮放或轉正傾斜的頁面像素不同，要重新偵測。像素只記指紋，不留著。偵測器與讀取器 A 的輸入正規化改用查表（`cv2.LUT`），每頁從約 65 毫秒降到 11 毫秒，算出的數字逐位元相同。
 
-PP-OCRv6 的偵測與辨識（讀取器 A）也可以透過 ONNX Runtime 的 `CoreMLExecutionProvider` 在 GPU 上執行，**預設關閉**，`OCR_COREML=true` 開啟。**一個推論行程持有全部的 Core ML session**，`fast` 與 `dual` 行程把準備好的頁面與文字行經共享記憶體交給它。不論有多少行程在用，它都約占 9 GB；如果每個行程各有自己的 session，光是讀取器 A 就讓每個 `fast` 行程從 1.9 GB 變成 3.5 GB。每個 session 有自己的執行緒，偵測一頁時不會擋住別人的文字行：每分鐘 280 頁，全部共用一個執行緒時是 243 頁（3 個 `fast` 行程、產生的頁面）。`det_shapes: []` 讓偵測留在 CPU：推論行程只占 2 GB，但每個工作中的 `fast` 行程變多，有 9 個時整個服務並沒有比較省。
+PP-OCRv6 的偵測與辨識（讀取器 A）與 SikaDeer-Flash（讀取器 B）皆在 GPU 上執行，**預設開啟**（針對 Mac Studio M5 Max 48 GB 伺服器調校，`OCR_COREML=false` 可強制走 CPU）。**一個推論行程持有全部的 Core ML session 與 Flash MPS 模型**，`fast` 與 `dual` 行程把準備好的頁面與文字行經共享記憶體交給它（`rec_batch: 4`、`MERGE_LINES: 64`、`OCR_BATCH_LINES: 64`、`OCR_BODY_BUDGET_MB: 4096`、`DOCUMENTS_MAX_ACTIVE_JOBS: 20`、`GATEWAY_MAX_REQUESTS: 128`）。M5 Max 48 GB 的預設行程配置為 `fast × 8`、`dual × 6`（GPU 模式下每 worker 僅計 3 核心）、`full × 2`（`OCR_FULL_WORKERS`，≥ 48 GB 自動為 2；`/v1/documents` 排程器 runner 為 `8 / 12 / 4`）。PP-OCRv6 透過 ONNX Runtime 的 `CoreMLExecutionProvider` 執行，SikaDeer-Flash 透過 PyTorch `mps` BF16 執行（優先讀 `models/sikadeer-flash-ocr/model.safetensors`，不存在時自動取用 `models/sikadeer-ocr/model.safetensors` 的 `encoder.*` 與 `ctc.*`，免額外下載權重，並在獨立執行緒中運作以免被偵測阻塞；等候中的多個小型 Flash 請求會合併進單次 forward pass，各自套用自己的 `banned` 遮罩）。不論有多少行程在用，Core ML 部分約占 9 GB；如果每個行程各有自己的 session，光是讀取器 A 就讓每個 `fast` 行程從 1.9 GB 變成 3.5 GB。每個 session 有自己的執行緒，偵測一頁時不會擋住別人的文字行：每分鐘 280 頁，全部共用一個執行緒時是 243 頁（3 個 `fast` 行程、產生的頁面）。`det_shapes: []` 讓偵測留在 CPU：推論行程只占 2 GB，但每個工作中的 `fast` 行程變多，有 9 個時整個服務並沒有比較省。另針對多頁 PDF 非同步批次與 `kv` 延遲：每個工作行程快取一個已開啟的沙盒 PDF 解析器（閒置 15 秒關閉、錯誤立刻捨棄）；`pp-ocr` 搭版面／表格合併為單次解碼（`pp_ocr_described`）；`/v1/documents` 的 `dual` runner 增為 `WORKERS["dual"] * 2`、`full` runner 為 `WORKERS["full"] * 2`；`kv` 改為 `full`（`read_kv_fast`＋GPU 方向偵測）與 `fast`（`pp_ocr_lines`）並行，再以純標準函式庫 `verify_kv_lines` 核對欄位（`fast` 失敗自動退回 `read_kv_checked`）。下方兩張 M5 Max 實測表為 Flash GPU 化與預設值上調之前的基線數據，於伺服器部署後以 `bench.py` 重測。
 
 用 `pp-ocr` 讀 152 張頁面與手機翻拍，同時 8 件，18 核、48 GB 的 M5 Max，未載入完整版（查證於 2026-12）：
 
@@ -346,7 +346,7 @@ PP-OCRv6 的偵測與辨識（讀取器 A）也可以透過 ONNX Runtime 的 `Co
 | 錯字率，`hybrid-ocr` 同時 8 件 | 43.6 % | 43.6 % |
 | 以上全程整個服務的記憶體峰值 | 20.7 GB | 21.9 GB |
 
-`hybrid-ocr` 快得少，因為它的第二個讀取器仍在 CPU。v1.0.0 之前不久，用上面那組的 40 張量過：開 GPU 也空出大部分核心（`pp-ocr` 使用 3.3 核而不是 17.4 核，`hybrid-ocr` 4.7 而不是 10.6），兩種引擎一起跑每分鐘 170 + 20 頁而不是 45 + 13。文字不會完全相同，但一樣好：`pp-ocr` 有 1.4 % 的字不同，`hybrid-ocr` 有 3.5 %。增加 `dual` 行程沒有幫助：從 4 個加到 9 個，`hybrid-ocr` 單獨跑每分鐘 39 頁、和 `pp-ocr` 一起跑 21 頁，多用 2 GB，而大部分核心都閒著。所以開啟 GPU 時行程數的算法不變，只多扣記憶體。
+`hybrid-ocr` 在上述基線量測時快得少，因為當時第二個讀取器（SikaDeer-Flash）仍在 CPU；現已可隨 `OCR_COREML=true` 一併交由推論行程以 MPS BF16 執行（MPS 不可用、缺權重或失敗時自動退回 CPU ONNX）。v1.0.0 之前不久，用上面那組的 40 張量過：開 GPU 也空出大部分核心（`pp-ocr` 使用 3.3 核而不是 17.4 核，`hybrid-ocr` 4.7 而不是 10.6），兩種引擎一起跑每分鐘 170 + 20 頁而不是 45 + 13。文字不會完全相同，但一樣好：`pp-ocr` 有 1.4 % 的字不同，`hybrid-ocr` 有 3.5 %。增加 `dual` 行程沒有幫助：從 4 個加到 9 個，`hybrid-ocr` 單獨跑每分鐘 39 頁、和 `pp-ocr` 一起跑 21 頁，多用 2 GB，而大部分核心都閒著。所以開啟 GPU 時行程數的算法不變，只多扣記憶體。
 
 Core ML 要知道每個形狀才會把整個模型放上 GPU：有自由維度時，ONNX Runtime 會把 Resize 等節點留在 CPU，而且每個新形狀 Core ML 都要重新最佳化。所以上 GPU 的模型固定在一份短清單的形狀上，每個形狀一個 session（見 [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml) 的 `coreml`）。Core ML 替每個形狀各留一份 GPU 緩衝區，所以形狀越多、批次越大，記憶體越多：一次 8 行、6 種寬度再加 12 種偵測形狀時，一個行程要 21 GB。整頁或一批文字行補到容得下它的最小形狀，補的部分在輸出時切掉。頁面比所有形狀都大（或超過容得下它的最小形狀的 4 倍）、某個 session 建不起來、執行失敗、`OCR_COREML=false`、ONNX Runtime 沒有這個 provider，都交給 CPU session，偵測器與每個讀取器都留著它。服務因此不依賴 GPU。
 

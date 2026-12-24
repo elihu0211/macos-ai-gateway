@@ -95,6 +95,7 @@ class Ocr:
     ocr_port: Port
     ocr_fast_workers: Count | None
     ocr_dual_workers: Count | None
+    ocr_full_workers: Count | None
     ocr_coreml: bool | None
     ocr_queue_fast: Count
     ocr_queue_dual: Count

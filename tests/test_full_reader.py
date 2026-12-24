@@ -81,6 +81,27 @@ class Fields(unittest.TestCase):
             self.assertEqual((out["text"], out["status"]), (text, status))
             lines.assert_not_called()
 
+    def test_read_kv_fast_and_verify_kv(self):
+        raw = self.answer(("姓名", "王小明"), ("重量", "230公斤"), ("日期", "2026/12/99"))
+        with mock.patch.object(full, "load", return_value=("model", ["字"])), \
+                mock.patch.object(full.torch, "set_num_threads"), \
+                mock.patch.object(full, "llm_read", return_value=[(raw, {"stop": "eos"})]) as llm:
+            fast = full.SikaDeerFullReader(Path("unused"), "cpu").read_kv_fast(PAGE)
+        llm.assert_called_once()
+        self.assertEqual(fast["status"], "valid")
+        verified = full.verify_kv(fast, ["姓名 王小明", "重量 ２３０ 公斤"])
+        self.assertEqual([(f["key"], f["value"], f["source"]) for f in json.loads(verified["text"])["fields"]],
+                         [("姓名", "王小明", "unknown"), ("重量", "230公斤", "unknown"), ("日期", "⟦2026/12/99|?⟧", "unknown")])
+
+        broken = self.answer(("標題", None), ("姓名", "王小華"))
+        repaired = full.verify_kv({"text": broken, "stop": "eos", "status": "invalid"}, ["姓名 王小明"])
+        self.assertEqual(repaired["status"], "repaired")
+        self.assertEqual([(f["key"], f["value"]) for f in json.loads(repaired["text"])["fields"]],
+                         [("姓名", "⟦王小華|?⟧")])
+
+        unparseable = {"text": "{", "stop": "eos", "status": "invalid"}
+        self.assertEqual(full.verify_kv(unparseable, ["姓名 王小明"]), unparseable)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -164,5 +164,48 @@ time.sleep(60)
         self.fail("the parser outlived its worker")
 
 
+class PdfCache(unittest.TestCase):
+    def test_reuses_one_document_for_same_file_and_replaces_on_switch_or_error(self):
+        sys.path.insert(0, str(ROOT / "services" / "ocr"))
+        from documents import render
+
+        opened = []
+
+        class FakeDoc:
+            def __init__(self, path, max_pixels=0):
+                self.path = path
+                self.closed = False
+                opened.append(self)
+
+            def close(self):
+                self.closed = True
+
+            def size(self, number):
+                return (100.0, 100.0)
+
+            def render(self, number, scale):
+                return Image.new("RGB", (100, 100), "white")
+
+        with tempfile.TemporaryDirectory() as folder:
+            first = pathlib.Path(folder, "a.pdf")
+            second = pathlib.Path(folder, "b.pdf")
+            first.write_bytes(two_pages())
+            second.write_bytes(two_pages())
+            self.addCleanup(render.close_pdf_cache)
+            with mock.patch.object(render, "_open_pdf", side_effect=FakeDoc):
+                render._render_pdf(render.PageRef(str(first), "application/pdf", 1, 72), 10_000_000)
+                render._render_pdf(render.PageRef(str(first), "application/pdf", 2, 72), 10_000_000)
+                self.assertEqual(len(opened), 1)
+                self.assertFalse(opened[0].closed)
+                render._render_pdf(render.PageRef(str(second), "application/pdf", 1, 72), 10_000_000)
+                self.assertEqual(len(opened), 2)
+                self.assertTrue(opened[0].closed)
+                self.assertFalse(opened[1].closed)
+                with mock.patch.object(opened[1], "render", side_effect=pdf.Unreadable("bad page")):
+                    with self.assertRaises(render.Rejected):
+                        render._render_pdf(render.PageRef(str(second), "application/pdf", 1, 72), 10_000_000)
+                self.assertTrue(opened[1].closed)
+
+
 if __name__ == "__main__":
     unittest.main()

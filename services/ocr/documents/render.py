@@ -3,7 +3,11 @@ only take down the process that was reading it. A PDF is parsed one process furt
 """
 from __future__ import annotations
 
+import atexit
 import math
+import os
+import threading
+import time
 from typing import NamedTuple, cast
 
 from PIL import Image, UnidentifiedImageError
@@ -83,13 +87,69 @@ def _open_pdf(path: str, max_pixels: int = 0) -> pdf.Document:
         raise Rejected(400, "cannot open the PDF: it is damaged or needs a password") from error
 
 
+PDF_CACHE_TTL = 15.0  # seconds an idle sandboxed PDF parser stays open in a worker process
+
+
+class _PdfCache:
+    """Keeps at most one sandboxed PDF parser open per worker so multi-page renders reuse it."""
+
+    def __init__(self, ttl: float = PDF_CACHE_TTL) -> None:
+        self.ttl = ttl
+        self._lock = threading.Lock()
+        self._key: tuple[str, int, int, int] | None = None
+        self._doc: pdf.Document | None = None
+        self._used_at = 0.0
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
+        if self._doc is not None:
+            self._doc.close()
+            self._doc = None
+            self._key = None
+
+    def get(self, path: str, max_pixels: int) -> pdf.Document:
+        stat = os.stat(path)
+        key = (path, stat.st_mtime_ns, stat.st_size, max_pixels)
+        now = time.monotonic()
+        with self._lock:
+            if self._doc is not None and (self._key != key or now - self._used_at > self.ttl):
+                self._close_locked()
+            if self._doc is None:
+                self._doc = _open_pdf(path, max_pixels)
+                self._key = key
+            self._used_at = now
+            return self._doc
+
+    def discard(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+
+_pdf_cache = _PdfCache()
+atexit.register(_pdf_cache.close)
+
+
+def close_pdf_cache() -> None:
+    _pdf_cache.close()
+
+
 def _render_pdf(page: PageRef, max_pixels: int) -> Image.Image:
-    with _open_pdf(page.path, max_pixels) as document:
-        try:
-            width, height = document.size(page.number - 1)  # in points, 72 to the inch
-            # a very large sheet is rendered smaller rather than refused
-            scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
-            # lib/ is type-checked against the Pillow of another environment
-            return cast("Image.Image", document.render(page.number - 1, scale))
-        except pdf.Unreadable as error:
-            raise Rejected(400, f"cannot render page {page.number} of the PDF") from error
+    try:
+        document = _pdf_cache.get(page.path, max_pixels)
+        width, height = document.size(page.number - 1)  # in points, 72 to the inch
+        # a very large sheet is rendered smaller rather than refused
+        scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
+        # lib/ is type-checked against the Pillow of another environment
+        return cast("Image.Image", document.render(page.number - 1, scale))
+    except pdf.Unreadable as error:
+        _pdf_cache.discard()
+        raise Rejected(400, f"cannot render page {page.number} of the PDF") from error
+    except OSError as error:
+        _pdf_cache.discard()
+        raise Rejected(400, "cannot open the PDF: it is damaged or needs a password") from error
+    except BaseException:
+        _pdf_cache.discard()
+        raise

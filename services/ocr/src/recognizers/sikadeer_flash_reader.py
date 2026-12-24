@@ -20,7 +20,9 @@ from typing import Any
 import cv2
 import numpy as np
 
+from config import Coreml
 from pipeline.detector import cpu_session, infer, split_wide
+from pipeline.inference import flash_on_gpu
 from pipeline.versions import version_of
 from recognizers.base import LineRead, banned_indices, frames_to_text, simplified_indices
 
@@ -67,7 +69,8 @@ class SikaDeerFlashReader:
     name = "sikadeer_flash"
 
     def __init__(self, folder: Path, threads: int, backend: str = "onnx", height: int = 0,
-                 max_ratio: float = 25.0, batch: int = 16, traditional_only: bool = False):
+                 max_ratio: float = 25.0, batch: int = 16, traditional_only: bool = False,
+                 coreml: Coreml | None = None, full_folder: Path | None = None):
         if backend not in BACKENDS:
             raise ValueError(f"b_backend must be one of {', '.join(BACKENDS)}")
         self.table = [""] + list(read_json(folder, "charset.json"))
@@ -75,10 +78,13 @@ class SikaDeerFlashReader:
         self.banned = simplified_indices(self.table) if traditional_only else []
         self.requested: dict[str, list[int]] = {}  # classes of the characters a caller banned, by the string it sent
         self.version = version_of(folder / ("onnx/flash.int8.onnx" if backend == "onnx" else "model.safetensors"))
+        self.gpu = None
         if backend == "onnx":
             # one thread per call and several calls at once scales better than splitting one small line
             self.session = cpu_session(folder / "onnx" / "flash.int8.onnx", 1)
             self.lanes = ThreadPoolExecutor(threads, thread_name_prefix="reader-b")
+            if coreml is not None and coreml.enabled:
+                self.gpu = flash_on_gpu(folder, full_folder, len(self.table), coreml)
         else:
             import torch
 
@@ -119,7 +125,9 @@ class SikaDeerFlashReader:
         pieces = self.pieces(lines, vertical)
         never = self.classes(banned)
         if self.backend == "onnx":
-            read = self._read_onnx([(p, v, never) for _, p, v in pieces])
+            read = self._read_gpu(pieces, never) if self.gpu is not None else None
+            if read is None:
+                read = self._read_onnx([(p, v, never) for _, p, v in pieces])
         else:
             read = self._run_torch(pieces, never)
         out = [LineRead() for _ in lines]
@@ -150,6 +158,44 @@ class SikaDeerFlashReader:
         frames = 2 * math.ceil(piece.shape[0 if upright else 1] / 16)  # two frames per 16 px of the long axis
         return self._decode((column if upright else horizontal)[0, :frames], never)
 
+    def _read_gpu(self, pieces: list[tuple[int, np.ndarray, bool]], never: list[int]) -> list[LineRead] | None:
+        """Batch similarly sized pieces on the Apple GPU (MPS BF16). Large pieces run alone; returns None on fallback."""
+        if not pieces:
+            return []
+        assert self.gpu is not None
+        large = [k for k, (_, piece, _) in enumerate(pieces) if piece.shape[0] * piece.shape[1] > LARGE_AREA]
+        small = sorted(
+            (k for k in range(len(pieces)) if pieces[k][1].shape[0] * pieces[k][1].shape[1] <= LARGE_AREA),
+            key=lambda k: (pieces[k][1].shape[0] // 32, pieces[k][1].shape[1]),
+        )
+        batches: list[list[int]] = []
+        start = 0
+        while start < len(small):
+            part: list[int] = []
+            height, width = 0, 0
+            for k in small[start:start + self.batch]:
+                h, w = (math.ceil(side / 32) * 32 for side in pieces[k][1].shape[:2])
+                if part and (len(part) + 1) * max(height, h) * max(width, w) > 16 * 64 * 1280:
+                    break
+                part.append(k)
+                height, width = max(height, h), max(width, w)
+            start += len(part)
+            batches.append(part)
+        batches.extend([k] for k in large)
+        never_arr = np.asarray(never, np.int32)
+        read: list[LineRead] = [LineRead()] * len(pieces)
+        for part in batches:
+            tensor, sizes = to_tensor([pieces[k][1] for k in part])
+            vert = np.array([pieces[k][2] for k in part], np.bool_)
+            answer = self.gpu.read(tensor, sizes, vert, never_arr)
+            if answer is None:
+                return None
+            best, score, lengths = answer
+            for row, k in enumerate(part):
+                length = int(lengths[row])
+                read[k] = frames_to_text(best[row, :length].tolist(), score[row, :length].tolist(), self.table)
+        return read
+
     def _run_torch(self, pieces: list[tuple[int, np.ndarray, bool]], never: list[int]) -> list[LineRead]:
         import torch
 
@@ -175,14 +221,21 @@ class SikaDeerFlashReader:
         return read
 
 
-def load_torch(folder: Path, vocabulary: int):
-    """The PyTorch model in FP32 on the CPU, filled with encoder.* and ctc.* only."""
+def load_torch(folder: Path, vocabulary: int, fallback: Path | None = None):
+    """The PyTorch model in FP32 on the CPU, filled with encoder.* and ctc.* only.
+    Uses folder/model.safetensors if present, else fallback/model.safetensors (e.g. the full SikaDeer-OCR)."""
     from safetensors import safe_open
     from sikadeer_flash.encoder import EncoderConfig
     from sikadeer_flash.model import FlashOCR
 
+    weights_path = folder / "model.safetensors"
+    if not weights_path.is_file():
+        if fallback is not None and (fallback / "model.safetensors").is_file():
+            weights_path = fallback / "model.safetensors"
+        else:
+            raise FileNotFoundError(f"model.safetensors not found in {folder}" + (f" or {fallback}" if fallback else ""))
     model = FlashOCR(vocabulary, EncoderConfig(**read_json(folder, "config.json").get("encoder", {})))
-    with safe_open(str(folder / "model.safetensors"), framework="pt", device="cpu") as weights:
+    with safe_open(str(weights_path), framework="pt", device="cpu") as weights:
         state = {key: weights.get_tensor(key).float() for key in weights.keys() if key.startswith(("encoder.", "ctc."))}
     model.load_state_dict(state, strict=True)
     return model.eval()

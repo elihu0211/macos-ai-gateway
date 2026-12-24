@@ -122,10 +122,10 @@ class Switch(unittest.TestCase):
 
     def test_the_defaults_and_the_environment(self):
         options = load_config().coreml
-        self.assertFalse(options.enabled)  # it takes several GB, which a small Mac may not have
-        self.assertEqual((options.rec_widths, options.rec_batch), ([320, 480, 640, 960, 1280, 1920], 2))
+        self.assertTrue(options.enabled)  # GPU-first default for Mac Studio M5 Max 48 GB
+        self.assertEqual((options.rec_widths, options.rec_batch), ([320, 480, 640, 960, 1280, 1920], 4))
         self.assertEqual(options.det_shapes, [[1024, 1024], [2048, 1536], [1536, 2048]])  # each one costs memory
-        for value, enabled in (("", False), ("false", False), ("true", True)):
+        for value, enabled in (("", True), ("false", False), ("true", True)):
             with mock.patch.dict("os.environ", {"OCR_COREML": value}):
                 self.assertEqual(load_config().coreml.enabled, enabled, value)
 
@@ -202,7 +202,8 @@ class ReaderA(unittest.TestCase):
             pathlib.Path(folder, "inference.yml").write_text("PostProcess: {character_dict: ['a']}", encoding="utf-8")
             with mock.patch.object(ppocr_v6_reader, "cpu_session", return_value=cpu or Session(FREE)), \
                     mock.patch.object(ppocr_v6_reader, "on_gpu", return_value=gpu):
-                return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1, coreml=SHIPPED.coreml)
+                return ppocr_v6_reader.PPOCRv6Reader(pathlib.Path(folder), 1,
+                                                     coreml=dataclasses.replace(SHIPPED.coreml, rec_batch=2))
 
     def test_the_gpu_reads_two_lines_a_call_at_the_width_of_the_shape_that_holds_them(self):
         asked, widest = [], []

@@ -133,6 +133,26 @@ def pp_ocr(job):
     return size, graded(came, engine().read_single(pixels, options))
 
 
+def pp_ocr_described(job):
+    """Single-pass pp-ocr + layout/tables: decodes and renders the page once instead of twice."""
+    source, options, task, stamp_fields = job
+    size, came, pixels = page(source)
+    result = graded(came, engine().read_single(pixels, options))
+    models = structure()
+    document = models.describe(pixels, result, stamp_fields)
+    document["model_versions"] = {**result.get("model_versions", {}),
+                                  "layout": models.layout.version, "table": models.table.version}
+    if task == "json":
+        document["text"] = json.dumps(document["regions"], ensure_ascii=False)
+    return size, document
+
+
+def pp_ocr_lines(source):
+    """Line texts from PP-OCRv6 for fast parallel verification of kv form extraction."""
+    _, _, pixels = page(source)
+    return [line["text"] for line in engine().read_single(pixels)["lines"]]
+
+
 def first_pass(job):
     """hybrid-ocr, first half: (size, result, crops of the disputed lines)."""
     source, options = unpack(job)
@@ -172,8 +192,20 @@ def orientation():
         wanted = config.preprocess.orientation and all(
             (part / "inference.onnx").is_file() for part in (folder, detector))
         loaded["orientation"] = Orientation(folder, config.cpu.det_threads, TextDetector(
-            detector, config.detector, config.cpu.det_threads)) if wanted else None
+            detector, config.detector, config.cpu.det_threads, config.coreml)) if wanted else None
     return loaded["orientation"]
+
+
+def read_kv_fast(source):
+    """Fast kv path: run only llm_read('kv') on the full model; caller verifies fields against PP-OCRv6 lines."""
+    size, _, pixels = page(source)
+    upright = orientation()
+    turn = upright.page_turn(pixels) if upright else 0
+    if turn:
+        pixels = np.ascontiguousarray(np.rot90(pixels, turn // 90))
+    reader = full()
+    versions = {"sikadeer_full": reader.version, **({"orientation": upright.version} if upright else {})}
+    return size, {**reader.read_kv_fast(pixels), "rotation": turn, "model_versions": versions}
 
 
 def read_page(job):

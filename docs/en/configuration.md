@@ -47,18 +47,19 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | Name | Default | Effect |
 | :--- | :--- | :--- |
 | `OCR_PORT` | 8001 | Loopback port of the service; the gateway and the redact service follow it |
-| `OCR_FAST_WORKERS` | One per 2 cores, efficiency cores not counted, as far as the [memory](architecture.md#memory-size-for-the-peak) goes | Apple Vision and PP-OCRv6 processes; they [share the cores](architecture.md#two-pools-share-the-cores) with the dual-read processes |
-| `OCR_DUAL_WORKERS` | One per 4 cores, likewise | Dual-read processes |
-| `OCR_QUEUE_FAST`, `OCR_QUEUE_DUAL`, `OCR_QUEUE_FULL` | 64, 32, 16 | Jobs that may wait for each pool |
-| `OCR_BATCH_LINES` | 32 | Disputed lines merged into one decoder call; 0 turns merging off |
+| `OCR_FAST_WORKERS` | Auto from cores and memory (8 on M5 Max 48 GB with GPU) | Apple Vision and PP-OCRv6 processes; they [share the cores](architecture.md#two-pools-share-the-cores) with the dual-read processes |
+| `OCR_DUAL_WORKERS` | Auto from cores and memory (1 per 3 cores with GPU: 6 on M5 Max 48 GB; 1 per 4 cores on CPU) | Dual-read processes |
+| `OCR_FULL_WORKERS` | 2 on >= 48 GB Macs, 1 otherwise | Full SikaDeer-OCR processes (third read, `kv`, `sikadeer-ocr`) |
+| `OCR_QUEUE_FAST`, `OCR_QUEUE_DUAL`, `OCR_QUEUE_FULL` | 128, 64, 32 | Jobs that may wait for each pool |
+| `OCR_BATCH_LINES` | 64 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
 | `OCR_SYNC_MAX_PAGES` | 5 | Most pages of a PDF or TIFF that `POST /v1/ocr` reads while the caller waits; longer files go to the Documents API |
-| `OCR_BODY_BUDGET_MB` | 2048 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
+| `OCR_BODY_BUDGET_MB` | 4096 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
 | `OCR_FAST_MAX_MEMORY_MB`, `OCR_DUAL_MAX_MEMORY_MB` | 4096, 5120 | Memory one process of the pool may take while it works, models included; above it the process is replaced and the request gets a 503. 0 is no limit |
 | `OCR_FULL_MAX_MEMORY_MB` | 14336 | The same for the full model, whether it runs on the CPU or the GPU |
 | `OCR_MAX_MEGAPIXELS` | 50 | Largest image |
-| `OCR_COREML` | `coreml.enabled`, off | `true` runs the detector and reader A of PP-OCRv6 on the GPU, in [one inference process](architecture.md#inference-the-full-model-on-the-gpu-the-rest-on-the-cpu) that every worker uses. It takes about 9 GB, which the default number of processes leaves room for; lower `OCR_FAST_WORKERS` and `OCR_DUAL_WORKERS` if you set them and the memory is short. The shapes, the batch and the folder of the compiled models are in `coreml:` of the pipeline settings |
+| `OCR_COREML` | `coreml.enabled`, on | Enabled by default: runs PP-OCRv6 (Core ML) and SikaDeer-Flash (PyTorch MPS BF16) on the GPU in [one inference process](architecture.md#inference-the-full-model-on-the-gpu-the-rest-on-the-cpu) shared by every worker (set `OCR_COREML=false` to force CPU). The Core ML part takes about 9 GB, which the default process count leaves room for |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, `pp-ocr` and `hybrid-ocr` (`text`, `markdown`, `json`) write no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
 | `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used. A file of your own needs only the keys that differ |
