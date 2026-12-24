@@ -4,13 +4,16 @@ model, so that the lines of the one do not end up in the rows of the other.
 The edge of a paper shows in a scan as a faint, unbroken, straight line, or as a small step where two papers differ in
 tone. The rulings of a table look much the same, so an edge alone proves nothing. An upper sheet is a rectangle whose
 sides are such edges or the border of the image, with an upright and a level edge that meet in a corner, and with the
-writing of the lower paper cut off along them: the writing outside a table never runs into its frame.
+writing of the lower paper cut off along them: the writing outside a table never runs into its frame. Beside an edge
+the paper is flat. A wrinkle, a crease, the stripes of a photographed screen or the grain of a table can look like an
+edge too, but there lines like it are everywhere, and one of them proves nothing.
 
 What this misses costs nothing: the page is then read as one sheet, as every page without such an edge is.
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import cached_property
 from itertools import product
 
 import cv2
@@ -30,6 +33,11 @@ CUT_LINES = 2  # lines of writing that end at the edges
 DARK = 0.6  # of the paper's tone: writing
 PAPER = 0.72  # share of an upper sheet that is as light as the page: a picture in a frame is not a sheet
 FAINT = 12  # grey levels: a paper edge is this close to the paper; a printed frame is darker
+BESIDE = range(8, 56, 4)  # how far from an edge, to either side, its paper is looked at, in pixels
+# share of the blank paper there, along all edges of a rectangle together, that may show marks of its own. On a flat
+# sheet few do: beside sheets pasted onto scans 3 in 100 (median), 25 at the 99th of 100. On the 11 photographs of
+# MDPBench where a wrinkle, a screen or a crease passed for an edge, no rectangle had fewer than 27 in 100
+BUSY = 0.2
 
 Box = tuple[int, int, int, int]  # x0, y0, x1, y1
 
@@ -62,13 +70,30 @@ class _Edge:
         self.length = int(np.count_nonzero(self.marked))
         self.middle = float(self.columns[height // 2])
 
-    def survey(self, clear: np.ndarray) -> _Edge:
+    def survey(self, marks: np.ndarray, clear: np.ndarray) -> _Edge:
         """Counts, down to each height, the rows that show the edge and those that could. Hough finds a thousand
         lines on a page and ten of them are kept: only those are counted, and as plain numbers, for runs() asks for
         single ones many thousand times a page."""
         could = self.marked | (clear[self.rows, self.columns] > 0)
         self.shown, self.could = ([0, *np.cumsum(rows).tolist()] for rows in (self.marked, could))
+        self.maps = marks, clear
         return self
+
+    @cached_property
+    def _beside(self) -> tuple[list[int], list[int]]:
+        """Counts, down to each height, the marked and the blank pixels beside the edge. Made only when asked for:
+        on most pages no edge goes far enough to be the side of anything."""
+        clear = self.maps[1]
+        columns = self.columns[:, None] + np.array([side * off for side in (-1, 1) for off in BESIDE])
+        inside = (columns >= 0) & (columns < clear.shape[1])
+        rows, columns = self.rows[:, None], np.clip(columns, 0, clear.shape[1] - 1)
+        marked, blank = ([0, *np.cumsum(((image[rows, columns] > 0) & inside).sum(1)).tolist()] for image in self.maps)
+        return marked, blank
+
+    def beside(self, start: int, end: int) -> tuple[int, int]:
+        """(marked pixels, blank pixels) on the paper beside the edge, between two heights."""
+        marked, blank = self._beside
+        return marked[end] - marked[start], blank[end] - blank[start]
 
     def _share(self, start: int, end: int) -> float | None:
         """The share of a stretch that shows the edge, of what is free of writing; None when most of it is not."""
@@ -100,7 +125,7 @@ def _edges(gray: np.ndarray, paper: float, shortest: int, gap: int) -> list[_Edg
         if len(kept) == MOST_EDGES:
             break
         if all(abs(edge.middle - other.middle) > 12 for other in kept):
-            kept.append(edge.survey(clear))
+            kept.append(edge.survey(solid, clear))
     return sorted(kept, key=lambda edge: edge.middle)
 
 
@@ -158,17 +183,21 @@ def find(image: np.ndarray) -> list[Box]:
         y0, y1 = int(top.columns[across]) if top else 0, int(bottom.columns[across]) if bottom else height
         if x1 - x0 < shortest or y1 - y0 < shortest or not SMALLEST <= (x1 - x0) * (y1 - y0) / (width * height) <= LARGEST:
             continue
-        if not all(edge.runs(start, end) for edge, start, end in ((left, y0, y1), (right, y0, y1), (top, x0, x1),
-                                                                 (bottom, x0, x1)) if edge):
+        sides = [(edge, start, end) for edge, start, end in ((left, y0, y1), (right, y0, y1), (top, x0, x1),
+                                                             (bottom, x0, x1)) if edge]
+        if not all(edge.runs(start, end) for edge, start, end in sides):
             continue
+        marked, blank = map(sum, zip(*(edge.beside(start, end) for edge, start, end in sides)))
+        if marked > BUSY * blank:
+            continue  # lines like these edges are all around them
         if light is None:  # few pages get this far, and the rectangles of one that does are many and large
             light = cv2.integral((gray > LIGHT * paper).view(np.uint8))
         if (light[y1, x1] - light[y0, x1] - light[y1, x0] + light[y0, x0]) / ((y1 - y0) * (x1 - x0)) < PAPER:
             continue  # a printed panel of pictures and colour, not a sheet of paper
         faint = paper - FAINT
-        sides = [gray[y0:y1, x] for x, edge in ((x0, left), (max(0, x1 - 1), right)) if edge and 0 < x < width - 1]
-        sides += [gray[y, x0:x1] for y, edge in ((y0, top), (max(0, y1 - 1), bottom)) if edge and 0 < y < height - 1]
-        if any(float(np.median(side)) < faint for side in sides if len(side)):
+        drawn = [gray[y0:y1, x] for x, edge in ((x0, left), (max(0, x1 - 1), right)) if edge and 0 < x < width - 1]
+        drawn += [gray[y, x0:x1] for y, edge in ((y0, top), (max(0, y1 - 1), bottom)) if edge and 0 < y < height - 1]
+        if any(float(np.median(side)) < faint for side in drawn if len(side)):
             continue  # a printed frame, not the faint edge of a sheet
         # only at an upright side: what stands just above a level line is a row of a table, and not cut off
         if sum(_cut(writing, edge, y0, y1, side) for edge, side in ((left, -1), (right, 1)) if edge) >= CUT_LINES:
