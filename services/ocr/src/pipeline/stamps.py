@@ -409,11 +409,36 @@ def _too_high(line: _Line, before: list[_Line], stamps: list[Stamp]) -> bool:
     return bool(line.square ** 0.5 > max(TALLER * highest, widest))
 
 
+ROI_MAX_SHARE = 0.55  # if the union of stamp ROIs covers more than this share of the page, detect the full page
+
+
+def _roi_box(shape: tuple[int, ...], stamps: list[Stamp], before: list[_Line],
+             area: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Padded union of all stamps and the lines they touch, or None if it covers most of the page."""
+    height, width = shape[:2]
+    xs0, ys0, xs1, ys1 = [], [], [], []
+    for stamp in stamps:
+        x0, y0, x1, y1 = stamp.box
+        xs0.append(x0); ys0.append(y0); xs1.append(x1); ys1.append(y1)
+    for line in before:
+        if line.holds(area):
+            xs0.append(line.at[1].start); ys0.append(line.at[0].start)
+            xs1.append(line.at[1].stop); ys1.append(line.at[0].stop)
+    pad = max(64, round(0.05 * min(height, width)))
+    rx0, ry0 = max(0, min(xs0) - pad), max(0, min(ys0) - pad)
+    rx1, ry1 = min(width, max(xs1) + pad), min(height, max(ys1) + pad)
+    if (rx1 - rx0) * (ry1 - ry0) >= ROI_MAX_SHARE * height * width:
+        return None
+    return rx0, ry0, rx1, ry1
+
+
 def separate(image: np.ndarray, polygons: list[np.ndarray], detect: Callable[[np.ndarray], list[np.ndarray]],
-             ) -> tuple[np.ndarray, list[np.ndarray], list[Part | None]]:
+             roi: bool = False) -> tuple[np.ndarray, list[np.ndarray], list[Part | None]]:
     """The page and the lines found on it -> the page to cut the lines from, the lines, what a stamp is to each.
 
-    Without a stamp over a line all of it comes back as it was, and `detect` is not called."""
+    Without a stamp over a line all of it comes back as it was, and `detect` is not called. With `roi=True`, `detect`
+    is called only on the padded bounding box of the stamps (when smaller than ROI_MAX_SHARE of the page), and the
+    returned polygons are translated back into full-page coordinates."""
     paper = paper_around(image)
     stamps = [stamp for colour in (RED, BLUE) for stamp in over_writing(image, paper, colour)]
     before = [_Line(polygon, image.shape) for polygon in polygons] if stamps else []
@@ -421,11 +446,16 @@ def separate(image: np.ndarray, polygons: list[np.ndarray], detect: Callable[[np
     if not stamps:
         return image, polygons, [None] * len(polygons)
     lifted = lift(image, stamps)
-    after = detect(lifted)  # before the masks below: each takes a byte for every pixel of the page
     area, dark = np.zeros(image.shape[:2], bool), np.zeros(image.shape[:2], bool)
     for stamp in stamps:
         area[stamp.at] |= stamp.area
         dark[stamp.at] |= stamp.dark
+    box = _roi_box(image.shape, stamps, before, area) if roi else None
+    if box is not None:
+        rx0, ry0, rx1, ry1 = box
+        after = [polygon + np.array([rx0, ry0], np.float32) for polygon in detect(lifted[ry0:ry1, rx0:rx1])]
+    else:
+        after = detect(lifted)
 
     def under(line: _Line) -> bool:
         return line.holds(dark) > MIN_TOUCH * line.square

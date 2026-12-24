@@ -212,6 +212,41 @@ class Separate(unittest.TestCase):
     def test_a_stamp_away_from_every_line_is_left_alone(self):
         self.untouched(stamp(write(blank(), NAME)), [OTHER])
 
+    def test_roi_redetects_only_around_the_stamp_and_maps_coordinates_back(self):
+        page = stamp(write(write(blank(), NAME), OTHER))
+        asked = []
+        whole = box(288, 288, 522, 352)
+
+        def detect(image):
+            asked.append(image.shape[:2])
+            # find the black strokes of NAME inside the cropped ROI (same offset as whole - roi_origin)
+            ys, xs = np.where(image[..., 0] < 100)
+            rx0, ry0 = int(NAME[0, 0] + 7) - int(xs.min()), int(NAME[0, 1] + 7) - int(ys.min())
+            return [whole - np.array([rx0, ry0], np.float32)]
+
+        _, found, parts = stamps.separate(page, [box(290, 290, 340, 350), box(330, 270, 520, 350), OTHER],
+                                          detect, roi=True)
+        self.assertEqual(len(asked), 1)
+        self.assertLess(asked[0][0] * asked[0][1], page.shape[0] * page.shape[1] * 0.55)
+        self.assertLines(found, [OTHER, whole])
+        self.assertEqual(parts, [None, "over"])
+
+    def test_roi_falls_back_to_full_page_when_stamps_cover_most_of_it(self):
+        page = stamp(stamp(write(write(blank(), NAME), OTHER), centre=(120, 120)), centre=(680, 880))
+        top = box(30, 80, 210, 150)
+        bottom = box(590, 840, 770, 910)
+        write(page, top)
+        write(page, bottom)
+        page = stamp(stamp(page, centre=(120, 120)), centre=(680, 880))
+        asked = []
+
+        def detect(image):
+            asked.append(image.shape[:2])
+            return [top, bottom]
+
+        stamps.separate(page, [top, bottom], detect, roi=True)
+        self.assertEqual(asked, [page.shape[:2]])
+
 
 class Reading(unittest.TestCase):
     def test_a_line_under_a_stamp_is_for_a_person(self):
@@ -225,7 +260,15 @@ class Reading(unittest.TestCase):
             crops.extend(images)
             return [LineRead(text, (0.9,) * len(text)) for text in ("下", "上")]  # the line found again is the last
 
-        for name, value in (("orientation", None), ("detector", lambda image: found.pop()),
+        def detector(image):
+            if image.shape[:2] == page.shape[:2]:
+                return found.pop()
+            # ROI re-detection: translate NAME into crop-local coordinates using the ink strokes
+            ys, xs = np.where(image[..., 0] < 100)
+            rx0, ry0 = int(NAME[0, 0] + 7) - int(xs.min()), int(NAME[0, 1] + 7) - int(ys.min())
+            return [NAME - np.array([rx0, ry0], np.float32)]
+
+        for name, value in (("orientation", None), ("detector", detector),
                             ("reader_a", SimpleNamespace(read=read)), ("versions", dict),
                             ("config", SimpleNamespace(preprocess=SimpleNamespace(enlarge_below=0, deskew=False)))):
             setattr(engine, name, value)
