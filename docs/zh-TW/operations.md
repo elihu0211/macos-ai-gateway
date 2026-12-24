@@ -28,6 +28,16 @@ python3 scripts/soak.py --interval 60 --duration 3600 --fail-on-rejected
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode quick --check
 ```
 
+離線前處理驗證與 34 併發混合壓測：
+
+```bash
+uv run --project services/ocr python services/ocr/regression.py --mode preprocess
+```
+
+```bash
+OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode burst --check
+```
+
 這裡沒有任何告警。用外部監控盯公開的 `/health/liveliness`；它不含資料庫，資料庫的狀態看伺服器本機的 `/health/readiness`。並不時確認有新的備份檔。
 
 ## 更新

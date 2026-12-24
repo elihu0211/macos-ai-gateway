@@ -16,6 +16,7 @@ from config import Preprocess, load_config  # noqa: E402
 from pipeline import dual_read_engine  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
 from pipeline.preprocessor import (  # noqa: E402
+    boost_contrast,
     closer,
     full_range,
     line_height,
@@ -23,6 +24,7 @@ from pipeline.preprocessor import (  # noqa: E402
     prepare,
     slant,
     straighter,
+    trim_borders,
     unwarp_perspective,
 )
 from pipeline.regions import Regions  # noqa: E402
@@ -308,6 +310,67 @@ class Perspective(unittest.TestCase):
 
     def test_unknown_perspective_raises(self):
         opts = Preprocess(**{**OPTIONS.__dict__, "perspective": "warp"})
+        with self.assertRaises(ValueError):
+            prepare(page(248, 20), opts)
+
+
+class BorderTrim(unittest.TestCase):
+    def test_clean_scan_is_identity(self):
+        clean = page(248, 20)
+        trimmed, shift = trim_borders(clean)
+        self.assertIs(trimmed, clean)
+        np.testing.assert_allclose(shift, np.eye(3))
+
+    def test_black_scanner_border_is_cropped_and_maps_back(self):
+        bordered = page(248, 20)
+        bordered[:25, :] = 10
+        bordered[-25:, :] = 10
+        bordered[:, :25] = 10
+        bordered[:, -25:] = 10
+        opts = Preprocess(**{**OPTIONS.__dict__, "border_trim": "auto"})
+        prepared = prepare(bordered, opts)
+        self.assertEqual(prepared.image.shape[:2], (550, 1050))
+        np.testing.assert_allclose(
+            prepared.original_points(np.array([[0.0, 0.0]])),
+            [[25.0, 25.0]],
+            atol=1e-6,
+        )
+
+    def test_dark_mode_page_is_left_alone(self):
+        dark = page(40, 220)
+        trimmed, shift = trim_borders(dark)
+        self.assertIs(trimmed, dark)
+        np.testing.assert_allclose(shift, np.eye(3))
+
+    def test_unknown_border_trim_raises(self):
+        opts = Preprocess(**{**OPTIONS.__dict__, "border_trim": "crop"})
+        with self.assertRaises(ValueError):
+            prepare(page(248, 20), opts)
+
+
+class ContrastBoost(unittest.TestCase):
+    def test_crisp_scan_is_left_alone(self):
+        crisp = page(248, 20)
+        self.assertIs(boost_contrast(crisp), crisp)
+
+    def test_faint_scan_gains_contrast(self):
+        faint = page(220, 140)
+        before_gray = cv2.cvtColor(faint, cv2.COLOR_RGB2GRAY)
+        out = boost_contrast(faint)
+        after_gray = cv2.cvtColor(out, cv2.COLOR_RGB2GRAY)
+        self.assertIsNot(out, faint)
+        self.assertEqual(out.shape, faint.shape)
+        self.assertEqual(out.dtype, np.uint8)
+        before_spread = float(np.percentile(before_gray, 99) - np.percentile(before_gray, 1))
+        after_spread = float(np.percentile(after_gray, 99) - np.percentile(after_gray, 1))
+        self.assertGreater(after_spread, before_spread)
+
+    def test_blank_sheet_is_left_alone(self):
+        blank = page(240, 240, grain=2.0)
+        self.assertIs(boost_contrast(blank), blank)
+
+    def test_unknown_contrast_boost_raises(self):
+        opts = Preprocess(**{**OPTIONS.__dict__, "contrast_boost": "ultra"})
         with self.assertRaises(ValueError):
             prepare(page(248, 20), opts)
 

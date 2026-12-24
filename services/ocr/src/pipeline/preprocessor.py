@@ -152,6 +152,83 @@ def quarter_turn(turn: int, width: int, height: int) -> np.ndarray:
                      270: [[0, -1, height - 1], [1, 0, 0], [0, 0, 1]]}[turn], np.float64)
 
 
+def trim_borders(
+    image: np.ndarray,
+    *,
+    max_ratio: float = 0.08,
+    dark_threshold: float = 40.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Trim thick dark flatbed/ADF scanner borders around the outer edges of a page.
+
+    Returns (trimmed_image, shift_3x3) where shift_3x3 maps original -> trimmed coordinates.
+    Returns (image, I) for clean scans or dark-mode pages.
+    """
+    identity = np.eye(3, dtype=np.float64)
+    height, width = image.shape[:2]
+    if min(height, width) < 128:
+        return image, identity
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    center = gray[height // 4 : (height * 3) // 4, width // 4 : (width * 3) // 4]
+    if float(np.median(center)) < 100.0:
+        return image, identity
+
+    max_y = int(height * max_ratio)
+    max_x = int(width * max_ratio)
+
+    def _edge_strip(lines: np.ndarray) -> int:
+        # lines shape: (N, length); count consecutive leading dark lines
+        dark_ratio = (lines < dark_threshold).mean(axis=1)
+        count = 0
+        for ratio in dark_ratio:
+            if ratio >= 0.90:
+                count += 1
+            else:
+                break
+        return count if count >= 4 else 0
+
+    top = _edge_strip(gray[:max_y, :]) if max_y >= 4 else 0
+    bottom = _edge_strip(gray[height - max_y :, :][::-1, :]) if max_y >= 4 else 0
+    left = _edge_strip(gray[:, :max_x].T) if max_x >= 4 else 0
+    right = _edge_strip(gray[:, width - max_x :][:, ::-1].T) if max_x >= 4 else 0
+
+    if (height - top - bottom) < 64 or (width - left - right) < 64:
+        return image, identity
+    if (top, bottom, left, right) == (0, 0, 0, 0):
+        return image, identity
+
+    cropped = np.ascontiguousarray(image[top : height - bottom, left : width - right])
+    shift = np.array(
+        [[1.0, 0.0, -float(left)], [0.0, 1.0, -float(top)], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    return cropped, shift
+
+
+def boost_contrast(image: np.ndarray, *, force: bool = False) -> np.ndarray:
+    """Apply gentle LAB L-channel CLAHE on faint low-contrast pages only.
+
+    Returns the original array untouched for crisp printed scans or blank sheets when `force=False`.
+    """
+    if min(image.shape[:2]) < 64:
+        return image
+    gray = cv2.cvtColor(image[::2, ::2], cv2.COLOR_RGB2GRAY)
+    p1, p99 = float(np.percentile(gray, 1)), float(np.percentile(gray, 99))
+    spread = p99 - p1
+    if not force:
+        if not stands_out(spread, noise(gray)) or spread >= 140.0:
+            return image
+    lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB)
+    l_channel, a_channel, b_channel = cv2.split(lab)
+    l_low, l_high = float(np.percentile(l_channel[::2, ::2], 1)), float(np.percentile(l_channel[::2, ::2], 99))
+    if l_high - l_low > 1.0:
+        # Gently stretch low-contrast L channel before local CLAHE so bimodal faint scans actually separate.
+        l_stretched = np.clip((l_channel.astype(np.float32) - l_low) * (225.0 / (l_high - l_low)) + 20.0, 0.0, 255.0)
+        l_channel = l_stretched.round().astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    l_boosted = clahe.apply(l_channel)
+    return cv2.cvtColor(cv2.merge((l_boosted, a_channel, b_channel)), cv2.COLOR_LAB2RGB)
+
+
 def normalize_illumination(image: np.ndarray, *, force: bool = False) -> np.ndarray:
     """Flatten uneven lighting, mobile camera shadows, or spine shading with pure OpenCV.
 
@@ -273,6 +350,12 @@ def prepare(image: np.ndarray, options: Preprocess, turn: int = 0, enlarge: floa
         image = _scale(image, factor)
         matrix = np.diag([image.shape[1] / width, image.shape[0] / height, 1.0]) @ matrix
 
+    if options.border_trim == "auto":
+        image, shift = trim_borders(image)
+        matrix = shift @ matrix
+    elif options.border_trim != "none":
+        raise ValueError(f"unknown border_trim method {options.border_trim}")
+
     if options.perspective == "auto":
         image, homography = unwarp_perspective(image)
         matrix = homography @ matrix
@@ -283,6 +366,11 @@ def prepare(image: np.ndarray, options: Preprocess, turn: int = 0, enlarge: floa
         image = normalize_illumination(image, force=(options.illumination == "force"))
     elif options.illumination != "none":
         raise ValueError(f"unknown illumination method {options.illumination}")
+
+    if options.contrast_boost in ("auto", "force"):
+        image = boost_contrast(image, force=(options.contrast_boost == "force"))
+    elif options.contrast_boost != "none":
+        raise ValueError(f"unknown contrast_boost method {options.contrast_boost}")
 
     if options.denoise == "median":
         image = cv2.medianBlur(image, 3)

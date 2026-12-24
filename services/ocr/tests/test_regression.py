@@ -48,6 +48,17 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(img.mode, "RGB")
         self.assertEqual(img.size, (1240, 1754))
 
+    def test_synthetic_pdf_header(self):
+        pdf = regression.make_synthetic_pdf(5)
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertGreater(len(pdf), 5000)
+
+    def test_offline_preprocess_bench(self):
+        metrics = regression.run_preprocess_bench()
+        self.assertLess(metrics["preprocess_shadow_std_ratio"], 0.5)
+        self.assertEqual(metrics["preprocess_border_pixels_removed"], 96.0)
+        self.assertGreater(metrics["preprocess_clahe_contrast_gain"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
