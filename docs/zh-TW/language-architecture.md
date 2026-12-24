@@ -46,9 +46,9 @@ flowchart LR
 
 | 階段 | 狀態 | 內容 | 觸發／驗收條件 |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | 已完成（PR #64） | M5 Max 48 GB GPU 預設全開（`coreml.enabled: true`、SikaDeer-Flash MPS BF16、`full × 2`、`_PdfCache`、並行 `kv`） | `scripts/test.sh` 全綠 + 伺服器部署後補測 `bench.py` 與 `footprint` |
-| **Phase 2** | 進行中（`feat/native-pdf-sandbox`） | 原生 `lib/aigw/pdfchild.swift`（已落地，86.3 KB）；下一步直連既有的 `libpdfium.dylib`，並修正 M5 Max 18 核（6 Super + 12 Performance）`performance_cores()` 偵測 | 同時取得 Swift 原生冷啟動速度與 PDFium ~15 ms/頁渲染速度及像素一致性 |
-| **Phase 3** | 依實測數據觸發 | `SikaDeer-OCR 1.22B` 接入 **MLX**（或 `C++/Obj-C++` 統一 GPU daemon）；`services/redact/` 熱點改寫 **Rust / PyO3**；前處理占比 >5% 的模組抽成 **C++ / nanobind** | 當 `kv` 延遲、`hybrid-ocr` 吞吐或 `redact` 50 MP 處理成為實測瓶頸時啟動 |
+| **Phase 1** | 已完成（PR #64） | M5 Max 48 GB GPU 預設全開（`coreml.enabled: true`、SikaDeer-Flash MPS BF16、`full × 2`、`_PdfCache`、並行 `kv`） | M5 Max 實測 `pp-ocr` **466.1 頁/分**、`hybrid-ocr` **196.4 頁/分**（單頁 `0.58 s`）、`kv` **1.76 s / 49.1 張/分**、`phys_footprint` **22.19 GB / 0 swap** |
+| **Phase 2** | 已完成（PR #65 + #66） | 原生 `lib/aigw/pdfchild.swift` 直連 `libpdfium.dylib`（`sandbox_init` 前 `dlopen`，找不到退回 `PDFKit`）；確認 `performance_cores()` 在 M5 Max 正確回報 **18 核**（`6 Super + 12 Performance`） | 10 頁 200 DPI PDF 冷開 `68.2 → 25.5 ms/頁`（2.67×）、重用 `16.6 → 9.3 ms/頁`（1.79×）、逐像素差 `0` |
+| **Phase 3** | 依實測數據觸發 | `services/redact/` 熱點改寫 **Rust / PyO3**；前處理占比 >5% 的模組抽成 **C++ / nanobind**；評估 `SikaDeer-OCR 1.22B` **MLX** 移植（註：其客製 Barbet `mixer` Mamba2+Attention 層非標準 HF 架構，無法直接套用現成 MLX 轉換器，且 M5 Max PyTorch MPS BF16 已達 **1.76 s / 3.51 GB**、尚餘 **~25.8 GB**，可優先調高 `OCR_FULL_WORKERS` 擴充併發） | 當 `kv` 單張延遲、`hybrid-ocr` 吞吐或 `redact` 50 MP 處理成為實測瓶頸時啟動 |
 | **Phase 4** | 依規模觸發 | 以 **Go** 取代 LiteLLM 閘道與 `worker.py`／`/v1/documents` 排程層 | 併發 >200 RPS、需徹底移除 LiteLLM Python 供應鏈風險，或需壓低常駐記憶體時啟動 |
 
 ## Mac Studio M5 Max 48 GB 部署與 CD 原則

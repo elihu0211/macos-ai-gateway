@@ -46,9 +46,9 @@ flowchart LR
 
 | Phase | Status | Scope | Trigger / Exit criteria |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | Done (PR #64) | GPU-first M5 Max 48 GB defaults (`coreml.enabled: true`, SikaDeer-Flash MPS BF16, `full × 2`, `_PdfCache`, parallel `kv`) | `scripts/test.sh` green + server `bench.py` and `footprint` baseline |
-| **Phase 2** | In progress (`feat/native-pdf-sandbox`) | Native `lib/aigw/pdfchild.swift` (86.3 KB); next step binds bundled `libpdfium.dylib` and fixes M5 Max 18-core (`6 Super + 12 Performance`) `performance_cores()` detection | Native cold-start speed + PDFium ~15 ms/page rendering and exact pixel parity |
-| **Phase 3** | Metric-driven | Move `SikaDeer-OCR 1.22B` to **MLX** (or unified `C++/Obj-C++` GPU daemon); port `services/redact/` hot path to **Rust / PyO3**; extract any >5% prep hotspot to **C++ / nanobind** | Start when `kv` latency, `hybrid-ocr` throughput, or 50 MP `redact` time becomes the measured bottleneck |
+| **Phase 1** | Done (PR #64) | GPU-first M5 Max 48 GB defaults (`coreml.enabled: true`, SikaDeer-Flash MPS BF16, `full × 2`, `_PdfCache`, parallel `kv`) | M5 Max live: `pp-ocr` **466.1 pages/min**, `hybrid-ocr` **196.4 pages/min** (`0.58 s` p50), `kv` **1.76 s / 49.1 forms/min**, `phys_footprint` **22.19 GB / 0 swap** |
+| **Phase 2** | Done (PR #65 + #66) | Native `lib/aigw/pdfchild.swift` bound to bundled `libpdfium.dylib` (`dlopen` before `sandbox_init`, `PDFKit` fallback); verified `performance_cores()` returns **18** on M5 Max (`6 Super + 12 Performance`) | 10-page 200 DPI PDF cold `68.2 → 25.5 ms/p` (2.67×), reused `16.6 → 9.3 ms/p` (1.79×), `max pixel diff = 0` |
+| **Phase 3** | Metric-driven | Port `services/redact/` hot path to **Rust / PyO3**; extract any >5% prep hotspot to **C++ / nanobind**; evaluate **MLX** for `SikaDeer-OCR 1.22B` (note: its custom Barbet `mixer` Mamba2+Attention layers are not a drop-in standard HF model for MLX, while PyTorch MPS BF16 already hits **1.76 s / 3.51 GB** with **~25.8 GB** free headroom, so scaling `OCR_FULL_WORKERS` is the simpler lever) | Start when `kv` single-form latency, `hybrid-ocr` throughput, or 50 MP `redact` time becomes the measured bottleneck |
 | **Phase 4** | Scale-driven | Replace LiteLLM gateway and `worker.py` / `/v1/documents` scheduler with **Go** | Start when concurrency exceeds >200 RPS, LiteLLM supply-chain removal is required, or idle memory must drop sharply |
 
 ## CD and operational rules on Mac Studio M5 Max 48 GB

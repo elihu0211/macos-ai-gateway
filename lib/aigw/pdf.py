@@ -8,6 +8,7 @@ comes back from it is read as numbers and pixels, never as Python objects.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import math
@@ -42,6 +43,15 @@ class Stopped(WorkerFailed):
     """The parser took too long or too much memory, or it died. The worker that asked is fine."""
 
 
+def _pdfium_lib() -> str | None:
+    """Locate the bundled libpdfium.dylib without importing pypdfium2."""
+    spec = importlib.util.find_spec("pypdfium2_raw")
+    if spec is None or spec.origin is None:
+        return None
+    candidate = Path(spec.origin).parent / "libpdfium.dylib"
+    return str(candidate) if candidate.is_file() else None
+
+
 class Document:
     """An open PDF. `source` is its bytes, or the path of the file: the parser may then read that file alone.
 
@@ -53,13 +63,16 @@ class Document:
         self.largest = 2 * max_pixels + 1_000_000  # a page is rounded up to whole pixels, a narrow one by much
         self.received = bytearray()
         file = [source] if isinstance(source, str) else []
+        env = {"HOME": os.environ.get("HOME", "/")}
         if CHILD == _DEFAULT_CHILD and NATIVE_CHILD.is_file() and os.access(NATIVE_CHILD, os.X_OK):
             cmd = [str(NATIVE_CHILD), str(os.getpid()), *file]
+            if lib := _pdfium_lib():
+                env["PDFIUM_LIB"] = lib
         else:
             cmd = [sys.executable, "-I", "-B", CHILD, str(os.getpid()), *file]
         self.process = subprocess.Popen(cmd,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                        bufsize=0, env={"HOME": os.environ.get("HOME", "/")})
+                                        bufsize=0, env=env)
         try:
             deadline = self._deadline()
             if isinstance(source, bytes):

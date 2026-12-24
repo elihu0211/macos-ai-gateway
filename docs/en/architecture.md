@@ -345,7 +345,23 @@ The installed service of v1.1.0 with `OCR_COREML` off and then on, the full mode
 | Wrong characters, `hybrid-ocr` with 8 callers | 43.6 % | 43.6 % |
 | Peak memory of the whole service over all of the above | 20.7 GB | 21.9 GB |
 
-`hybrid-ocr` gained less in the baseline table above because its second reader (SikaDeer-Flash) stayed on the CPU at the time; with `OCR_COREML=true`, it now also runs inside the inference process on MPS BF16 (falling back to CPU ONNX whenever MPS or weights are unavailable or a run fails). Just before v1.0.0, on 40 images of the set above, the GPU also left most cores free (3.3 in use instead of 17.4 with `pp-ocr`, 4.7 instead of 10.6 with `hybrid-ocr`), and both engines at once read 170 + 20 pages a minute instead of 45 + 13. The text was not the same, but as good: 1.4 % of the characters of `pp-ocr` differed and 3.5 % of those of `hybrid-ocr`. More `dual` processes do not help: with 9 instead of 4, `hybrid-ocr` read 39 pages a minute alone and 21 beside `pp-ocr`, for 2 GB more, while most cores were free. So the numbers of processes are the same with the GPU, except for the memory.
+`hybrid-ocr` gained less in the baseline table above because its second reader (SikaDeer-Flash) stayed on the CPU at the time; with `OCR_COREML=true` (now on by default), it also runs inside the inference process on MPS BF16 (falling back to CPU ONNX whenever MPS or weights are unavailable or a run fails).
+
+#### Mac Studio M5 Max 48 GB live benchmark (`115ea8e`, 2026-12-24, synthetic pages)
+
+Measured directly against `http://127.0.0.1:8001/v1/ocr` after deploying PR #64 + PR #65 (`fast × 8`, `dual × 6`, `full × 2`, `rec_batch: 4`, `MERGE_LINES: 64`, `OCR_COREML=true`; 24-line Traditional Chinese A4 `1654×2339`, 6-field form `900×500`, 5-page 200 DPI PDF):
+
+| Load | Concurrency / Total | OK | Throughput / Wall | `p50` | `p95` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `pp-ocr` A4 Chinese page | `c=1` / `n=4` | `4/4` | 150.1 pages/min | 0.40 s | 0.41 s |
+| `pp-ocr` A4 Chinese page | `c=16` / `n=32` | `32/32` | **466.1 pages/min** | 1.62 s | 2.75 s |
+| `hybrid-ocr` A4 Chinese page | `c=1` / `n=4` | `4/4` | 101.9 pages/min | **0.58 s** | 0.61 s |
+| `hybrid-ocr` A4 Chinese page | `c=12` / `n=24` | `24/24` | **196.4 pages/min** | 3.15 s | 4.13 s |
+| `kv` form (6 fields) | `c=1` / `n=2` | `2/2` | 34.4 forms/min | **1.76 s** | 1.76 s |
+| `kv` form (6 fields) | `c=2` / `n=4` | `4/4` | **49.1 forms/min** | 2.45 s | 2.46 s |
+| 5-page 200 DPI PDF (`pp-ocr` `markdown`) | whole file | `5/5` | **1.77 s (0.35 s/p)** | — | — |
+
+Total `phys_footprint` across all 18 OCR processes: **20.91 GB** idle (`9.90 GB` inference process, `3.50 GB` × 2 `full`) → **22.19 GB** post-load (`9.97 GB` inference, `3.51 GB` × 2 `full`), **0.00M swap** (~25.8 GB headroom left on 48 GB). On M4 Pro, native `lib/aigw/pdfchild.swift` bound to bundled `libpdfium.dylib` (10-page 200 DPI synthetic PDF) cut cold spawn from `68.2 → 25.5 ms/p` (2.67×) and reused rendering from `16.6 → 9.3 ms/p` (1.79×) — **7.34× faster** than cold Python overall, with bit-for-bit identical RGB pixels (`max pixel diff = 0`). The MDPBench tables above remain the reference for hard real-world error rates. Just before v1.0.0, on 40 images of the set above, the GPU also left most cores free (3.3 in use instead of 17.4 with `pp-ocr`, 4.7 instead of 10.6 with `hybrid-ocr`), and both engines at once read 170 + 20 pages a minute instead of 45 + 13. The text was not the same, but as good: 1.4 % of the characters of `pp-ocr` differed and 3.5 % of those of `hybrid-ocr`. More `dual` processes do not help: with 9 instead of 4, `hybrid-ocr` read 39 pages a minute alone and 21 beside `pp-ocr`, for 2 GB more, while most cores were free. So the numbers of processes are the same with the GPU, except for the memory.
 
 Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So a model on the GPU is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). Core ML keeps GPU buffers for every shape, so more shapes and larger batches cost memory: with 8 lines at a time, 6 widths and 12 detector shapes, a process took 21 GB. A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=false` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
 
