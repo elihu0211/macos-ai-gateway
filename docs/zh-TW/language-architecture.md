@@ -48,7 +48,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | 已完成（PR #64） | M5 Max 48 GB GPU 預設全開（`coreml.enabled: true`、SikaDeer-Flash MPS BF16、`full × 2`、`_PdfCache`、並行 `kv`） | M5 Max 實測 `pp-ocr` **466.1 頁/分**、`hybrid-ocr` **196.4 頁/分**（單頁 `0.58 s`）、`kv` **1.76 s / 49.1 張/分**、`phys_footprint` **22.19 GB / 0 swap** |
 | **Phase 2** | 已完成（PR #65 + #66） | 原生 `lib/aigw/pdfchild.swift` 直連 `libpdfium.dylib`（`sandbox_init` 前 `dlopen`，找不到退回 `PDFKit`）；確認 `performance_cores()` 在 M5 Max 正確回報 **18 核**（`6 Super + 12 Performance`） | 10 頁 200 DPI PDF 冷開 `68.2 → 25.5 ms/頁`（2.67×）、重用 `16.6 → 9.3 ms/頁`（1.79×）、逐像素差 `0` |
-| **Phase 3** | 依實測數據觸發 | `services/redact/` 熱點改寫 **Rust / PyO3**；前處理占比 >5% 的模組抽成 **C++ / nanobind**；評估 `SikaDeer-OCR 1.22B` **MLX** 移植（註：其客製 Barbet `mixer` Mamba2+Attention 層非標準 HF 架構，無法直接套用現成 MLX 轉換器，且 M5 Max PyTorch MPS BF16 已達 **1.76 s / 3.51 GB**、尚餘 **~25.8 GB**，可優先調高 `OCR_FULL_WORKERS` 擴充併發） | 當 `kv` 單張延遲、`hybrid-ocr` 吞吐或 `redact` 50 MP 處理成為實測瓶頸時啟動 |
+| **Phase 3** | 已剖析（暫不盲目重寫 C++） | **M5 Max 48 GB（`6a6fe16`）實機剖析結果**：15 個純 Python 前處理與仲裁模組合計僅 **48.6–59.8 ms（1.5%–3.2%）**（`sheet_note` 的 `regions` 為 `79.9 ms`，3.7%），`services/redact/` 整頁 28 處脫敏僅 **550.4 ms**，確認**不需整包重寫 C++**。真正大頭為重複整頁 `det`（已於 PR #67 將紅章去章重偵測改為 ROI 局部偵測，實測 **1,080.7 → 190.4 ms，5.67×**）。`SikaDeer-OCR 1.22B` 的客製 Barbet `mixer` Mamba2+Attention 層非標準 HF 架構，且 M5 Max PyTorch MPS BF16 僅用 `3.51 GB`／行程（尚餘 ~25.8 GB），優先調高 `OCR_FULL_WORKERS` 即可 | 僅在未來實測單一算子 >5% 且非模型推論時，才抽離成 `C++ / nanobind` 或 `Rust / PyO3` |
 | **Phase 4** | 依規模觸發 | 以 **Go** 取代 LiteLLM 閘道與 `worker.py`／`/v1/documents` 排程層 | 併發 >200 RPS、需徹底移除 LiteLLM Python 供應鏈風險，或需壓低常駐記憶體時啟動 |
 
 ## Mac Studio M5 Max 48 GB 部署與 CD 原則

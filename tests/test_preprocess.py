@@ -240,7 +240,7 @@ class Engine(unittest.TestCase):
         def detect(image):
             raise AssertionError("the page has no stamp, so nobody looks again")
 
-        def separate(image, polygons, again):
+        def separate(image, polygons, again, roi=False):
             given.append((polygons, again))
             return image, polygons, [None] * len(polygons)
 

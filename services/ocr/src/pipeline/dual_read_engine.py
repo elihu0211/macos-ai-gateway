@@ -141,7 +141,7 @@ class DualReadEngine:
         stamp are cut from the page without its ink, and a line that lies on its side is turned upright here."""
         turn = self.orientation.page_turn(image) if self.orientation else 0
         page, regions, detect, lines = self.prepared(image, turn)
-        lifted, *found = stamps.separate(page.image, lines, detect)
+        lifted, *found = stamps.separate(page.image, lines, detect, roi=not regions)
         segmented = Segmented(page, turn, regions, (page.image, regions.lowest(page.image)), (lifted, regions.lowest(lifted)))
         for polygon, part in zip(*found):
             segmented.add(polygon, part)
