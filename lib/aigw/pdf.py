@@ -28,7 +28,9 @@ from aigw.settings import Pdf, load
 
 log = logging.getLogger("aigw.pdf")
 
-CHILD = str(Path(__file__).with_name("pdfchild.py"))
+_DEFAULT_CHILD = str(Path(__file__).with_name("pdfchild.py"))
+CHILD = _DEFAULT_CHILD
+NATIVE_CHILD = Path(__file__).with_name("pdfchild-native")
 WATCH_EVERY = 0.05  # seconds between two looks at the memory of the parser; a bomb grows by megabytes in that time
 
 
@@ -51,7 +53,11 @@ class Document:
         self.largest = 2 * max_pixels + 1_000_000  # a page is rounded up to whole pixels, a narrow one by much
         self.received = bytearray()
         file = [source] if isinstance(source, str) else []
-        self.process = subprocess.Popen([sys.executable, "-I", "-B", CHILD, str(os.getpid()), *file],
+        if CHILD == _DEFAULT_CHILD and NATIVE_CHILD.is_file() and os.access(NATIVE_CHILD, os.X_OK):
+            cmd = [str(NATIVE_CHILD), str(os.getpid()), *file]
+        else:
+            cmd = [sys.executable, "-I", "-B", CHILD, str(os.getpid()), *file]
+        self.process = subprocess.Popen(cmd,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         bufsize=0, env={"HOME": os.environ.get("HOME", "/")})
         try:

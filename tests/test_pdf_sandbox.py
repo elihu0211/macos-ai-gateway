@@ -166,7 +166,7 @@ time.sleep(60)
 
 class PdfCache(unittest.TestCase):
     def test_reuses_one_document_for_same_file_and_replaces_on_switch_or_error(self):
-        sys.path.insert(0, str(ROOT / "services" / "ocr"))
+        sys.path[:0] = [str(ROOT / "services" / "ocr"), str(ROOT / "services" / "ocr" / "src")]
         from documents import render
 
         opened = []

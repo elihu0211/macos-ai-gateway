@@ -114,6 +114,7 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 | :--- | :--- | :--- |
 | [快速上手](docs/zh-TW/getting-started.md) | 教學 | 送出第一個請求 |
 | [架構](docs/zh-TW/architecture.md) | 說明 | 理解元件、排隊與設計取捨 |
+| [各語言架構分工](docs/zh-TW/language-architecture.md) | 說明 | Go、Rust、Swift、C++ 與 Python 在本專案的最佳位置與重構路線 |
 | [伺服器部署](docs/zh-TW/deploy-server.md) | 操作指南 | 把一台 Mac 從空機裝到上線 |
 | [資安與穩定性問答](docs/zh-TW/security.md) | 說明 | 傳輸加密、資料留存、金鑰、記憶體與惡意檔案：做到哪裡、沒做到哪裡 |
 | [維運](docs/zh-TW/operations.md) | 操作指南 | 更新、調校、備份、還原、管帳號 |

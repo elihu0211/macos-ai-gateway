@@ -1,0 +1,51 @@
+# Source: services/, gateway/, lib/aigw/, deploy/, scripts/ (checked 2026-12-24)
+# Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
+title: 各語言在 macos-ai-gateway 的最佳位置
+subtitle: （Mac Studio M5 Max 48 GB 原生多語言分工目標架構）
+footer: 用對的語言扛瓶頸：高併發交給 Go、安全沙盒交給 Swift／Rust、GPU 推論交給 C++／Obj-C++、實驗留在 Python
+bands:
+  - color: orange
+    name: 入口網路
+    note: Go
+    rows:
+      - - {id: entry, at: [3, 44], text: [Cloudflare Tunnel / wireproxy, TLS・WireGuard・高併發轉送（Go）]}
+  - color: blue
+    name: 閘道排程
+    note: 目標 Go
+    rows:
+      - - {id: gw, at: [3, 15], strong: true, text: [API 閘道（gateway/）, "LiteLLM → Go 執行檔"]}
+        - {id: sched, at: [27, 20], text: [HTTP 與文件排程, "FastAPI → Go goroutine"]}
+  - color: purple
+    name: 沙盒脫敏
+    note: Swift／Rust
+    rows:
+      - - {id: pdf, at: [3, 16], text: [PDF 沙盒（pdfchild）, "Swift / Rust + libpdfium"]}
+        - {id: redact, at: [31, 16], text: [去識別化（redact/）, "Python → Rust / PyO3"]}
+  - color: yellow
+    name: 前處理仲裁
+    note: Python＋C++
+    rows:
+      - - {id: prep, at: [3, 20], text: [15 模組前處理・雙讀仲裁, "Python（長尾規則迭代快）"]}
+        - {id: hot, at: [31, 16], text: [影像熱點, "C++ / nanobind"]}
+  - color: green
+    name: GPU 推論
+    note: C++／Obj-C++
+    rows:
+      - - {id: inf, at: [3, 20], strong: true, text: [統一推論行程, "CoreML・MLX・Metal 4"]}
+        - {id: vision, at: [31, 16], text: [Apple Vision, "Swift / Obj-C"]}
+  - color: teal
+    name: 離線研發
+    note: 永久 Python
+    dashed: true
+    rows:
+      - - {id: rd, at: [3, 44], text: [trainer_ctc.py・evaluate.py・bench.py, 模型微調・回歸評測・基準量測（不進正式請求路徑）]}
+edges:
+  - {from: entry, to: gw, label: HTTP}
+  - {from: gw.right, to: sched.left, weight: thick, label: 127.0.0.1}
+  - {from: sched.bottom@0.2, to: pdf.top, label: stdin/RGB}
+  - {from: sched.bottom@0.7, to: redact.top, label: /v1}
+  - {from: pdf.bottom, to: prep.top, label: RGB}
+  - {from: prep.right, to: hot.left, arrow: both, label: ABI}
+  - {from: prep.bottom, to: inf.top, arrow: both, label: SHM}
+  - {from: inf.right, to: vision.left, style: dashed}
+  - {from: inf.bottom, to: rd.top, style: dashed, label: 評測}

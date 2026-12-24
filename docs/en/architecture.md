@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/architecture.md)
 
-For people who maintain or evaluate this gateway: how the parts connect, how a request travels, and why it is built this way. To install it, see [Server deployment](deploy-server.md); request fields are in the [API reference](api.md) and settings in [Configuration](configuration.md).
+For people who maintain or evaluate this gateway: how the parts connect, how a request travels, and why it is built this way. For the optimal placement of Go, Rust, Swift, C++, and Python and the phased refactoring roadmap, see [Language architecture](language-architecture.md). To install it, see [Server deployment](deploy-server.md); request fields are in the [API reference](api.md) and settings in [Configuration](configuration.md).
 
 ## The full pipeline
 
