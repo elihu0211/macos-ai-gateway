@@ -40,40 +40,48 @@ def _marks(gray: np.ndarray, paper: float) -> tuple[np.ndarray, np.ndarray]:
     along = cv2.blur(gray.astype(np.float32), (1, 21))
     middle = cv2.erode(along, np.ones((1, 3), np.uint8))
     beside = cv2.blur(along, (3, 1))
-    left = np.pad(beside, ((0, 0), (5, 0)), mode="edge")[:, :-5]
-    right = np.pad(beside, ((0, 0), (0, 5)), mode="edge")[:, 5:]
-    low = np.minimum(left, right)
-    dip, step = low - middle, np.abs(left - right)
+    padded = cv2.copyMakeBorder(beside, 0, 0, 5, 5, cv2.BORDER_REPLICATE)
+    left, right = padded[:, :-10], padded[:, 10:]  # what is 5 pixels to either side
+    dip, step = np.minimum(left, right) - middle, cv2.absdiff(left, right)
     clear = cv2.erode(gray, np.ones((9, 25), np.uint8)) > LIGHT * paper
     # the grain of the scan, from places where nothing is
-    grain = float(np.median(np.abs(along - beside)[clear][::97])) if clear.any() else 0.0
+    nothing = np.flatnonzero(clear)[::97]
+    grain = float(np.median(np.abs(along.ravel()[nothing] - beside.ravel()[nothing]))) if len(nothing) else 0.0
     least = max(STEP, 6 * grain)
-    return (clear & ((dip > least) | (step > least))).astype(np.uint8), clear.astype(np.uint8)
+    return (clear & (np.maximum(dip, step) > least)).view(np.uint8), clear.view(np.uint8)
 
 
 class _Edge:
     """A straight edge that runs down the image: where it is at each height, and how much of it shows."""
 
-    def __init__(self, at: float, slant: float, marks: np.ndarray, clear: np.ndarray):
+    def __init__(self, at: float, slant: float, marks: np.ndarray):
         height, width = marks.shape
-        rows = np.arange(height)
-        self.columns = np.clip(np.round(at + slant * rows), 0, width - 1).astype(int)
-        shown, could = marks[rows, self.columns] > 0, clear[rows, self.columns] > 0
-        self.shown = np.concatenate([[0], np.cumsum(shown)])
-        self.could = np.concatenate([[0], np.cumsum(shown | could)])
-        self.length = int(self.shown[-1])
+        self.rows = np.arange(height)
+        self.columns = np.clip(np.round(at + slant * self.rows), 0, width - 1).astype(int)
+        self.marked = marks[self.rows, self.columns] > 0
+        self.length = int(np.count_nonzero(self.marked))
         self.middle = float(self.columns[height // 2])
+
+    def survey(self, clear: np.ndarray) -> _Edge:
+        """Counts, down to each height, the rows that show the edge and those that could. Hough finds a thousand
+        lines on a page and ten of them are kept: only those are counted, and as plain numbers, for runs() asks for
+        single ones many thousand times a page."""
+        could = self.marked | (clear[self.rows, self.columns] > 0)
+        self.shown, self.could = ([0, *np.cumsum(rows).tolist()] for rows in (self.marked, could))
+        return self
 
     def _share(self, start: int, end: int) -> float | None:
         """The share of a stretch that shows the edge, of what is free of writing; None when most of it is not."""
-        could = int(self.could[end] - self.could[start])
-        return float(self.shown[end] - self.shown[start]) / could if could >= CLEAR * (end - start) > 0 else None
+        could = self.could[end] - self.could[start]
+        return (self.shown[end] - self.shown[start]) / could if could >= CLEAR * (end - start) > 0 else None
 
     def runs(self, start: int, end: int) -> bool:
         """Whether the edge goes all the way from one height to another."""
-        at = np.linspace(start, end, STRETCHES + 1).astype(int)
-        parts = [self._share(first, last) for first, last in zip(at, at[1:])]
-        return (self._share(start, end) or 0.0) >= COVERED and all(part is None or part >= SOMEWHERE for part in parts)
+        if (self._share(start, end) or 0.0) < COVERED:
+            return False
+        at = np.linspace(start, end, STRETCHES + 1).astype(int).tolist()
+        parts = (self._share(first, last) for first, last in zip(at, at[1:]))
+        return all(part is None or part >= SOMEWHERE for part in parts)
 
 
 def _edges(gray: np.ndarray, paper: float, shortest: int, gap: int) -> list[_Edge]:
@@ -86,11 +94,13 @@ def _edges(gray: np.ndarray, paper: float, shortest: int, gap: int) -> list[_Edg
     for x0, y0, x1, y1 in ([] if found is None else found.reshape(-1, 4).astype(float)):
         if abs(x1 - x0) <= SLANT * abs(y1 - y0):
             slant = (x1 - x0) / (y1 - y0)
-            edges.append(_Edge(x0 - slant * y0, slant, wide, clear))
+            edges.append(_Edge(x0 - slant * y0, slant, wide))
     kept: list[_Edge] = []
     for edge in sorted(edges, key=lambda edge: -edge.length):
-        if len(kept) < MOST_EDGES and all(abs(edge.middle - other.middle) > 12 for other in kept):
-            kept.append(edge)
+        if len(kept) == MOST_EDGES:
+            break
+        if all(abs(edge.middle - other.middle) > 12 for other in kept):
+            kept.append(edge.survey(clear))
     return sorted(kept, key=lambda edge: edge.middle)
 
 
@@ -123,7 +133,7 @@ def find(image: np.ndarray) -> list[Box]:
     paper = float(np.percentile(gray[::7, ::7], 80))
     shortest, gap = round(SHORTEST * min(height, width)), round(LONGEST_GAP * max(height, width))
     upright = _edges(gray, paper, shortest, gap)
-    level = _edges(np.ascontiguousarray(gray.T), paper, shortest, gap) if upright else []
+    level = _edges(cv2.transpose(gray), paper, shortest, gap) if upright else []
     if not level:
         return []
     dark = (gray < DARK * paper).astype(np.uint8)
@@ -132,6 +142,7 @@ def find(image: np.ndarray) -> list[Box]:
                       cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((shortest // 2, 1), np.uint8)))
     writing = np.where(cv2.dilate(rulings, np.ones((5, 5), np.uint8)) > 0, 0, dark).astype(np.uint8)
 
+    light: np.ndarray | None = None  # how many pixels as light as paper lie above and to the left of each place
     found: list[tuple[int, Box]] = []
     columns: list[_Edge | None] = [None, *upright]
     rows: list[_Edge | None] = [None, *level]
@@ -150,7 +161,9 @@ def find(image: np.ndarray) -> list[Box]:
         if not all(edge.runs(start, end) for edge, start, end in ((left, y0, y1), (right, y0, y1), (top, x0, x1),
                                                                  (bottom, x0, x1)) if edge):
             continue
-        if float((gray[y0:y1, x0:x1] > LIGHT * paper).mean()) < PAPER:
+        if light is None:  # few pages get this far, and the rectangles of one that does are many and large
+            light = cv2.integral((gray > LIGHT * paper).view(np.uint8))
+        if (light[y1, x1] - light[y0, x1] - light[y1, x0] + light[y0, x0]) / ((y1 - y0) * (x1 - x0)) < PAPER:
             continue  # a printed panel of pictures and colour, not a sheet of paper
         faint = paper - FAINT
         sides = [gray[y0:y1, x] for x, edge in ((x0, left), (max(0, x1 - 1), right)) if edge and 0 < x < width - 1]
