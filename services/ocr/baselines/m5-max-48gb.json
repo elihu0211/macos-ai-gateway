@@ -1,0 +1,27 @@
+{
+  "version": "v1.2.0",
+  "commit": "a558543",
+  "hardware": {
+    "chip": "Apple M5 Max",
+    "ram_gb": 48,
+    "cores": 18
+  },
+  "metrics": {
+    "pp_ocr_pages_per_min": 466.1,
+    "hybrid_ocr_pages_per_min": 196.4,
+    "hybrid_ocr_c1_p50_s": 0.58,
+    "kv_c1_s": 1.76,
+    "kv_c2_forms_per_min": 49.1,
+    "pdf_5p_s": 1.77,
+    "mixed_burst_34_jobs_s": 12.16,
+    "mixed_burst_peak_footprint_gb": 23.59,
+    "mdpbench_152p_pp_ocr_cer": 0.37,
+    "mdpbench_152p_hybrid_ocr_cer": 0.372
+  },
+  "tolerances": {
+    "throughput_min_ratio": 0.85,
+    "latency_max_ratio": 1.25,
+    "footprint_max_gb": 36.0,
+    "cer_max_delta": 0.015
+  }
+}

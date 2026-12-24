@@ -56,6 +56,8 @@ preprocess:
   deskew_max_angle: 10
   denoise: none          # none | median | nlmeans
   binarize: none         # none | adaptive
+  illumination: auto     # none | auto | force: flatten uneven lighting / shadows without touching clean scans
+  perspective: none      # none | auto: 4-corner document dewarp for angled phone photos (off by default for flat scans)
 
 detector:
   # detection only; lines are cut from the prepared page. A larger page is reduced to this, unless its lines are too
