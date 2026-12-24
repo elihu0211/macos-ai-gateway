@@ -17,6 +17,26 @@ from pipeline.versions import version_of
 PAGE_ANGLES = (0, 90, 180, 270)  # counterclockwise turns that bring the page upright
 # fewer text boxes than this is not a page: on a lone line or column the classifier is often sure and wrong
 PAGE_LINES = 3
+# text boxes nearer to one another than this many text heights belong to the same block
+BLOCK_GAP = 3.0
+
+
+def largest_block(lines: list[np.ndarray]) -> list[np.ndarray]:
+    """The most text boxes that lie together. A box's shorter side is its text height, so this holds on a sideways
+    page too."""
+    corners = np.array([[*line.min(0), *line.max(0)] for line in lines])
+    low, high = corners[:, :2], corners[:, 2:]
+    reach = BLOCK_GAP * float(np.median((high - low).min(1)))
+    near = ((low[:, None] - reach <= high[None]) & (low[None] - reach <= high[:, None])).all(2)
+    blocks, left = [], set(range(len(lines)))
+    while left:
+        block = [left.pop()]
+        for index in block:  # grows while it is walked
+            found = [other for other in left if near[index, other]]
+            left.difference_update(found)
+            block.extend(found)
+        blocks.append(sorted(block))
+    return [lines[index] for index in max(blocks, key=len)]
 
 
 class Orientation:
@@ -35,20 +55,29 @@ class Orientation:
         pixels = (small[top:top + 224, left:left + 224].astype(np.float32) / 255 - MEAN) / STD
         return infer(self.session, {self.session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]})[0][0]
 
+    def scores_of(self, image: np.ndarray, lines: list[np.ndarray]) -> np.ndarray:
+        """`scores` of the part of the page that holds these text boxes."""
+        points = np.concatenate(lines)
+        left, top = np.maximum(points.min(0), 0).astype(int)
+        right, bottom = np.ceil(points.max(0)).astype(int)
+        return self.scores(image[top:bottom + 1, left:right + 1])
+
     def page_turn(self, image: np.ndarray) -> int:
         """Degrees to turn an RGB page counterclockwise so that it stands upright; 0 when unsure.
 
         On a large sheet with a small slip on it the middle is mostly empty paper, and the classifier cannot tell. It
-        is then asked once more, about the part of the page that has text."""
+        is then asked once more, about the part of the page that has text. A page number or a seal far from the slip
+        stretches that part over empty paper again, so the last question is about the largest block of text alone."""
         scores = self.scores(image)
         if scores.max() < self.confidence:
             lines = self.detector(image)
             if len(lines) < PAGE_LINES:
                 return 0
-            points = np.concatenate(lines)
-            left, top = np.maximum(points.min(0), 0).astype(int)
-            right, bottom = np.ceil(points.max(0)).astype(int)
-            scores = self.scores(image[top:bottom + 1, left:right + 1])
+            scores = self.scores_of(image, lines)
+            if scores.max() < self.confidence:
+                block = largest_block(lines)
+                if PAGE_LINES <= len(block) < len(lines):
+                    scores = self.scores_of(image, block)
         best = int(scores.argmax())
         turn = PAGE_ANGLES[best] if scores[best] >= self.confidence else 0
         if turn and len(self.detector(np.ascontiguousarray(np.rot90(image, turn // 90)))) < PAGE_LINES:
