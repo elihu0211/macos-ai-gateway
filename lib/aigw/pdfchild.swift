@@ -170,6 +170,163 @@ private func sendJSON(fd: Int32, _ object: [String: Any], payload: Data? = nil) 
 private var reusableRGBX = [UInt8]()
 private var reusableRGB = [UInt8]()
 
+private final class PdfiumBackend {
+    private let handle: UnsafeMutableRawPointer
+    private let initLibrary: @convention(c) () -> Void
+    private let loadMemDocument: @convention(c) (UnsafeRawPointer, Int32, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?
+    private let getPageCount: @convention(c) (UnsafeMutableRawPointer) -> Int32
+    private let getPageSizeByIndex: @convention(c) (UnsafeMutableRawPointer, Int32, UnsafeMutablePointer<Double>, UnsafeMutablePointer<Double>) -> Int32
+    private let loadPage: @convention(c) (UnsafeMutableRawPointer, Int32) -> UnsafeMutableRawPointer?
+    private let closePage: @convention(c) (UnsafeMutableRawPointer) -> Void
+    private let closeDocument: @convention(c) (UnsafeMutableRawPointer) -> Void
+    private let bitmapCreateEx: @convention(c) (Int32, Int32, Int32, UnsafeMutableRawPointer, Int32) -> UnsafeMutableRawPointer?
+    private let bitmapFillRect: @convention(c) (UnsafeMutableRawPointer, Int32, Int32, Int32, Int32, UInt64) -> Void
+    private let bitmapDestroy: @convention(c) (UnsafeMutableRawPointer) -> Void
+    private let renderPageBitmap: @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer, Int32, Int32, Int32, Int32, Int32, Int32) -> Void
+    private let initFormFill: @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> UnsafeMutableRawPointer?
+    private let exitFormFill: @convention(c) (UnsafeMutableRawPointer) -> Void
+    private let fflDraw: @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer, UnsafeMutableRawPointer, Int32, Int32, Int32, Int32, Int32, Int32) -> Void
+
+    private var pinnedData: UnsafeMutableRawPointer? = nil
+    private var doc: UnsafeMutableRawPointer? = nil
+    private var formInfo: UnsafeMutableRawPointer? = nil
+    private var formHandle: UnsafeMutableRawPointer? = nil
+    private(set) var pageCount: Int = 0
+
+    init?(libraryPath: String) {
+        guard let h = dlopen(libraryPath, RTLD_NOW | RTLD_LOCAL) else {
+            return nil
+        }
+        func sym<T>(_ name: String, as type: T.Type) -> T? {
+            guard let ptr = dlsym(h, name) else { return nil }
+            return unsafeBitCast(ptr, to: type)
+        }
+        guard
+            let initLib = sym("FPDF_InitLibrary", as: (@convention(c) () -> Void).self),
+            let loadMem = sym("FPDF_LoadMemDocument", as: (@convention(c) (UnsafeRawPointer, Int32, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?).self),
+            let getCount = sym("FPDF_GetPageCount", as: (@convention(c) (UnsafeMutableRawPointer) -> Int32).self),
+            let getSize = sym("FPDF_GetPageSizeByIndex", as: (@convention(c) (UnsafeMutableRawPointer, Int32, UnsafeMutablePointer<Double>, UnsafeMutablePointer<Double>) -> Int32).self),
+            let lPage = sym("FPDF_LoadPage", as: (@convention(c) (UnsafeMutableRawPointer, Int32) -> UnsafeMutableRawPointer?).self),
+            let cPage = sym("FPDF_ClosePage", as: (@convention(c) (UnsafeMutableRawPointer) -> Void).self),
+            let cDoc = sym("FPDF_CloseDocument", as: (@convention(c) (UnsafeMutableRawPointer) -> Void).self),
+            let bCreateEx = sym("FPDFBitmap_CreateEx", as: (@convention(c) (Int32, Int32, Int32, UnsafeMutableRawPointer, Int32) -> UnsafeMutableRawPointer?).self),
+            let bFill = sym("FPDFBitmap_FillRect", as: (@convention(c) (UnsafeMutableRawPointer, Int32, Int32, Int32, Int32, UInt64) -> Void).self),
+            let bDestroy = sym("FPDFBitmap_Destroy", as: (@convention(c) (UnsafeMutableRawPointer) -> Void).self),
+            let rPage = sym("FPDF_RenderPageBitmap", as: (@convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer, Int32, Int32, Int32, Int32, Int32, Int32) -> Void).self),
+            let iForm = sym("FPDFDOC_InitFormFillEnvironment", as: (@convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> UnsafeMutableRawPointer?).self),
+            let eForm = sym("FPDFDOC_ExitFormFillEnvironment", as: (@convention(c) (UnsafeMutableRawPointer) -> Void).self),
+            let drawF = sym("FPDF_FFLDraw", as: (@convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer, UnsafeMutableRawPointer, Int32, Int32, Int32, Int32, Int32, Int32) -> Void).self)
+        else {
+            dlclose(h)
+            return nil
+        }
+        self.handle = h
+        self.initLibrary = initLib
+        self.loadMemDocument = loadMem
+        self.getPageCount = getCount
+        self.getPageSizeByIndex = getSize
+        self.loadPage = lPage
+        self.closePage = cPage
+        self.closeDocument = cDoc
+        self.bitmapCreateEx = bCreateEx
+        self.bitmapFillRect = bFill
+        self.bitmapDestroy = bDestroy
+        self.renderPageBitmap = rPage
+        self.initFormFill = iForm
+        self.exitFormFill = eForm
+        self.fflDraw = drawF
+        self.initLibrary()
+    }
+
+    func open(data: Data) -> Bool {
+        let count = data.count
+        guard count > 0, count <= Int(Int32.max) else { return false }
+        let buf = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 16)
+        data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: count)
+        guard let opened = loadMemDocument(buf, Int32(count), nil) else {
+            buf.deallocate()
+            return false
+        }
+        self.pinnedData = buf
+        self.doc = opened
+        self.pageCount = Int(getPageCount(opened))
+        let fi = UnsafeMutableRawPointer.allocate(byteCount: 512, alignment: 16)
+        fi.initializeMemory(as: UInt8.self, repeating: 0, count: 512)
+        fi.storeBytes(of: Int32(2), as: Int32.self)
+        self.formInfo = fi
+        self.formHandle = initFormFill(opened, fi)
+        return true
+    }
+
+    func pageSize(index: Int) -> (Double, Double)? {
+        guard let doc = doc, index >= 0, index < pageCount else { return nil }
+        var w: Double = 0
+        var h: Double = 0
+        guard getPageSizeByIndex(doc, Int32(index), &w, &h) != 0 else { return nil }
+        return (w, h)
+    }
+
+    func sendPageRGB(fd: Int32, index: Int, scale: Double) -> Bool {
+        guard let doc = doc,
+              let (pageW, pageH) = pageSize(index: index),
+              let page = loadPage(doc, Int32(index)) else {
+            return false
+        }
+        defer { closePage(page) }
+        let width = max(1, Int((pageW * scale).rounded()))
+        let height = max(1, Int((pageH * scale).rounded()))
+        let stride = width * 4
+        let bgrxCount = stride * height
+        if reusableRGBX.count < bgrxCount {
+            reusableRGBX = [UInt8](repeating: 0, count: bgrxCount)
+        }
+        let rgbCount = width * height * 3
+        if reusableRGB.count < rgbCount {
+            reusableRGB = [UInt8](repeating: 0, count: rgbCount)
+        }
+        let rendered = reusableRGBX.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let bmp = bitmapCreateEx(Int32(width), Int32(height), 3 /* FPDFBitmap_BGRx */, base, Int32(stride)) else {
+                return false
+            }
+            defer { bitmapDestroy(bmp) }
+            bitmapFillRect(bmp, 0, 0, Int32(width), Int32(height), 0xFFFFFFFF)
+            renderPageBitmap(bmp, page, 0, 0, Int32(width), Int32(height), 0, 0x01 /* FPDF_ANNOT */)
+            if let fh = formHandle {
+                fflDraw(fh, bmp, page, 0, 0, Int32(width), Int32(height), 0, 0x01)
+            }
+            return true
+        }
+        guard rendered else { return false }
+        var converted = kvImageNoError
+        reusableRGBX.withUnsafeMutableBytes { srcRaw in
+            reusableRGB.withUnsafeMutableBytes { dstRaw in
+                var srcBuf = vImage_Buffer(data: srcRaw.baseAddress!, height: vImagePixelCount(height),
+                                           width: vImagePixelCount(width), rowBytes: stride)
+                var dstBuf = vImage_Buffer(data: dstRaw.baseAddress!, height: vImagePixelCount(height),
+                                           width: vImagePixelCount(width), rowBytes: width * 3)
+                converted = vImageConvert_BGRA8888toRGB888(&srcBuf, &dstBuf, vImage_Flags(kvImageNoFlags))
+            }
+        }
+        guard converted == kvImageNoError else { return false }
+        sendJSON(fd: fd, ["width": width, "height": height])
+        reusableRGB.withUnsafeBytes { raw in
+            if let base = raw.baseAddress, rgbCount > 0 {
+                writeAll(fd: fd, data: base, count: rgbCount)
+            }
+        }
+        return true
+    }
+
+    deinit {
+        if let fh = formHandle { exitFormFill(fh) }
+        if let fi = formInfo { fi.deallocate() }
+        if let d = doc { closeDocument(d) }
+        if let p = pinnedData { p.deallocate() }
+        dlclose(handle)
+    }
+}
+
 private func sendPageRGB(fd: Int32, page: PDFPage, scale: Double) -> Bool {
     guard let (w, h, rgbCount) = renderPageIntoReusable(page: page, scale: scale) else {
         return false
@@ -262,6 +419,14 @@ let outFd = dup(STDOUT_FILENO)
 guard outFd >= 0 else { exit(1) }
 dup2(STDERR_FILENO, STDOUT_FILENO)
 
+// Load libpdfium.dylib before entering the sandbox so no extra file-read rules are needed.
+private let pdfium: PdfiumBackend? = {
+    guard let libPath = ProcessInfo.processInfo.environment["PDFIUM_LIB"], !libPath.isEmpty else {
+        return nil
+    }
+    return PdfiumBackend(libraryPath: libPath)
+}()
+
 do {
     try closeTheSandbox(file: fileArg)
 } catch {
@@ -287,6 +452,39 @@ if let path = fileArg {
         exit(0)
     }
     pdfData = data
+}
+
+if let pdfium = pdfium {
+    guard pdfium.open(data: pdfData) else {
+        sendJSON(fd: outFd, ["refused": "Unreadable"])
+        exit(0)
+    }
+    let pageCount = pdfium.pageCount
+    sendJSON(fd: outFd, ["count": pageCount])
+    while let line = reader.readLine() {
+        guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let pageIndex = obj["page"] as? Int,
+              pageIndex >= 0,
+              pageIndex < pageCount else {
+            sendJSON(fd: outFd, ["refused": "IndexError"])
+            continue
+        }
+        if let scaleNum = obj["scale"] as? NSNumber {
+            let scale = scaleNum.doubleValue
+            if !scale.isFinite || scale <= 0 {
+                sendJSON(fd: outFd, ["refused": "ValueError"])
+                continue
+            }
+            if !pdfium.sendPageRGB(fd: outFd, index: pageIndex, scale: scale) {
+                sendJSON(fd: outFd, ["refused": "RenderError"])
+            }
+        } else if let (w, h) = pdfium.pageSize(index: pageIndex) {
+            sendJSON(fd: outFd, ["width": w, "height": h])
+        } else {
+            sendJSON(fd: outFd, ["refused": "IndexError"])
+        }
+    }
+    exit(0)
 }
 
 guard let document = PDFDocument(data: pdfData), !document.isLocked else {
