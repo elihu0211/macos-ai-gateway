@@ -95,6 +95,28 @@ class Direction(unittest.TestCase):
     def test_a_lone_line_or_column_is_not_a_page(self):
         self.assertEqual(self.turn([0.0, 0.95, 0.05, 0.0], boxes=2), 0)
 
+    def turn_of(self, boxes):
+        """A large page whose text boxes are `boxes`; the classifier can tell only from a part of it that is not
+        mostly empty paper, and then says that the page stands upside down."""
+        lines = [np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32) for x0, y0, x1, y1 in boxes]
+        with mock.patch.object(orientation, "cpu_session"):
+            model = orientation.Orientation(pathlib.Path("."), 1, lambda image: lines)
+        setattr(model, "scores", lambda image: np.array(
+            [0.0, 0.0, 1.0, 0.0] if max(image.shape[:2]) <= 300 else [0.3, 0.3, 0.3, 0.1]))
+        return model.page_turn(np.zeros((1000, 1000, 3), np.uint8))
+
+    def test_a_mark_far_from_a_small_slip_does_not_hide_which_way_it_stands(self):
+        card = [(60, y, 250, y + 16) for y in (60, 90, 120, 150, 180)]
+        self.assertEqual(self.turn_of(card), 180)
+        self.assertEqual(self.turn_of(card + [(480, 960, 540, 975)]), 180)
+
+    def test_a_far_mark_is_set_aside_on_a_sideways_slip_too(self):
+        card = [(x, 60, x + 16, 250) for x in (60, 90, 120, 150, 180)]
+        self.assertEqual(self.turn_of(card + [(960, 480, 975, 540)]), 180)
+
+    def test_marks_that_are_all_far_apart_leave_the_page_alone(self):
+        self.assertEqual(self.turn_of([(20, 20, 120, 36), (880, 500, 980, 516), (20, 960, 120, 976)]), 0)
+
 
 class Page(unittest.TestCase):
     def test_a_turned_page_is_read_upright_and_answered_in_its_own_coordinates(self):
