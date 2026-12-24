@@ -2,7 +2,7 @@
 
 [English](../en/architecture.md) · **繁體中文**
 
-給要維護或評估本閘道的人：元件怎麼接、請求怎麼走、為什麼這樣設計。安裝步驟見[伺服器部署](deploy-server.md)，請求欄位見 [API](api.md)，設定值見[設定](configuration.md)。
+給要維護或評估本閘道的人：元件怎麼接、請求怎麼走、為什麼這樣設計。各語言（Go、Rust、Swift、C++、Python）的最佳責任邊界與漸進重構路線見[各語言架構分工](language-architecture.md)；安裝步驟見[伺服器部署](deploy-server.md)，請求欄位見 [API](api.md)，設定值見[設定](configuration.md)。
 
 ## 完整流程
 

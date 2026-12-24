@@ -11,3 +11,4 @@ models/
 
 # generated at run time
 var/
+lib/aigw/pdfchild-native

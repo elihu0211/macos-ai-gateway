@@ -1,0 +1,51 @@
+# Source: services/, gateway/, lib/aigw/, deploy/, scripts/ (checked 2026-12-24)
+# Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
+title: Optimal language placement in macos-ai-gateway
+subtitle: (target polyglot architecture for Mac Studio M5 Max 48 GB)
+footer: Put each language on its strength — Go for concurrency, Swift/Rust for sandboxes, C++/Obj-C++ for GPU, Python for R&D
+bands:
+  - color: orange
+    name: Entry
+    note: Go
+    rows:
+      - - {id: entry, at: [3, 44], text: [Cloudflare Tunnel / wireproxy, "TLS · WireGuard · forwarding (Go)"]}
+  - color: blue
+    name: Gateway
+    note: target Go
+    rows:
+      - - {id: gw, at: [3, 15], strong: true, text: [API Gateway (gateway/), "LiteLLM → Go binary"]}
+        - {id: sched, at: [27, 20], text: [HTTP & Documents API, "FastAPI → Go goroutines"]}
+  - color: purple
+    name: Sandbox
+    note: Swift / Rust
+    rows:
+      - - {id: pdf, at: [3, 16], text: [PDF sandbox (pdfchild), "Swift / Rust + libpdfium"]}
+        - {id: redact, at: [31, 16], text: [De-id (services/redact), "Python → Rust / PyO3"]}
+  - color: yellow
+    name: Prep & Rules
+    note: Python + C++
+    rows:
+      - - {id: prep, at: [3, 20], text: [15-module prep & arbitration, "Python (fast long-tail iteration)"]}
+        - {id: hot, at: [31, 16], text: [Hot loops, "C++ / nanobind"]}
+  - color: green
+    name: GPU Inference
+    note: C++ / Obj-C++
+    rows:
+      - - {id: inf, at: [3, 20], strong: true, text: [Unified GPU daemon, "CoreML · MLX · Metal 4"]}
+        - {id: vision, at: [31, 16], text: [Apple Vision, "Swift / Obj-C"]}
+  - color: teal
+    name: Offline R&D
+    note: Python always
+    dashed: true
+    rows:
+      - - {id: rd, at: [3, 44], text: [trainer_ctc.py · evaluate.py · bench.py, "Fine-tuning · regression · benchmarks (outside hot path)"]}
+edges:
+  - {from: entry, to: gw, label: HTTP}
+  - {from: gw.right, to: sched.left, weight: thick, label: 127.0.0.1}
+  - {from: sched.bottom@0.2, to: pdf.top, label: stdin/RGB}
+  - {from: sched.bottom@0.7, to: redact.top, label: /v1}
+  - {from: pdf.bottom, to: prep.top, label: RGB}
+  - {from: prep.right, to: hot.left, arrow: both, label: ABI}
+  - {from: prep.bottom, to: inf.top, arrow: both, label: SHM}
+  - {from: inf.right, to: vision.left, style: dashed}
+  - {from: inf.bottom, to: rd.top, style: dashed, label: eval}
