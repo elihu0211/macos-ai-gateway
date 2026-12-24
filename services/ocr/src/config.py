@@ -75,6 +75,8 @@ class Preprocess:
     deskew_max_angle: float
     denoise: str  # none | median | nlmeans
     binarize: str  # none | adaptive
+    illumination: str = "none"  # none | auto | force
+    perspective: str = "none"  # none | auto
 
 
 @dataclass(frozen=True)

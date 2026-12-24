@@ -15,7 +15,16 @@ sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src")]
 from config import Preprocess, load_config  # noqa: E402
 from pipeline import dual_read_engine  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
-from pipeline.preprocessor import closer, full_range, line_height, prepare, slant, straighter  # noqa: E402
+from pipeline.preprocessor import (  # noqa: E402
+    closer,
+    full_range,
+    line_height,
+    normalize_illumination,
+    prepare,
+    slant,
+    straighter,
+    unwarp_perspective,
+)
 from pipeline.regions import Regions  # noqa: E402
 
 OPTIONS = Preprocess(max_side=4000, min_side=64, full_range=True, enlarge_below=12, enlarge_to=24, orientation=False,
@@ -250,6 +259,57 @@ class Engine(unittest.TestCase):
                 mock.patch.object(dual_read_engine.stamps, "separate", side_effect=separate):
             engine.segment(page.image)
         self.assertEqual(given, [(found, detect)])
+
+
+class Illumination(unittest.TestCase):
+    def test_clean_page_is_returned_unchanged(self):
+        clean = page(248, 20)
+        self.assertIs(normalize_illumination(clean), clean)
+
+    def test_shadow_gradient_is_flattened(self):
+        h, w = 400, 600
+        y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+        bg = 245.0 - 150.0 * (0.5 * (x / w) + 0.5 * (y / h))
+        shadowed = np.repeat(bg[:, :, None], 3, axis=2)
+        shadowed[180:200, 120:480] = 30.0  # dark text ink
+        img = np.clip(shadowed, 0, 255).astype(np.uint8)
+        out = normalize_illumination(img)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.shape, img.shape)
+        self.assertLess(out[:120, :, 0].std(), img[:120, :, 0].std() * 0.5)
+        self.assertLess(out[185:195, 200:400, 0].mean(), 90.0)
+
+    def test_unknown_illumination_raises(self):
+        opts = Preprocess(**{**OPTIONS.__dict__, "illumination": "magic"})
+        with self.assertRaises(ValueError):
+            prepare(page(248, 20), opts)
+
+
+class Perspective(unittest.TestCase):
+    def test_borderless_clean_scan_is_identity(self):
+        clean = page(248, 20)
+        warped, homography = unwarp_perspective(clean)
+        self.assertIs(warped, clean)
+        np.testing.assert_allclose(homography, np.eye(3))
+
+    def test_angled_document_is_unwarped_and_maps_back(self):
+        canvas = np.full((600, 800, 3), 35, np.uint8)
+        quad = np.array([[180, 90], [640, 120], [700, 510], [110, 490]], dtype=np.int32)
+        cv2.fillPoly(canvas, [quad], (245, 245, 245))
+        opts = Preprocess(**{**OPTIONS.__dict__, "perspective": "auto"})
+        prepared = prepare(canvas, opts)
+        self.assertGreater(prepared.image.shape[0], 300)
+        self.assertGreater(prepared.image.shape[1], 350)
+        h, w = prepared.image.shape[:2]
+        dst_corners = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float64)
+        mapped = prepared.original_points(dst_corners)
+        # Allow a few pixels tolerance due to Canny edge dilation / approxPolyDP
+        np.testing.assert_allclose(mapped, quad.astype(np.float64), atol=6.0)
+
+    def test_unknown_perspective_raises(self):
+        opts = Preprocess(**{**OPTIONS.__dict__, "perspective": "warp"})
+        with self.assertRaises(ValueError):
+            prepare(page(248, 20), opts)
 
 
 if __name__ == "__main__":

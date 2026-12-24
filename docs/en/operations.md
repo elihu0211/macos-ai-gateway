@@ -12,6 +12,22 @@ scripts/service.sh status
 
 In a service's health, `pending` staying near `slots + queue` or a growing `rejected` means the server cannot keep up. Logs are in `~/Library/Logs/macos-ai-gateway/`.
 
+For a one-shot snapshot or long-run soak monitoring (read-only, logs no document contents):
+
+```bash
+python3 scripts/soak.py --once
+```
+
+```bash
+python3 scripts/soak.py --interval 60 --duration 3600 --fail-on-rejected
+```
+
+For release regression benchmarking against the committed M5 Max 48 GB baseline (`services/ocr/baselines/m5-max-48gb.json`):
+
+```bash
+OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode quick --check
+```
+
 Nothing here sends alerts. Point an uptime monitor at the public `/health/liveliness`; it does not cover the database, whose state is in `/health/readiness`, open on the server itself only. Check now and then that new backups appear.
 
 ## Update

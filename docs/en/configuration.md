@@ -62,7 +62,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `OCR_COREML` | `coreml.enabled`, on | Enabled by default: runs PP-OCRv6 (Core ML) and SikaDeer-Flash (PyTorch MPS BF16) on the GPU in [one inference process](architecture.md#inference-the-full-model-on-the-gpu-the-rest-on-the-cpu) shared by every worker (set `OCR_COREML=false` to force CPU). The Core ML part takes about 9 GB, which the default process count leaves room for |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision languages in priority order; with Traditional Chinese and neither Simplified nor Japanese, `pp-ocr` and `hybrid-ocr` (`text`, `markdown`, `json`) write no Simplified forms |
 | `SIKADEER_MODEL_DIR`, `SIKADEER_FULL_MODEL_DIR`, `PPOCR_MODEL_DIR`, `ORIENTATION_MODEL_DIR`, `STRUCTURE_MODEL_DIR` | Under `models/` | Where the weights are |
-| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing, whether the decoder is used. A file of your own needs only the keys that differ |
+| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | Pipeline settings: threads, thresholds, preprocessing (including `illumination: auto` shadow flattening and `perspective: none` 4-corner dewarp), whether the decoder is used. A file of your own needs only the keys that differ |
 
 ### Redact service
 
