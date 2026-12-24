@@ -75,7 +75,7 @@ class Direction(unittest.TestCase):
 
         def detector(image):
             self.seen.append(image.shape[:2])
-            return [np.array([[100, 100], [200, 100], [200, 140], [100, 140]], np.float32)] * boxes
+            return [np.array([[20, 20], [480, 20], [480, 280], [20, 280]], np.float32)] * boxes
 
         with mock.patch.object(orientation, "cpu_session", return_value=session):
             model = orientation.Orientation(pathlib.Path("."), 1, detector)
@@ -83,7 +83,7 @@ class Direction(unittest.TestCase):
 
     def test_the_class_is_the_turn_and_doubt_leaves_the_page_alone(self):
         self.assertEqual(self.turn([0.0, 0.95, 0.05, 0.0]), 90)
-        self.assertEqual(self.seen, [(500, 300)])
+        self.assertEqual(self.seen, [(300, 500), (500, 300)])
         self.assertEqual(self.turn([0.0, 0.0, 0.1, 0.9]), 270)
         self.assertEqual(self.turn([0.3, 0.5, 0.2, 0.0], [0.3, 0.5, 0.2, 0.0]), 0)
 
@@ -113,6 +113,33 @@ class Direction(unittest.TestCase):
     def test_a_far_mark_is_set_aside_on_a_sideways_slip_too(self):
         card = [(x, 60, x + 16, 250) for x in (60, 90, 120, 150, 180)]
         self.assertEqual(self.turn_of(card + [(960, 480, 975, 540)]), 180)
+
+    def judged(self, boxes, whole, of_text):
+        """A large page on which the classifier says `whole` about all of it and `of_text` about a part."""
+        lines = [np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32) for x0, y0, x1, y1 in boxes]
+        with mock.patch.object(orientation, "cpu_session"):
+            model = orientation.Orientation(pathlib.Path("."), 1, lambda image: lines)
+        setattr(model, "scores", lambda image: np.array(whole if image.shape[:2] == (1000, 1000) else of_text))
+        return model.page_turn(np.zeros((1000, 1000, 3), np.uint8))
+
+    def test_a_small_slip_is_believed_over_a_sure_word_on_the_whole_sheet(self):
+        card = [(60, y, 250, y + 16) for y in (60, 90, 120, 150, 180)]
+        self.assertEqual(self.judged(card, [0.81, 0.0, 0.19, 0.0], [0.0, 0.0, 0.93, 0.07]), 180)
+
+    def test_text_that_fills_the_page_does_not_overrule_the_whole_of_it(self):
+        print_ = [(60, y, 940, y + 16) for y in range(60, 940, 30)]
+        self.assertEqual(self.judged(print_, [0.95, 0.0, 0.05, 0.0], [0.0, 0.0, 0.0, 1.0]), 0)
+
+    def test_doubt_about_a_full_page_is_not_settled_by_dropping_a_few_of_its_lines(self):
+        print_ = [(60, y, 940, y + 16) for y in range(60, 800, 30)]
+        lines = print_ + [(480, 975, 540, 990)]
+        with mock.patch.object(orientation, "cpu_session"):
+            model = orientation.Orientation(pathlib.Path("."), 1, lambda image: [
+                np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32) for x0, y0, x1, y1 in lines])
+        # sure only once the far mark is left out, which makes the part lower than 800
+        setattr(model, "scores", lambda image: np.array(
+            [0.0, 0.0, 0.0, 0.9] if image.shape[0] < 800 else [0.3, 0.3, 0.3, 0.1]))
+        self.assertEqual(model.page_turn(np.zeros((1000, 1000, 3), np.uint8)), 0)
 
     def test_marks_that_are_all_far_apart_leave_the_page_alone(self):
         self.assertEqual(self.turn_of([(20, 20, 120, 36), (880, 500, 980, 516), (20, 960, 120, 976)]), 0)

@@ -25,7 +25,7 @@
 
 `sikadeer-ocr` 照[官方教學](https://github.com/OpenFormosa/sikadeer-ocr/blob/main/docs/tutorials/02-read.md)選（查證於 2026-12）：照片、筆記、單據用 `text`，印刷文件與書頁用 `markdown`。一行字的高度最好有 30 像素以上，長邊會縮到 1280 像素，所以整頁小字先裁出要讀的區域。`/v1/ocr` 不給 `task` 時是 `markdown`，讀單據要自己寫 `text`。
 
-版面與表格由 PP-DocLayoutV3 找出標題、段落、表格與印章，有框線的表格照框線切格，沒有框線的交給 SLANet_plus；格子裡的字全部來自辨識出的行。整頁轉了 90、180、270 度會先轉正（`apple-vision` 以外都適用）；只有一兩行字的小圖不轉。
+版面與表格由 PP-DocLayoutV3 找出標題、段落、表格與印章，有框線的表格照框線切格，沒有框線的交給 SLANet_plus；格子裡的字全部來自辨識出的行。整頁轉了 90、180、270 度會先轉正（`apple-vision` 以外都適用）；只有一兩行字的小圖不轉。一塊佔不到頁面四分之一的文字（大紙上貼的小紙片、卡片），以這塊文字的方向為準，不看整頁。
 
 ## 印章壓到的字
 

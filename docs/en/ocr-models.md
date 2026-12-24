@@ -25,7 +25,7 @@ If a document already has a text layer, extract the text instead of running OCR.
 
 For `sikadeer-ocr` follow its [publisher's tutorial](https://github.com/OpenFormosa/sikadeer-ocr/blob/main/docs/tutorials/02-read.md) (in Chinese, checked 2026-12): `text` for photos, notes and receipts, `markdown` for printed documents and book pages. A line of text should be at least 30 pixels high, and the long side is reduced to 1280 pixels, so crop a page of small print to the part you need. `/v1/ocr` without `task` means `markdown`: ask for `text` when reading receipts.
 
-PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling lines is cut along them, one without goes to SLANet_plus, and every character in a cell comes from a recognised line. A page turned by 90, 180 or 270 degrees is turned upright first (every model except `apple-vision`); an image with only one or two lines is left as it is.
+PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling lines is cut along them, one without goes to SLANet_plus, and every character in a cell comes from a recognised line. A page turned by 90, 180 or 270 degrees is turned upright first (every model except `apple-vision`); an image with only one or two lines is left as it is. A block of text that covers less than a quarter of the page, such as a slip or a card on a large sheet, is judged by itself rather than by the whole page.
 
 ## Writing under a stamp
 
