@@ -7,7 +7,12 @@ import base64
 import contextlib
 import importlib
 import io
+import json
+import os
 import platform
+import subprocess
+import tempfile
+from pathlib import Path
 
 from typing import Any
 
@@ -118,6 +123,66 @@ def vision_lines(image: Image.Image):
 
 
 # Jobs: what the worker processes run. Arguments and results cross process boundaries.
+
+VISION_DOCS_BIN = Path(__file__).resolve().parent / "vision-docs-native"
+
+
+def vision_docs_available() -> bool:
+    """True when the native Swift RecognizeDocumentsRequest helper is compiled and executable."""
+    return VISION_DOCS_BIN.is_file() and os.access(VISION_DOCS_BIN, os.X_OK)
+
+
+def format_document_markdown(doc: dict[str, Any]) -> str:
+    """Render paragraphs, lists, and tables from RecognizeDocumentsRequest as Markdown."""
+    blocks: list[str] = []
+    for paragraph in doc.get("paragraphs", []):
+        text = str(paragraph).strip()
+        if text:
+            blocks.append(text)
+    for items in doc.get("lists", []):
+        rendered = [f"- {str(item).strip()}" for item in items if str(item).strip()]
+        if rendered:
+            blocks.append("\n".join(rendered))
+    for table in doc.get("tables", []):
+        rows = [[str(cell).replace("\n", " ").strip() for cell in row] for row in table if row]
+        if not rows:
+            continue
+        width = max(len(r) for r in rows)
+        padded = [r + [""] * (width - len(r)) for r in rows]
+        lines = [
+            "| " + " | ".join(padded[0]) + " |",
+            "| " + " | ".join(["---"] * width) + " |",
+        ]
+        for row in padded[1:]:
+            lines.append("| " + " | ".join(row) + " |")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def vision_document(image: Image.Image, *, timeout: float = 30.0) -> dict[str, Any] | None:
+    """Run native macOS 26+ RecognizeDocumentsRequest via Swift CLI, or return None if unavailable."""
+    if not vision_docs_available():
+        return None
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=True) as tmp:
+        image.save(tmp.name, format="PNG")
+        cmd = [str(VISION_DOCS_BIN), tmp.name]
+        if LANGUAGES:
+            cmd.extend(["--languages", ",".join(LANGUAGES)])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not data.get("supported"):
+        return None
+    data["markdown"] = format_document_markdown(data)
+    return data
+
 
 def warm():
     """Load Vision's model now so that the first request does not wait for it."""

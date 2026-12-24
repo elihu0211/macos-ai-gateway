@@ -9,7 +9,7 @@
 | `hybrid-ocr` | 每行由 PP-OCRv6 與 SikaDeer-Flash 各讀一次，中文為主的爭議行交給 SikaDeer-OCR 第三讀 | **預設選它**：印刷、手寫、表單、混排 | 三個模型都要下載；拿不定的行以 `⟦甲\|乙⟧` 標記 |
 | `pp-ocr` | 只用 PP-OCRv6 | 大量清晰印刷頁，求快 | 只讀一次，沒有第二個讀法可比對；只有[被印章壓到](#印章壓到的字)或[被另一張紙蓋住](#疊在一起的單據與便利貼)的行，以及 `document.v1` 裡信心值低的行，會標成待覆核 |
 | `sikadeer-ocr` | 整張影像交給完整版 SikaDeer-OCR | 抽欄位、手寫便條 | 慢；純文字模式讀框線表單會漏掉大多數填寫值 |
-| `apple-vision` | Apple Vision | 印刷頁；執行時不用下載的模型 | 直書與手寫讀得差 |
+| `apple-vision` | Apple Vision（macOS 26+ 另附原生 Swift `RecognizeDocumentsRequest` 輔助程式 `services/ocr/vision-docs-native`，支援結構化段落、清單、表格與條碼） | 印刷頁；執行時不用下載的模型 | 直書與手寫讀得差 |
 
 整頁文件本身有文字層時，直接取字，不要送 OCR。
 

@@ -9,7 +9,7 @@ For whoever decides what to put in `model`. How the pipeline works is in the [du
 | `hybrid-ocr` | PP-OCRv6 and SikaDeer-Flash each read every line; disputed lines that are mostly Chinese get a third reading from SikaDeer-OCR | **The default**: print, handwriting, forms, mixed pages | All three models downloaded; lines it cannot settle are marked `⟦a\|b⟧` |
 | `pp-ocr` | PP-OCRv6 alone | Large volumes of clean print | One reading, nothing to compare it with; only lines [under a stamp](#writing-under-a-stamp) or [another sheet](#receipts-and-notes-that-overlap) and, in `document.v1`, lines read with low confidence are marked for review |
 | `sikadeer-ocr` | The whole image goes to the full SikaDeer-OCR | Field extraction, handwritten notes | Slow; its plain-text mode misses most filled-in values on ruled forms |
-| `apple-vision` | Apple Vision | Print; it needs no downloaded model at run time | Poor on vertical text and handwriting |
+| `apple-vision` | Apple Vision (on macOS 26+ also ships the native Swift `RecognizeDocumentsRequest` helper `services/ocr/vision-docs-native` for structured paragraphs, lists, tables, and barcodes) | Print; it needs no downloaded model at run time | Poor on vertical text and handwriting |
 
 If a document already has a text layer, extract the text instead of running OCR.
 

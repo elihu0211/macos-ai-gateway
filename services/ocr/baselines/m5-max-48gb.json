@@ -1,20 +1,19 @@
 {
-  "version": "v1.2.0",
-  "commit": "a558543",
+  "version": "v1.3.0",
+  "commit": "c88a6e8",
   "hardware": {
     "chip": "Apple M5 Max",
     "ram_gb": 48,
     "cores": 18
   },
   "metrics": {
-    "pp_ocr_pages_per_min": 466.1,
-    "hybrid_ocr_pages_per_min": 196.4,
-    "hybrid_ocr_c1_p50_s": 0.58,
-    "kv_c1_s": 1.76,
-    "kv_c2_forms_per_min": 49.1,
-    "pdf_5p_s": 1.77,
-    "mixed_burst_34_jobs_s": 12.16,
-    "mixed_burst_peak_footprint_gb": 23.59,
+    "pp_ocr_pages_per_min": 256.3,
+    "hybrid_ocr_pages_per_min": 203.4,
+    "hybrid_ocr_c1_p50_s": 0.594,
+    "kv_c1_s": 6.359,
+    "pdf_5p_s": 2.889,
+    "mixed_burst_34_jobs_s": 28.77,
+    "mixed_burst_peak_footprint_gb": 25.15,
     "mdpbench_152p_pp_ocr_cer": 0.37,
     "mdpbench_152p_hybrid_ocr_cer": 0.372
   },

@@ -127,6 +127,22 @@ def apple_vision(source):
                                "model_versions": {"apple_vision": vision.version()}}, "apple-vision")
 
 
+def apple_vision_document(source):
+    """Structured Apple Vision document extraction (macOS 26+ RecognizeDocumentsRequest), with fallback."""
+    size, came, pixels = page(source)
+    doc = vision.vision_document(Image.fromarray(pixels))
+    if doc is None:
+        return apple_vision(source)
+    text = doc["markdown"] or "\n".join(doc.get("paragraphs", []))
+    return size, {
+        "text": text,
+        "markdown": doc["markdown"],
+        "document": doc,
+        "lines": [],
+        "model_versions": {"apple_vision": vision.version(), "apple_vision_documents": "native"},
+    }
+
+
 def pp_ocr(job):
     source, options = unpack(job)
     size, came, pixels = page(source)

@@ -15,6 +15,11 @@ if command -v swiftc >/dev/null && [ -f lib/aigw/pdfchild.swift ]; then
   swiftc -O lib/aigw/pdfchild.swift -o lib/aigw/pdfchild-native ||
     echo "warning: could not compile lib/aigw/pdfchild-native; falling back to pdfchild.py" >&2
 fi
+if command -v swiftc >/dev/null && [ -f services/ocr/src/pipeline/vision_docs.swift ]; then
+  echo "== building native Vision documents helper (services/ocr/vision-docs-native)"
+  swiftc -O -parse-as-library services/ocr/src/pipeline/vision_docs.swift -o services/ocr/vision-docs-native ||
+    echo "warning: could not compile services/ocr/vision-docs-native; RecognizeDocumentsRequest disabled" >&2
+fi
 for name in $(services); do
   [ ! -x "services/$name/fetch.sh" ] || "services/$name/fetch.sh"
 done
