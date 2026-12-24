@@ -101,7 +101,8 @@ class DualReadEngine:
             recognizer = self.config.recognizer
             self._reader_b = SikaDeerFlashReader(self.config.models.sikadeer, self.config.cpu.reader_b_threads,
                                                  recognizer.b_backend, recognizer.b_height, recognizer.b_max_ratio,
-                                                 recognizer.b_batch, recognizer.traditional_only)
+                                                 recognizer.b_batch, recognizer.traditional_only, self.config.coreml,
+                                                 self.config.models.sikadeer_full)
         return self._reader_b
 
     def versions(self) -> dict[str, str | None]:
@@ -279,8 +280,11 @@ class DualReadEngine:
         future = self.parallel.submit(self._read_a, segmented, options.banned)
         second = reader_b.read(segmented.crops, segmented.vertical, options.banned)
         segmented, first, kept = self._set_right(segmented, future.result(), options.banned)
-        new = slice(len(kept), None)
-        second = [second[at] for at in kept] + reader_b.read(segmented.crops[new], segmented.vertical[new], options.banned)
+        if len(kept) < len(segmented.crops):
+            new = slice(len(kept), None)
+            second = [second[at] for at in kept] + reader_b.read(segmented.crops[new], segmented.vertical[new], options.banned)
+        else:
+            second = [second[at] for at in kept]
         clock.append(time.perf_counter())
 
         lines = []

@@ -1,7 +1,7 @@
-# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-23)
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-24)
 # Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: 一個請求怎麼走
-subtitle: （全部原生跑在一台 Apple Silicon Mac）
+subtitle: （全部原生跑在一台 Mac Studio M5 Max 48 GB）
 footer: 模型跑在自己的 Mac 上，輸入與結果不寫進紀錄
 bands:
   - color: blue
@@ -38,8 +38,8 @@ bands:
     note: 全部必裝
     rows:
       - - {id: vision, at: [1, 9], text: [Apple Vision, 單獨讀整頁]}
-        - {id: dual, at: [12, 17], strong: true, text: [逐行讀與仲裁, PP-OCRv6＋SikaDeer-Flash]}
-        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, 第三讀・抽欄位]}
+        - {id: dual, at: [12, 17], strong: true, text: [逐行讀與仲裁, "PP-OCRv6・Flash (GPU)"]}
+        - {id: sika, at: [34, 15], text: [SikaDeer-OCR × 2, "第三讀・並行 kv (GPU)"]}
   - color: purple
     name: 組合與核對
     rows:

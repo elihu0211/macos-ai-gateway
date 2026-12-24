@@ -34,7 +34,7 @@ from pipeline.fixed_shapes import FixedShapes, Shape, smallest
 SOCKET = "OCR_INFERENCE_SOCKET"  # set by a service that runs an inference process; its workers inherit it
 READY_WAIT = 600  # a first start compiles every shape, minutes on a cold cache
 REPLY_WAIT = 120  # a run takes under a second; this one is not coming back
-MERGE_LINES = 32  # lines of waiting requests that are read together
+MERGE_LINES = 64  # lines of waiting requests that are read together
 
 
 def key() -> bytes:
@@ -101,12 +101,106 @@ class _Lane:
         self.busy_since: float | None = None
 
 
+class FlashGpu:
+    """SikaDeer-Flash-OCR (vision encoder + CTC head) on the Apple GPU in BF16 via PyTorch MPS."""
+
+    def __init__(self, folder: Path, full_folder: Path | None, vocab_size: int) -> None:
+        import torch
+        from recognizers.sikadeer_flash_reader import load_torch
+
+        self.dtype = torch.bfloat16
+        model = load_torch(folder, vocab_size, fallback=full_folder)
+        self.model = model.to("mps", dtype=self.dtype)
+
+    def read(self, tensor: np.ndarray, sizes: np.ndarray, vertical: np.ndarray,
+             banned: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self.read_together([(tensor, sizes, vertical, banned)])[0]
+
+    def read_together(self, groups: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
+                      ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        """Run one or more Flash batches in a single MPS forward pass, applying each request's own banned mask."""
+        import torch
+
+        if len(groups) == 1:
+            tensor, sizes, vertical, banned = groups[0]
+            tensors_np, sizes_np, vert_np = tensor, np.asarray(sizes, np.int64), np.asarray(vertical, np.bool_)
+        else:
+            max_h = max(g[0].shape[2] for g in groups)
+            max_w = max(g[0].shape[3] for g in groups)
+            total = sum(g[0].shape[0] for g in groups)
+            tensors_np = np.ones((total, 3, max_h, max_w), np.float32)  # white padding, matching to_tensor()
+            offset = 0
+            for tensor, _, _, _ in groups:
+                b, _, h, w = tensor.shape
+                tensors_np[offset:offset + b, :, :h, :w] = tensor
+                offset += b
+            sizes_np = np.concatenate([np.asarray(g[1], np.int64) for g in groups], axis=0)
+            vert_np = np.concatenate([np.asarray(g[2], np.bool_) for g in groups], axis=0)
+        try:
+            with torch.inference_mode():
+                x = torch.from_numpy(tensors_np).to("mps", dtype=self.dtype)
+                sz = torch.from_numpy(sizes_np).to("mps")
+                vert = torch.from_numpy(vert_np).to("mps")
+                log_probs_t, lengths_t = self.model(x, sz, vert)
+                log_probs_all = log_probs_t.float().cpu().numpy()
+                lengths_all = lengths_t.cpu().numpy()
+        finally:
+            torch.mps.empty_cache()
+        out: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        offset = 0
+        for tensor, _, _, banned in groups:
+            b = tensor.shape[0]
+            log_probs = log_probs_all[:, offset:offset + b, :]
+            lengths = lengths_all[offset:offset + b]
+            offset += b
+            if len(banned):
+                log_probs = log_probs.copy()
+                log_probs[:, :, banned] = -np.inf
+            best = log_probs.argmax(2).T
+            score = np.exp(np.take_along_axis(log_probs, best.T[:, :, None], axis=2)[..., 0].T)
+            out.append((best.astype(np.int32), score.astype(np.float32), lengths.astype(np.int32)))
+        return out
+
+
+def build_flash_from(folder: Path, full_folder: Path | None, vocab_size: int) -> FlashGpu | None:
+    """Load SikaDeer-Flash onto MPS BF16 if available and weights exist; otherwise None."""
+    try:
+        import torch
+
+        if not torch.backends.mps.is_available():
+            return None
+        has_own = (folder / "model.safetensors").is_file()
+        has_full = full_folder is not None and (full_folder / "model.safetensors").is_file()
+        if not has_own and not has_full:
+            return None
+        return FlashGpu(folder, full_folder, vocab_size)
+    except Exception as error:  # workers keep their CPU ONNX session
+        print(f"inference: flash on GPU disabled: {error}", flush=True)
+        return None
+
+
+def build_flash(config: Config) -> FlashGpu | None:
+    """Build SikaDeer-Flash on MPS BF16 from config, or None when unavailable."""
+    import json
+
+    charset = config.models.sikadeer / "charset.json"
+    if not charset.is_file():
+        return None
+    try:
+        vocab_size = 1 + len(json.loads(charset.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as error:
+        print(f"inference: cannot read flash charset: {error}", flush=True)
+        return None
+    return build_flash_from(config.models.sikadeer, config.models.sikadeer_full, vocab_size)
+
+
 class _Server:
     """A thread for each session, so that runs of different shapes overlap: with one thread for all of them the same
     pages take about 15 % longer (measured on an M5 Max)."""
 
-    def __init__(self, gpu: dict[str, FixedShapes]) -> None:
+    def __init__(self, gpu: dict[str, FixedShapes], flash: Any = None) -> None:
         self.gpu = gpu
+        self.flash = flash
         self.lanes: dict[object, _Lane] = {None: _Lane()}  # None: for what has no session
         self.ready = threading.Event()
         self.reads = self.merged = 0
@@ -124,7 +218,10 @@ class _Server:
         """One thread for each worker. A worker waits for its answer, so it has one request here at a time."""
         self.ready.wait()
         try:
-            peer.connection.send(("ready", {kind: sorted(gpu.sessions) for kind, gpu in self.gpu.items()}))
+            shapes: dict[str, list[Shape]] = {kind: sorted(gpu.sessions) for kind, gpu in self.gpu.items()}
+            if self.flash is not None:
+                shapes["flash"] = [()]
+            peer.connection.send(("ready", shapes))
             while True:
                 op, kind, name, shape, *extra = peer.connection.recv()
                 self.put(_Request(op, kind, peer.view(name, shape), tuple(extra), peer))
@@ -137,6 +234,8 @@ class _Server:
         """A worker has one request here at a time, so what closes its segment only has to follow the last one."""
         if request.op == "close":
             return request.peer.lane or self.lanes[None]
+        if request.op == "flash":
+            return self.lanes.get("flash", self.lanes[None])
         return self.lanes.get((request.kind, self.bucket(request)), self.lanes[None])
 
     def put(self, request: _Request) -> None:
@@ -150,7 +249,7 @@ class _Server:
         return gpu.fit((1, *request.array.shape[1:])) if gpu else None
 
     def take(self, lane: _Lane) -> list[_Request]:
-        """The next request, and for lines the waiting ones that the same shape reads."""
+        """The next request, and for lines / Flash the waiting ones that fit together."""
         with lane.arrived:
             while not lane.requests:
                 lane.arrived.wait()
@@ -163,6 +262,23 @@ class _Server:
                         lane.requests.remove(request)
                         group.append(request)
                         lines += len(request.array)
+            elif group[0].op == "flash":
+                lines = len(group[0].array)
+                max_h, max_w = group[0].array.shape[2], group[0].array.shape[3]
+                if max_h * max_w <= 512 * 512:
+                    for request in list(lane.requests):
+                        if request.op != "flash":
+                            continue
+                        rh, rw = request.array.shape[2], request.array.shape[3]
+                        if rh * rw > 512 * 512 or lines + len(request.array) > MERGE_LINES:
+                            continue
+                        nh, nw = max(max_h, rh), max(max_w, rw)
+                        if (lines + len(request.array)) * nh * nw > 16 * 64 * 1280:
+                            continue
+                        lane.requests.remove(request)
+                        group.append(request)
+                        lines += len(request.array)
+                        max_h, max_w = nh, nw
             return group
 
     def answer(self, group: list[_Request]) -> None:
@@ -172,6 +288,23 @@ class _Server:
             peer = group.pop().peer
             peer.close()
             peer.connection.close()  # one that is still there, because its request could not be received, stops waiting
+            return
+        if group[0].op == "flash":
+            if self.flash is None:
+                raise RuntimeError("flash is not built")
+            if len(group) == 1:
+                sizes, vertical, banned = group[0].extra
+                best, score, lengths = self.flash.read(group[0].array, sizes, vertical, banned)
+                group[0].peer.reply([best.astype(np.int32), score.astype(np.float32), lengths.astype(np.int32)])
+                group.pop()
+                return
+            if hasattr(self.flash, "read_together"):
+                results = self.flash.read_together([(r.array, r.extra[0], r.extra[1], r.extra[2]) for r in group])
+            else:
+                results = [self.flash.read(r.array, r.extra[0], r.extra[1], r.extra[2]) for r in group]
+            for best, score, lengths in results:
+                group[0].peer.reply([best.astype(np.int32), score.astype(np.float32), lengths.astype(np.int32)])
+                group.pop(0)
             return
         gpu = self.gpu[group[0].kind]
         if group[0].op == "run":
@@ -191,6 +324,8 @@ class _Server:
     def start(self) -> None:
         """Answer what arrives, from now on."""
         self.lanes.update({(kind, shape): _Lane() for kind, gpu in self.gpu.items() for shape in gpu.sessions})
+        if self.flash is not None:
+            self.lanes["flash"] = _Lane()
         for lane in self.lanes.values():
             threading.Thread(target=self.work, args=(lane,), daemon=True).start()
         self.ready.set()
@@ -249,6 +384,7 @@ def serve(address: str, config: Config) -> None:
         # workers may connect while the shapes are compiled; they are answered when that is done
         threading.Thread(target=server.accept, args=(listener,), daemon=True).start()
         server.gpu = build(config)
+        server.flash = build_flash(config)
         server.start()
         server.watch(REPLY_WAIT)
 
@@ -406,7 +542,36 @@ class Remote:
         return None if answer is None else (answer[0], answer[1])
 
 
+class RemoteFlash:
+    """Worker-side handle to the SikaDeer-Flash MPS model held by the inference process."""
+
+    def __init__(self, link: Link) -> None:
+        self.link = link
+
+    def read(self, tensor: np.ndarray, sizes: np.ndarray, vertical: np.ndarray,
+             banned: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        shapes = self.link.built()
+        if not shapes or "flash" not in shapes:
+            return None
+        answer = self.link.call("flash", "flash", tensor, sizes, vertical, np.asarray(banned, np.int32))
+        return None if answer is None else (answer[0], answer[1], answer[2])
+
+
 _links: dict[str, Link] = {}
+
+
+def flash_on_gpu(folder: Path, full_folder: Path | None, vocab_size: int,
+                 options: Coreml | None) -> FlashGpu | RemoteFlash | None:
+    """What runs SikaDeer-Flash on the Apple GPU: in a service, its inference process (`RemoteFlash`); in a standalone
+    script, a local `FlashGpu`. None when disabled or unavailable."""
+    if options is None or not options.enabled:
+        return None
+    address = os.environ.get(SOCKET)
+    if not address:
+        return build_flash_from(folder, full_folder, vocab_size)
+    link = _links.setdefault(address, Link(address))
+    link.built(READY_WAIT)
+    return RemoteFlash(link)
 
 
 def on_gpu(model: Path, cpu: onnxruntime.InferenceSession, shapes: Sequence[Shape],

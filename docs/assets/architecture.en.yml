@@ -1,7 +1,7 @@
-# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-23)
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-24)
 # Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: How a request flows
-subtitle: (everything runs natively on one Apple Silicon Mac)
+subtitle: (runs natively on Mac Studio M5 Max 48 GB)
 footer: Models run on your own Mac, and inputs and results are never logged
 bands:
   - color: blue
@@ -38,8 +38,8 @@ bands:
     note: all installed
     rows:
       - - {id: vision, at: [1, 9], text: [Apple Vision, reads alone]}
-        - {id: dual, at: [12, 17], strong: true, text: [Read lines and arbitrate, PP-OCRv6 + SikaDeer-Flash]}
-        - {id: sika, at: [34, 15], text: [SikaDeer-OCR, "third reading, fields"]}
+        - {id: dual, at: [12, 17], strong: true, text: [Read lines and arbitrate, "PP-OCRv6 + Flash (GPU)"]}
+        - {id: sika, at: [34, 15], text: [SikaDeer-OCR × 2, "third read, parallel kv (GPU)"]}
   - color: purple
     name: Assembly
     note: and checks

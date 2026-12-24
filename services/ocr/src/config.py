@@ -37,6 +37,7 @@ class Cpu:
 
     fast_workers: int
     dual_workers: int
+    full_workers: int
     det_threads: int
     reader_a_threads: int
     reader_b_threads: int
@@ -171,7 +172,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
                "sikadeer_full": machine.sikadeer_full_model_dir, "orientation": machine.orientation_model_dir,
                "structure": machine.structure_model_dir}
     data["models"].update({key: folder for key, folder in folders.items() if folder})
-    workers = {"fast_workers": machine.ocr_fast_workers, "dual_workers": machine.ocr_dual_workers}
+    workers = {"fast_workers": machine.ocr_fast_workers, "dual_workers": machine.ocr_dual_workers,
+               "full_workers": machine.ocr_full_workers}
     data["cpu"].update({key: count for key, count in workers.items() if count is not None})
     if machine.ocr_coreml is not None:
         data["coreml"]["enabled"] = machine.ocr_coreml
