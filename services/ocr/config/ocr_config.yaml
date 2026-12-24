@@ -37,14 +37,26 @@ coreml:
 preprocess:
   max_side: 4000         # larger images are scaled down first
   min_side: 64           # tiny images are scaled up
+  # a faded or dark page that uses few of the 256 levels is spread over all of them before it is read, by
+  # apple-vision too; with this off a page's `quality` is graded by what it takes to read a page as it came
+  full_range: true
+  # where the detector sees the lines of a page lower than this many pixels, it looks again so that it sees them
+  # `enlarge_to` high, at most 3 times closer: at a large page less reduced, and a page it saw in full is enlarged,
+  # up to max_side. 0 = never
+  enlarge_below: 12
+  enlarge_to: 20
   orientation: true      # turn sideways or upside-down pages upright before reading
+  # a page is set straight by what its ink says, up to deskew_max_angle degrees, and by the lines found on it where
+  # those still run 3 degrees or more off, whatever the angle: a sheet photographed lying aslant
   deskew: true
   deskew_max_angle: 10
   denoise: none          # none | median | nlmeans
   binarize: none         # none | adaptive
 
 detector:
-  max_side: 2048         # detection only; lines are cut from the prepared page
+  # detection only; lines are cut from the prepared page. A larger page is reduced to this, unless its lines are too
+  # small then (enlarge_below): it is looked at in pieces of this size
+  max_side: 2048
   threshold: null        # null = value shipped with the model
   box_threshold: null
   unclip_ratio: null
@@ -52,7 +64,7 @@ detector:
 recognizer:
   a_height: 48
   a_max_ratio: 40        # a line wider than 40 x its height is read in pieces
-  a_batch: 8
+  a_batch: 1             # lines in one call on the CPU: in a batch each line takes PP-OCRv6 about 5 times as long
   b_height: 0            # 0 = keep the crop's own height
   b_max_ratio: 25
   b_batch: 16

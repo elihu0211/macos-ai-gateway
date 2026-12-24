@@ -10,6 +10,7 @@ import os
 from typing import NamedTuple
 
 import numpy as np
+from PIL import Image
 
 import vision
 from config import load_config
@@ -78,7 +79,7 @@ def warm_full():
 
 
 def load(source):
-    """An inline data URI, or one page of an uploaded document."""
+    """An image as its bytes or as an inline data URI, or one page of an uploaded document."""
     if isinstance(source, PageRef):
         return render(source, vision.MAX_PIXELS)
     return vision.decode_image(source)
@@ -96,8 +97,21 @@ def unpack(job):
 
 
 def page(source):
+    """-> (its size, the page as it came, the page as it is read: a faded or dark one with its levels spread out)"""
+    from pipeline.preprocessor import full_range  # OpenCV is for the processes that read, not for the one that answers
+
     image = load(source)
-    return image.size, np.asarray(image)
+    pixels = np.asarray(image)
+    return image.size, pixels, full_range(pixels) if config.preprocess.full_range else pixels
+
+
+def graded(pixels, result, engine="pp-ocr"):
+    """The result with what the page is like to read from, measured on the page as it came and graded for the
+    engine that read it."""
+    from pipeline import quality
+
+    result["quality"] = quality.measure(pixels, result["lines"], engine, config.preprocess.full_range)
+    return result
 
 
 def count_pages(upload):
@@ -107,31 +121,31 @@ def count_pages(upload):
 
 def apple_vision(source):
     """apple-vision: (size, result)."""
-    image = load(source)
-    lines = vision.vision_lines(image)
-    return image.size, {"text": "\n".join(line["text"] for line in lines), "lines": lines,
-                        "model_versions": {"apple_vision": vision.version()}}
+    size, came, pixels = page(source)
+    lines = vision.vision_lines(Image.fromarray(pixels))
+    return size, graded(came, {"text": "\n".join(line["text"] for line in lines), "lines": lines,
+                               "model_versions": {"apple_vision": vision.version()}}, "apple-vision")
 
 
 def pp_ocr(job):
     source, options = unpack(job)
-    size, pixels = page(source)
-    return size, engine().read_single(pixels, options)
+    size, came, pixels = page(source)
+    return size, graded(came, engine().read_single(pixels, options))
 
 
 def first_pass(job):
     """hybrid-ocr, first half: (size, result, crops of the disputed lines)."""
     source, options = unpack(job)
-    size, pixels = page(source)
+    size, came, pixels = page(source)
     result, crops = engine().first_pass(pixels, options)
-    return size, result, crops
+    return size, graded(came, result), crops
 
 
 def describe(job):
     """markdown and json: layout and tables over lines already read -> the result with Markdown and regions, and
     with the places that should carry a stamp where the caller names some."""
     source, result, task, *stamp_fields = job
-    _, pixels = page(source)
+    _, _, pixels = page(source)
     models = structure()
     document = models.describe(pixels, result, *stamp_fields)
     document["model_versions"] = {**result.get("model_versions", {}),
@@ -165,7 +179,7 @@ def orientation():
 def read_page(job):
     """The full model on a whole page, turned upright first: it reads nothing on a sideways one."""
     source, task = job
-    size, pixels = page(source)
+    size, _, pixels = page(source)
     upright = orientation()
     turn = upright.page_turn(pixels) if upright else 0
     if turn:

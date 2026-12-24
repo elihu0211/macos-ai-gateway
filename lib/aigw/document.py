@@ -37,8 +37,9 @@ def _document(model: str, source: dict[str, Any], pages: list[dict[str, Any]], *
 
 
 def _page(number: int, width: int, height: int, **extra: Any) -> dict[str, Any]:
-    return {"page": number, "status": "ok", "width": width, "height": height, "rotation": 0, "text": None,
-            "markdown": None, "lines": [], "blocks": [], "fields": [], "model_versions": {}, "error": None, **extra}
+    return {"page": number, "status": "ok", "width": width, "height": height, "rotation": 0, "quality": None,
+            "text": None, "markdown": None, "lines": [], "blocks": [], "fields": [], "model_versions": {},
+            "error": None, **extra}
 
 
 def _inside(box: Sequence[float], region: Sequence[float]) -> float:
@@ -181,7 +182,8 @@ def _read_page(at: int, result: Mapping[str, Any],
         {**field, "review": field["review"] or _doubtful(result.get("engine"), field)} for field in result.get("fields", [])]
     if fields is None:
         warnings.append({"page": at, "code": "fields_unreadable"})
-    page = _page(at, width, height, rotation=result.get("rotation", 0), text=None if task == "kv" else text,
+    page = _page(at, width, height, rotation=result.get("rotation", 0), quality=result.get("quality"),
+                 text=None if task == "kv" else text,
                  markdown=content if task == "markdown" else None, lines=lines,
                  blocks=_blocks(at, result.get("regions", []), lines, read),
                  fields=fields or [],

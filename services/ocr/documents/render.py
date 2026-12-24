@@ -6,11 +6,12 @@ from __future__ import annotations
 import math
 from typing import NamedTuple, cast
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 from aigw import pdf
 from aigw.images import FORMATS
 from aigw.queueing import Rejected
+from pipeline.pixels import to_rgb
 
 # characters of a list of pages, or numbers in it: taking apart one as long as a request may be takes gigabytes
 MAX_SELECTION = 1000
@@ -70,7 +71,7 @@ def render(page: PageRef, max_pixels: int) -> Image.Image:
             image.seek(page.number - 1)
             if image.width * image.height > max_pixels:
                 raise Rejected(413, f"image larger than {max_pixels // 1_000_000} megapixels")
-            return ImageOps.exif_transpose(image).convert("RGB")
+            return to_rgb(image)
     except (UnidentifiedImageError, Image.DecompressionBombError, EOFError, OSError) as error:
         raise Rejected(400, "cannot decode the image") from error
 

@@ -47,7 +47,7 @@
 
 | 服務 | 模型 | 做什麼 | 延伸閱讀 |
 | :--- | :--- | :--- | :--- |
-| OCR | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision` | 讀影像與 PDF 頁面上的文字：印刷、截圖、表單、繁體中文手寫；有框線的表格輸出成 Markdown，橫向頁面自動轉正 | [雙讀架構](services/ocr/docs/ARCHITECTURE.md)・[模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
+| OCR | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision` | 讀影像與 PDF 頁面上的文字：印刷、截圖、表單、繁體中文手寫；有框線的表格輸出成 Markdown，橫向頁面自動轉正，並回報每頁的影像品質 | [雙讀架構](services/ocr/docs/ARCHITECTURE.md)・[模型怎麼選](docs/zh-TW/ocr-models.md)・[實測](docs/zh-TW/ocr-evaluation.md) |
 | 去識別化 | `redact` | 把影像或 PDF 上的個資擦掉，黑色或補成空白紙張都行：文字裡的身分證字號、居留證、護照、健保卡、電話、電子郵件、卡號、地址與有標籤的值（含表單的格子），另有印章、圖片、人臉與條碼。回傳擦完的影像與擦的位置，不回內容 | [去識別化 API](docs/zh-TW/redact-api.md) |
 
 一個服務就是 `services/` 下的一個資料夾，見[新增服務](docs/zh-TW/development.md#新增服務)。

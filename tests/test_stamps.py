@@ -227,7 +227,7 @@ class Reading(unittest.TestCase):
 
         for name, value in (("orientation", None), ("detector", lambda image: found.pop()),
                             ("reader_a", SimpleNamespace(read=read)), ("versions", dict),
-                            ("config", SimpleNamespace(preprocess=None))):
+                            ("config", SimpleNamespace(preprocess=SimpleNamespace(enlarge_below=0, deskew=False)))):
             setattr(engine, name, value)
         with unittest.mock.patch("pipeline.dual_read_engine.prepare",
                                  lambda image, options, turn: PreparedPage(image, np.eye(3), 0.0)):

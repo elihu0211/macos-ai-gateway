@@ -66,6 +66,9 @@ class Coreml:
 class Preprocess:
     max_side: int
     min_side: int
+    full_range: bool
+    enlarge_below: int  # pixels; 0 = never
+    enlarge_to: int
     orientation: bool
     deskew: bool
     deskew_max_angle: float
