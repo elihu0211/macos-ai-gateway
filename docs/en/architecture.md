@@ -331,15 +331,21 @@ The detector and the recognition (reader A) of PP-OCRv6 can also run on the GPU,
 | Reader A, one inference process | 9 | 135 | 16.2 GB | 39.6 % |
 | Detector and reader A, one inference process | 9 | 304 | 15.4 GB | 39.7 % |
 
-The set is a hard one, from 7 % wrong on plain printed pages to 60 % on photos of mixed ones; each kind is within 2 points in all four. The speeds of the two middle rows were taken just before v1.0.0; the other two have changed by less than 2 % since. With the full model loaded, 9 `fast` and 4 `dual` processes, on 40 of these images:
+The set is a hard one, from 7 % wrong on plain printed pages to 60 % on photos of mixed ones; each kind is within 2 points in all four. These four speeds were taken before v1.1.0, the two middle rows just before v1.0.0.
 
-| Load | Pages per minute, CPU | GPU | Peak memory, CPU | GPU | Cores in use, CPU | GPU |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `pp-ocr`, 16 callers | 73 | 333 | 19.4 GB | 18.4 GB | 17.4 | 3.3 |
-| `hybrid-ocr`, 8 callers | 29 | 40 | 14.5 GB | 18.6 GB | 10.6 | 4.7 |
-| Both, 8 + 4 callers | 45 + 13 | 170 + 20 | 19.6 GB | 20.0 GB | 16.8 | 4.1 |
+The installed service of v1.1.0 with `OCR_COREML` off and then on, the full model loaded, 9 `fast` and 4 `dual` processes, the pages of MDPBench in Traditional Chinese sent to the OCR service itself (checked 2026-12):
 
-One page at a time takes 0.4 seconds instead of 3.5 with `pp-ocr`, and 2.7 instead of 7.4 with `hybrid-ocr`. The text is not the same, but as good: 1.4 % of the characters of `pp-ocr` differ and 3.5 % of those of `hybrid-ocr`, with 41.3 % wrong on both sides and 46.5 % against 46.3 % (the second table and these are from just before v1.0.0). More `dual` processes do not help: with 9 instead of 4, `hybrid-ocr` read 39 pages a minute alone and 21 beside `pp-ocr`, for 2 GB more, while most cores were free. So the numbers of processes are the same with the GPU, except for the memory.
+| Load | CPU | GPU |
+| :--- | ---: | ---: |
+| `pp-ocr`, one page at a time (26 pages), median | 2.62 s | 0.75 s |
+| `hybrid-ocr`, one page at a time (13 pages), median | 4.07 s | 3.24 s |
+| `pp-ocr`, 16 callers (152 pages), pages per minute | 65 | 235 |
+| `hybrid-ocr`, 8 callers (38 pages), pages per minute | 30 | 50 |
+| Wrong characters, `pp-ocr` with 16 callers | 37.4 % | 37.1 % |
+| Wrong characters, `hybrid-ocr` with 8 callers | 43.6 % | 43.6 % |
+| Peak memory of the whole service over all of the above | 20.7 GB | 21.9 GB |
+
+`hybrid-ocr` gains less because its second reader stays on the CPU. Just before v1.0.0, on 40 images of the set above, the GPU also left most cores free (3.3 in use instead of 17.4 with `pp-ocr`, 4.7 instead of 10.6 with `hybrid-ocr`), and both engines at once read 170 + 20 pages a minute instead of 45 + 13. The text was not the same, but as good: 1.4 % of the characters of `pp-ocr` differed and 3.5 % of those of `hybrid-ocr`. More `dual` processes do not help: with 9 instead of 4, `hybrid-ocr` read 39 pages a minute alone and 21 beside `pp-ocr`, for 2 GB more, while most cores were free. So the numbers of processes are the same with the GPU, except for the memory.
 
 Core ML puts a whole model on the GPU only when it knows every shape: with a free dimension, ONNX Runtime leaves nodes such as Resize on the CPU and Core ML optimises again for every new shape. So a model on the GPU is pinned to a short list of shapes with one session each (`coreml` in [`ocr_config.yaml`](../../services/ocr/config/ocr_config.yaml)). Core ML keeps GPU buffers for every shape, so more shapes and larger batches cost memory: with 8 lines at a time, 6 widths and 12 detector shapes, a process took 21 GB. A page, or a batch of lines, is padded up to the smallest shape that holds it, and the padding is cut off the output. A page larger than every shape (or more than 4 times the smallest that holds it), a session that did not build, a run that fails, `OCR_COREML=false` and a build of ONNX Runtime without the provider all leave the work to the CPU session, which every reader and the detector keep. The service therefore never depends on the GPU.
 
