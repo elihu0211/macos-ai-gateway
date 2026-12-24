@@ -85,6 +85,19 @@ class Sheets(unittest.TestCase):
                 self.assertEqual(sheets.find(page), [])
 
 
+    def test_an_edge_among_many_like_it_proves_nothing(self):
+        page = blank()
+        for y in range(80, 1300, 60):
+            write(page, 74, y, 434 if y < 600 else 940)  # the upper lines are short, as at the end of a paragraph
+        page[:610, 430] = page[610, 430:] = 242
+        self.assertEqual(len(sheets.find(page)), 1)  # on flat paper these two lines are the edges of a sheet
+        # folds in the paper, or the stripes of a photographed screen: more lines like them on both sides
+        for off in (-48, -32, -16, 16, 32, 48):
+            page[:600, 430 + off] = np.minimum(page[:600, 430 + off], 242)
+            page[610 + off, 440:] = np.minimum(page[610 + off, 440:], 242)
+        self.assertEqual(sheets.find(page), [])
+
+
 class Notes(unittest.TestCase):
     def test_a_note_is_found_also_when_it_slants_over_a_table(self):
         page = text_page()

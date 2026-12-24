@@ -40,7 +40,7 @@ PP-DocLayoutV3 finds titles, paragraphs, tables and seals; a table with ruling l
 
 ## Receipts and notes that overlap
 
-`pp-ocr` and `hybrid-ocr` find a sheet that lies on another (by the edges of the paper and the writing cut off there) and sticky notes (near-rectangles of one light colour, almost all of that colour), and look for lines in each part alone, so no line runs from one sheet into another. A printed patch of colour, a photograph, a framed picture, a bar of a chart and a QR code do not count. The edge of the paper is faint; a printed frame does not. There is no model in this, and it always runs.
+`pp-ocr` and `hybrid-ocr` find a sheet that lies on another (by the edges of the paper and the writing cut off there) and sticky notes (near-rectangles of one light colour, almost all of that colour), and look for lines in each part alone, so no line runs from one sheet into another. A printed patch of colour, a photograph, a framed picture, a bar of a chart and a QR code do not count. The edge of the paper is faint; a printed frame does not. The paper beside an edge has to be flat: where wrinkles, the stripes of a photographed screen or the grain of a table leave lines like it all around, none of them counts ([measured](ocr-evaluation.md#image-quality)). There is no model in this, and it always runs.
 
 - Sheet 1 is the lowest and those on it count from 2; lines, blocks and fields of `document.v1` say which one they are on in [`sheet`](document-format.md#sheets-that-overlap). A page with one sheet does not have it.
 - **A line partly under another sheet is always for a person to check**: what is underneath cannot be read.
@@ -81,7 +81,7 @@ If nothing may be generated, set `full.escalate: false` in `services/ocr/config/
 | The `text` task gives lines and boxes only, no fields | Use `markdown`: tables and "label: value" lines become [fields](api.md#fields-of-a-form). For other layouts use `kv` |
 | `kv` can still drop values or misread characters | Review important fields |
 | Black or very faint stamps, blue stamps without a closed outline, stamps on a greyscale scan, stamps over pen of the same colour: not taken off, and no reason for a review mark. A blue stamp that is found is left on the page, and the lines under it are still for a person | Scan in colour; review important fields |
-| A sheet on top that cuts off no writing, has no visible edge or lies at quite another angle is not taken apart | Scan the sheets one by one |
+| A sheet on top that cuts off no writing, has no visible edge, lies at quite another angle or has crumpled paper along its edges is not taken apart | Scan the sheets one by one, flat |
 | Sideways writing that runs down the page, or has only two or three characters, is not turned | Look at the lines marked for review |
 | A table with very faint, broken ruling lines cannot be cut along them; the table model estimates the cells and may misplace some. The text and the checks do not depend on it | Scan darker; review important fields |
 | Whether a checkbox is ticked is not read; in tables without ruling lines the cells are a model's estimate | Review important fields |
