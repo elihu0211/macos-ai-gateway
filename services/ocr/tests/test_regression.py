@@ -12,7 +12,7 @@ import regression  # noqa: E402
 class BaselineTests(unittest.TestCase):
     def test_m5_max_baseline_loads(self):
         data = regression.load_baseline(regression.DEFAULT_BASELINE)
-        self.assertEqual(data["version"], "v1.2.0")
+        self.assertEqual(data["version"], "v1.3.0")
         self.assertIn("pp_ocr_pages_per_min", data["metrics"])
         self.assertIn("hybrid_ocr_pages_per_min", data["metrics"])
         self.assertIn("throughput_min_ratio", data["tolerances"])
@@ -20,10 +20,11 @@ class BaselineTests(unittest.TestCase):
     def test_within_tolerance_passes(self):
         baseline = regression.load_baseline(regression.DEFAULT_BASELINE)
         measured = {
-            "pp_ocr_pages_per_min": 420.0,
-            "hybrid_ocr_pages_per_min": 180.0,
+            "pp_ocr_pages_per_min": 240.0,
+            "hybrid_ocr_pages_per_min": 190.0,
             "hybrid_ocr_c1_p50_s": 0.65,
-            "mixed_burst_peak_footprint_gb": 25.0,
+            "mixed_burst_34_jobs_s": 31.0,
+            "mixed_burst_peak_footprint_gb": 26.0,
             "mdpbench_152p_pp_ocr_cer": 0.375,
         }
         self.assertEqual(regression.check_regression(measured, baseline), [])
@@ -31,7 +32,7 @@ class BaselineTests(unittest.TestCase):
     def test_regressions_are_flagged(self):
         baseline = regression.load_baseline(regression.DEFAULT_BASELINE)
         measured = {
-            "pp_ocr_pages_per_min": 300.0,
+            "pp_ocr_pages_per_min": 150.0,
             "hybrid_ocr_c1_p50_s": 1.1,
             "mixed_burst_peak_footprint_gb": 40.0,
             "mdpbench_152p_hybrid_ocr_cer": 0.42,

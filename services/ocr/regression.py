@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 DEFAULT_BASELINE = Path(__file__).resolve().parent / "baselines" / "m5-max-48gb.json"
 
@@ -36,28 +36,60 @@ LATENCY_KEYS = ("hybrid_ocr_c1_p50_s", "kv_c1_s", "pdf_5p_s", "mixed_burst_34_jo
 CER_KEYS = ("mdpbench_152p_pp_ocr_cer", "mdpbench_152p_hybrid_ocr_cer")
 
 
+FONT_CANDIDATES = (
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+)
+
+
+def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a readable TrueType font for synthetic A4 pages so lines stay >= 24 px tall."""
+    for path in FONT_CANDIDATES:
+        if Path(path).is_file():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default(size=size)
+
+
 def make_synthetic_a4(width: int = 1240, height: int = 1754) -> Image.Image:
-    """Create a deterministic synthetic A4 RGB page with crisp printed-style lines."""
+    """Create a deterministic synthetic A4 RGB page with crisp >= 24 px printed-style lines."""
     image = Image.new("RGB", (width, height), (255, 255, 255))
     draw = ImageDraw.Draw(image)
-    draw.rectangle((70, 70, width - 70, 145), fill=(30, 41, 59))
-    draw.text((100, 95), "MACOS AI GATEWAY REGRESSION TEST SHEET - A4", fill=(255, 255, 255))
-    for i in range(28):
-        y = 190 + i * 50
+    scale = width / 1240.0
+    title_font = _load_font(max(18, round(30 * scale)))
+    body_font = _load_font(max(16, round(26 * scale)))
+    margin_x = round(70 * scale)
+    draw.rectangle((margin_x, round(70 * scale), width - margin_x, round(155 * scale)), fill=(30, 41, 59))
+    draw.text(
+        (round(100 * scale), round(96 * scale)),
+        "MACOS AI GATEWAY REGRESSION TEST SHEET - A4",
+        fill=(255, 255, 255),
+        font=title_font,
+    )
+    for i in range(16):
+        y = round((200 + i * 88) * scale)
         line = f"Line {i + 1:02d}: Invoice No. INV-2026-{1000 + i}  Amount: TWD {(i + 1) * 1250:,}  Status: VERIFIED"
-        draw.text((90, y), line, fill=(20, 20, 20))
-        if i % 4 == 0:
-            draw.line((90, y + 28, width - 90, y + 28), fill=(210, 214, 220), width=1)
+        draw.text((round(90 * scale), y), line, fill=(20, 20, 20), font=body_font)
+        if i % 4 == 3:
+            draw.line(
+                (round(90 * scale), y + round(48 * scale), width - round(90 * scale), y + round(48 * scale)),
+                fill=(210, 214, 220),
+                width=1,
+            )
     return image
 
 
-def make_synthetic_pdf(pages: int = 5, width: int = 800, height: int = 1131) -> bytes:
+def make_synthetic_pdf(pages: int = 5, width: int = 1240, height: int = 1754) -> bytes:
     """Create a deterministic multi-page A4 PDF in memory using Pillow."""
     sheets: list[Image.Image] = []
+    footer_font = _load_font(22)
     for index in range(pages):
         sheet = make_synthetic_a4(width=width, height=height)
         draw = ImageDraw.Draw(sheet)
-        draw.text((width - 180, height - 50), f"Page {index + 1} / {pages}", fill=(60, 60, 60))
+        draw.text((width - 210, height - 60), f"Page {index + 1} / {pages}", fill=(60, 60, 60), font=footer_font)
         sheets.append(sheet)
     buf = io.BytesIO()
     sheets[0].save(buf, format="PDF", save_all=True, append_images=sheets[1:])
