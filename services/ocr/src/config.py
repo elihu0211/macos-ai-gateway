@@ -77,6 +77,8 @@ class Preprocess:
     binarize: str  # none | adaptive
     illumination: str = "none"  # none | auto | force
     perspective: str = "none"  # none | auto
+    border_trim: str = "none"  # none | auto
+    contrast_boost: str = "none"  # none | auto | force
 
 
 @dataclass(frozen=True)

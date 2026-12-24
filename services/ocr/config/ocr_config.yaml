@@ -58,6 +58,8 @@ preprocess:
   binarize: none         # none | adaptive
   illumination: auto     # none | auto | force: flatten uneven lighting / shadows without touching clean scans
   perspective: none      # none | auto: 4-corner document dewarp for angled phone photos (off by default for flat scans)
+  border_trim: auto      # none | auto: crop thick dark scanner borders while keeping exact coordinate mapping
+  contrast_boost: auto   # none | auto | force: gentle LAB CLAHE only on faint low-contrast pages (no-op on crisp scans)
 
 detector:
   # detection only; lines are cut from the prepared page. A larger page is reduced to this, unless its lines are too

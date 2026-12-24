@@ -28,6 +28,16 @@ For release regression benchmarking against the committed M5 Max 48 GB baseline 
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode quick --check
 ```
 
+Offline preprocessing check and 34-job mixed burst regression:
+
+```bash
+uv run --project services/ocr python services/ocr/regression.py --mode preprocess
+```
+
+```bash
+OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode burst --check
+```
+
 Nothing here sends alerts. Point an uptime monitor at the public `/health/liveliness`; it does not cover the database, whose state is in `/health/readiness`, open on the server itself only. Check now and then that new backups appear.
 
 ## Update

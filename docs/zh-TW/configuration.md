@@ -62,7 +62,7 @@
 | `OCR_COREML` | `coreml.enabled`，開 | 預設開啟，讓 PP-OCRv6（Core ML）與 SikaDeer-Flash（PyTorch MPS BF16）都在 GPU 上執行，由[一個推論行程](architecture.md#推論完整版用-gpu其餘用-cpu)提供給所有工作行程（設 `OCR_COREML=false` 強制走 CPU）。Core ML 部分約占 9 GB，預設的程序數已經留了這份記憶體 |
 | `OCR_LANGUAGES` | `zh-Hant,en-US` | Apple Vision 語言優先順序；含繁中且不含簡中、日文時，`pp-ocr` 與 `hybrid-ocr`（`text`、`markdown`、`json`）不輸出簡體字 |
 | `SIKADEER_MODEL_DIR`、`SIKADEER_FULL_MODEL_DIR`、`PPOCR_MODEL_DIR`、`ORIENTATION_MODEL_DIR`、`STRUCTURE_MODEL_DIR` | `models/` 下 | 權重位置 |
-| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理（含 `illumination: auto` 光照撫平、`perspective: none` 四角透視校正）、是否用解碼器。自備的檔案只需寫不同的鍵 |
+| `OCR_CONFIG` | `services/ocr/config/ocr_config.yaml` | 管線設定檔：執行緒、門檻、前處理（含 `border_trim: auto` 掃描黑邊裁切、`illumination: auto` 光照撫平、`contrast_boost: auto` 低對比 CLAHE、`perspective: none` 四角透視校正）、是否用解碼器。自備的檔案只需寫不同的鍵 |
 
 ### 去識別化服務
 
