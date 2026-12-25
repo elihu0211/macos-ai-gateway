@@ -16,8 +16,17 @@ from pathlib import Path
 from typing import Any, cast
 
 from aigw.images import FORMATS, NAMES
-from aigw.memory import MB
-from aigw.queueing import Bodies, Lane, Overloaded, Rejected
+from aigw.memory import MB, memory_pressure_level
+from aigw.queueing import (
+    PRIORITY_NORMAL,
+    Bodies,
+    FairLock,
+    Lane,
+    Overloaded,
+    Rejected,
+    priority_from_headers,
+    tenant_from_headers,
+)
 from aigw.settings import MlxOcr, load
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -38,7 +47,7 @@ MAX_TOKENS = settings.mlx_ocr_max_tokens
 
 lane = Lane(1, settings.mlx_ocr_queue)
 bodies = Bodies(MAX_BODY, settings.mlx_ocr_body_budget_mb * MB)
-_gpu_lock = asyncio.Lock()
+_gpu_lock = FairLock()
 _loaded_state: dict[str, tuple[Any, Any, Any]] = {}
 
 app = FastAPI(title="mlx-ocr-service")
@@ -158,17 +167,26 @@ async def health() -> dict[str, Any]:
         "models": models_status,
         "loaded": MODEL in _loaded_state,
         "weights_present": weights_present(MODEL),
+        "memory_pressure": memory_pressure_level(),
         "lane": lane.stats(),
     }
 
 
-async def _infer(image: Image.Image, model_name: str, task: str, max_tokens: int | None) -> tuple[str, float]:
+async def _infer(
+    image: Image.Image,
+    model_name: str,
+    task: str,
+    max_tokens: int | None,
+    *,
+    tenant: str = "default",
+    priority: int = PRIORITY_NORMAL,
+) -> tuple[str, float]:
     limit = min(max_tokens or MAX_TOKENS, MAX_TOKENS)
     prompt_text = _prompt_for_task(model_name, task)
     try:
         with lane.admit():
             started = time.perf_counter()
-            async with _gpu_lock:
+            async with _gpu_lock.hold(tenant=tenant, priority=priority):
                 text = await asyncio.to_thread(_run_mlx, image, model_name, prompt_text, limit)
             elapsed = time.perf_counter() - started
             lane.record(elapsed)
@@ -194,7 +212,14 @@ async def chat_completions(request: Request) -> JSONResponse:
         image = _decode_data_uri(_extract_image_url(body))
     except Rejected as error:
         raise HTTPException(error.status, error.message) from error
-    text, seconds = await _infer(image, name, body.task, body.max_tokens)
+    text, seconds = await _infer(
+        image,
+        name,
+        body.task,
+        body.max_tokens,
+        tenant=tenant_from_headers(request.headers),
+        priority=priority_from_headers(request.headers),
+    )
     return JSONResponse(
         {
             "id": f"chatcmpl-{uuid.uuid4().hex}",
@@ -233,7 +258,14 @@ async def ocr_endpoint(request: Request) -> JSONResponse:
         image = _decode_data_uri(source)
     except Rejected as error:
         raise HTTPException(error.status, error.message) from error
-    text, seconds = await _infer(image, name, body.task, body.max_tokens)
+    text, seconds = await _infer(
+        image,
+        name,
+        body.task,
+        body.max_tokens,
+        tenant=tenant_from_headers(request.headers),
+        priority=priority_from_headers(request.headers),
+    )
     return JSONResponse(
         {
             "pages": [{"index": 0, "markdown": text}],
