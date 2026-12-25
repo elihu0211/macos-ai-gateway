@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" 
 
 from pipeline import stamps  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
-from pipeline.preprocessor import PreparedPage  # noqa: E402
+from pipeline.preprocess import PreparedPage  # noqa: E402
 from recognizers.base import LineRead  # noqa: E402
 
 RED, BLUE, BLACK = (205, 45, 50), (50, 70, 200), (45, 45, 50)

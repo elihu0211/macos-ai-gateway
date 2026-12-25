@@ -64,7 +64,7 @@ flowchart TB
   IMG["影像"]
   subgraph prep["前處理"]
     direction LR
-    X["pixels.py<br/>任何影像 → RGB 8 位元"] --> O["orientation.py<br/>整頁轉正"] --> P["preprocessor.py<br/>色階、解析度、傾斜校正<br/>字太小就看近或放大<br/>斜放的頁面依行轉正"] --> G["regions.py<br/>分開單據與便利貼"] --> D["detector.py<br/>各區找行框、透視拉正"] --> S["stamps.py<br/>去掉壓在字上的紅章，藍章下的行標出"] --> UP["dual_read_engine.py<br/>側躺行轉正"]
+    X["pixels.py<br/>任何影像 → RGB 8 位元"] --> O["orientation.py<br/>整頁轉正"] --> P["pipeline/preprocess/<br/>可插拔前處理管線：色階、解析度、傾斜校正<br/>字太小就看近或放大<br/>斜放的頁面依行轉正"] --> G["regions.py<br/>分開單據與便利貼"] --> D["detector.py<br/>各區找行框、透視拉正"] --> S["stamps.py<br/>去掉壓在字上的紅章，藍章下的行標出"] --> UP["dual_read_engine.py<br/>側躺行轉正"]
   end
   subgraph read["逐行雙讀：CTC、不生成文字"]
     direction LR
@@ -242,7 +242,7 @@ services/ocr/
 │   ├── pipeline/
 │   │   ├── pixels.py            任何影像模式 → 直立、RGB、8 位元、鋪在紙上的頁面
 │   │   ├── orientation.py       整頁方向
-│   │   ├── preprocessor.py      色階拉滿、轉正、解析度、小字看近或放大、依行轉正、去噪、二值化；座標可換回原圖
+│   │   ├── preprocess/          可插拔前處理管線（色階、轉正、解析度、小字看近或放大、依行轉正、去噪、二值化、品質閘門；座標可換回原圖）
 │   │   ├── quality.py           影像品質：字太小、模糊、太淡、太暗、雜訊、字被切掉
 │   │   ├── regions.py           把頁面分成單據與便利貼，各區分開偵測
 │   │   ├── sheets.py            找出壓在別張上面的單據

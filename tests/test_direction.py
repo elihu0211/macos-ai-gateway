@@ -15,7 +15,7 @@ from config import load_config  # noqa: E402
 from pipeline import direction  # noqa: E402
 from pipeline.arbiter import Arbitrator, load_common_characters  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
-from pipeline.preprocessor import PreparedPage  # noqa: E402
+from pipeline.preprocess import PreparedPage  # noqa: E402
 from recognizers.base import LineRead  # noqa: E402
 
 TEXT = ["本市建築管理辦法", "規定申請人應檢附", "土地使用同意證明", "並經主管機關審查", "核准後始得開工。"]

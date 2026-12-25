@@ -15,19 +15,12 @@ sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src")]
 from config import Preprocess, load_config  # noqa: E402
 from pipeline import dual_read_engine  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
-from pipeline.preprocessor import (  # noqa: E402
-    boost_contrast,
-    closer,
-    full_range,
-    is_blank_page,
-    line_height,
-    normalize_illumination,
-    prepare,
-    slant,
-    straighter,
-    trim_borders,
-    unwarp_perspective,
-)
+from pipeline.preprocess import prepare  # noqa: E402
+from pipeline.preprocess.stages.borders import trim_borders  # noqa: E402
+from pipeline.preprocess.stages.geometry import closer, line_height, slant, straighter  # noqa: E402
+from pipeline.preprocess.stages.lighting import boost_contrast, full_range, normalize_illumination  # noqa: E402
+from pipeline.preprocess.stages.perspective import unwarp_perspective  # noqa: E402
+from pipeline.preprocess.stages.quality_gate import is_blank_page  # noqa: E402
 from pipeline.regions import Regions  # noqa: E402
 
 OPTIONS = Preprocess(max_side=4000, min_side=64, full_range=True, enlarge_below=12, enlarge_to=24, orientation=False,

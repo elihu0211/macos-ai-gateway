@@ -23,7 +23,8 @@ from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical, re
 from pipeline.direction import set_right
 from pipeline.layout import page_order
 from pipeline.orientation import Orientation
-from pipeline.preprocessor import PreparedPage, closer, line_height, prepare, straighter
+from pipeline.preprocess import PreparedPage, prepare
+from pipeline.preprocess.stages.geometry import closer, line_height, straighter
 from pipeline.regions import Regions
 from pipeline.reread import reread
 from recognizers.base import LineRead, ReadOptions

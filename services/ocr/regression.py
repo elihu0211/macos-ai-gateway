@@ -177,7 +177,9 @@ def run_preprocess_bench() -> dict[str, float]:
 
     from config import Preprocess
     from pipeline.checkboxes import detect_checkboxes
-    from pipeline.preprocessor import boost_contrast, is_blank_page, normalize_illumination, prepare
+    from pipeline.preprocess import prepare
+    from pipeline.preprocess.stages.lighting import boost_contrast, normalize_illumination
+    from pipeline.preprocess.stages.quality_gate import is_blank_page
 
     opts = Preprocess(
         max_side=4000,

@@ -98,7 +98,7 @@ def unpack(job):
 
 def page(source):
     """-> (its size, the page as it came, the page as it is read: a faded or dark one with its levels spread out)"""
-    from pipeline.preprocessor import full_range  # OpenCV is for the processes that read, not for the one that answers
+    from pipeline.preprocess.stages.lighting import full_range  # OpenCV is for the processes that read, not for the one that answers
 
     image = load(source)
     pixels = np.asarray(image)
