@@ -109,7 +109,7 @@ class Quality(unittest.TestCase):
         self.assertEqual(measure(*clear, spread=False)["defects"], [])
 
     def test_a_page_that_is_spread_out_before_it_is_read_is_no_defect(self):
-        """A fifth of the range between paper and writing is read as well as all of it (preprocessor.full_range)."""
+        """A fifth of the range between paper and writing is read as well as all of it (pipeline.preprocess.stages.lighting.full_range)."""
         for paper, ink in ((250, 200), (60, 10)):
             found = measure(*page(paper=paper, ink=ink))
             self.assertEqual((found["defects"], found["score"]), ([], 1.0), paper)

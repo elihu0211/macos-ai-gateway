@@ -15,7 +15,7 @@ import numpy as np
 
 from pipeline import checks, form_fields, sheets, stamp_check, stamps
 from pipeline.detector import MEAN, STD, cpu_session, infer, read_yaml
-from pipeline.preprocessor import quarter_turn
+from pipeline.preprocess.stages.geometry import quarter_turn
 from pipeline.regions import Regions
 from pipeline.versions import version_of
 

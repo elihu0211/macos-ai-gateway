@@ -34,7 +34,7 @@ DARK = 0.5  # of the whole range: where the paper is darker, too little contrast
 # measure: the defect it shows
 DEFECTS = {"text_height": "text_too_small", "blur": "blurry", "contrast": "faint", "noise": "noisy",
            "cut_off": "text_cut_off"}
-# engine: measure: (no loss up to here, clearly worse from here on), with the corrections of preprocessor.py made
+# engine: measure: (no loss up to here, clearly worse from here on), with the corrections of pipeline/preprocess/stages/lighting.py made
 #   text_height  pixels, of the median line
 #   blur         what widens an edge beyond SHARP, as a share of the height of its line
 #   contrast     between writing and paper, of the whole range

@@ -69,3 +69,20 @@ class PreprocessPipeline:
             applied=ctx.applied,
             timings_ms=ctx.timings_ms,
         )
+
+
+_DEFAULT_PIPELINE: PreprocessPipeline | None = None
+
+
+def prepare(
+    image: np.ndarray,
+    options: Preprocess,
+    turn: int = 0,
+    enlarge: float = 1.0,
+    angle: float | None = None,
+) -> PreparedPage:
+    """RGB uint8 page -> prepared page using the default pluggable stage pipeline."""
+    global _DEFAULT_PIPELINE
+    if _DEFAULT_PIPELINE is None:
+        _DEFAULT_PIPELINE = PreprocessPipeline(DEFAULT_STAGES)
+    return _DEFAULT_PIPELINE.run(image, options, turn=turn, enlarge=enlarge, angle=angle)

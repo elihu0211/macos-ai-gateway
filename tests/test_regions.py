@@ -15,7 +15,7 @@ from pipeline.chars import char_quads  # noqa: E402
 from pipeline.direction import Turned  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine, Segmented  # noqa: E402
 from pipeline.layout import page_order  # noqa: E402
-from pipeline.preprocessor import PreparedPage  # noqa: E402
+from pipeline.preprocess import PreparedPage  # noqa: E402
 from pipeline.regions import Regions  # noqa: E402
 from recognizers.base import LineRead  # noqa: E402
 

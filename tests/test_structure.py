@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "services" / "ocr" / "src"))
 
 from pipeline import orientation  # noqa: E402
-from pipeline.preprocessor import quarter_turn  # noqa: E402
+from pipeline.preprocess.stages.geometry import quarter_turn  # noqa: E402
 from pipeline.structure import Cell, Region, Structure, decode_table, fill, move, ruled_cells, table_html  # noqa: E402
 from pipeline.structure import table_tokens  # noqa: E402
 from test_stamps import BLUE, RED, stamp  # noqa: E402

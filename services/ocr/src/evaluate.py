@@ -26,7 +26,7 @@ from config import Config, load_config  # noqa: E402
 from pipeline import quality  # noqa: E402
 from pipeline.arbiter import finalise  # noqa: E402
 from pipeline.dual_read_engine import DualReadEngine  # noqa: E402
-from pipeline.preprocessor import full_range  # noqa: E402
+from pipeline.preprocess.stages.lighting import full_range  # noqa: E402
 from trainer_ctc import character_errors, load_rgb, read_manifest  # noqa: E402
 
 Graded = tuple[dict | None, int, int]  # the quality of a page, the characters read wrong, the characters on it
