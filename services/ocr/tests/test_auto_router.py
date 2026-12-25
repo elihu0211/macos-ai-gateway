@@ -1,0 +1,114 @@
+"""Unit tests for the two-stage `auto-ocr` smart router in services/ocr/worker.py."""
+from __future__ import annotations
+
+import pathlib
+import sys
+import types
+import unittest
+from typing import Any, cast
+from unittest import mock
+
+import cv2
+import numpy as np
+from fastapi import Request
+from PIL import Image
+
+OCR_DIR = pathlib.Path(__file__).resolve().parents[1]
+ROOT = OCR_DIR.parents[1]
+for p in (str(ROOT / "lib"), str(OCR_DIR), str(OCR_DIR / "src")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import jobs  # noqa: E402
+import worker  # noqa: E402
+from recognizers.base import ReadOptions  # noqa: E402
+
+
+def _fake_request(headers: dict[str, str] | None = None) -> Request:
+    return cast(Request, types.SimpleNamespace(headers=headers or {}))
+
+
+def _clean_page() -> Image.Image:
+    arr = np.full((300, 400, 3), 255, dtype=np.uint8)
+    for y in range(40, 260, 40):
+        cv2.rectangle(arr, (40, y), (360, y + 10), (20, 20, 20), -1)
+    return Image.fromarray(arr)
+
+
+class AutoRouterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pre_pass_watermark_escalates_without_fast_pass(self) -> None:
+        arr = np.asarray(_clean_page()).copy()
+        arr[140:210, 60:340] = 190
+        wm_img = Image.fromarray(arr)
+        fast_mock = mock.AsyncMock()
+        with (
+            mock.patch.object(jobs, "load", return_value=wm_img),
+            mock.patch.object(worker, "_call_mlx_vlm", return_value="VLM_WM"),
+            mock.patch.object(worker, "run_fast", fast_mock),
+        ):
+            size, result = await worker.run_auto_ocr("src", ReadOptions(), _fake_request())
+        self.assertEqual(size, wm_img.size)
+        self.assertEqual(result["text"], "VLM_WM")
+        self.assertEqual(result["routed_to"], "paddleocr-vl")
+        self.assertEqual(result["route_reason"], "watermark")
+        fast_mock.assert_not_awaited()
+
+    async def test_post_pass_vertical_layout_escalates(self) -> None:
+        clean = _clean_page()
+        fast_result: dict[str, Any] = {
+            "text": "FAST_VERTICAL",
+            "lines": [
+                {"bbox": [100, 20, 120, 200], "confidence": 0.96},
+                {"bbox": [150, 20, 170, 200], "confidence": 0.96},
+            ],
+        }
+        with (
+            mock.patch.object(jobs, "load", return_value=clean),
+            mock.patch.object(jobs, "present", return_value=True),
+            mock.patch.object(worker, "run_fast", mock.AsyncMock(return_value=(clean.size, fast_result))),
+            mock.patch.object(worker, "_call_mlx_vlm", return_value="VLM_VERTICAL"),
+        ):
+            _, result = await worker.run_auto_ocr("src", ReadOptions(), _fake_request())
+        self.assertEqual(result["text"], "VLM_VERTICAL")
+        self.assertEqual(result["routed_to"], "paddleocr-vl")
+        self.assertEqual(result["route_reason"], "vertical_layout")
+
+    async def test_post_pass_fallback_when_vlm_unavailable(self) -> None:
+        clean = _clean_page()
+        fast_result: dict[str, Any] = {
+            "text": "FAST_FALLBACK",
+            "lines": [{"bbox": [100, 20, 120, 200], "confidence": 0.95}],
+        }
+        with (
+            mock.patch.object(jobs, "load", return_value=clean),
+            mock.patch.object(jobs, "present", return_value=True),
+            mock.patch.object(worker, "run_fast", mock.AsyncMock(return_value=(clean.size, fast_result))),
+            mock.patch.object(worker, "_call_mlx_vlm", return_value=None),
+        ):
+            _, result = await worker.run_auto_ocr("src", ReadOptions(), _fake_request())
+        self.assertEqual(result["text"], "FAST_FALLBACK")
+        self.assertEqual(result["routed_to"], "pp-ocr")
+        self.assertEqual(result["route_reason"], "fallback:vertical_layout")
+
+    async def test_clean_horizontal_stays_on_fast_path(self) -> None:
+        clean = _clean_page()
+        fast_result: dict[str, Any] = {
+            "text": "FAST_OK",
+            "lines": [{"bbox": [40, 40, 360, 60], "confidence": 0.97}],
+        }
+        vlm_mock = mock.Mock()
+        with (
+            mock.patch.object(jobs, "load", return_value=clean),
+            mock.patch.object(jobs, "present", return_value=True),
+            mock.patch.object(worker, "run_fast", mock.AsyncMock(return_value=(clean.size, fast_result))),
+            mock.patch.object(worker, "_call_mlx_vlm", vlm_mock),
+        ):
+            _, result = await worker.run_auto_ocr("src", ReadOptions(), _fake_request())
+        self.assertEqual(result["text"], "FAST_OK")
+        self.assertEqual(result["routed_to"], "pp-ocr")
+        self.assertEqual(result["route_reason"], "fast_ok")
+        vlm_mock.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

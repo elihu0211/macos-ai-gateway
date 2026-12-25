@@ -43,6 +43,24 @@ model_list:
       supported_endpoints: [/v1/ocr]
       enforce_supported_endpoints: true
       ocr_cost_per_page: 0
+  - model_name: auto-ocr
+    litellm_params:
+      model: openai/auto-ocr
+      api_base: os.environ/OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: auto-ocr
+    litellm_params:
+      model: mistral/auto-ocr
+      api_base: os.environ/OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
   - model_name: sikadeer-ocr
     litellm_params:
       model: openai/sikadeer-ocr

@@ -14,12 +14,15 @@ The documents API (documents/) reads whole files in the background through the s
 wait for a free place instead of being rejected, so they never push a caller out of a queue.
 """
 import asyncio
+import base64
+import io
 import json
 import os
 import re
 import tempfile
 import time
 import unicodedata
+import urllib.request
 import uuid
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
@@ -64,12 +67,15 @@ from pipeline.arbiter import apply_third_readings, finalise
 from pipeline.chars import attach
 from pipeline.inference import InferenceProcess
 from pipeline.preprocess.native import native_stats
+from pipeline.router import should_escalate_to_vlm
+import numpy as np
 from recognizers.base import ReadOptions
 
 
 settings = load(Ocr)
 config = jobs.config
-MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr")
+MODELS = ("apple-vision", "pp-ocr", "hybrid-ocr", "sikadeer-ocr", "auto-ocr")
+_route_stats: dict[str, int] = {"fast_ok": 0, "escalated": 0, "fallback": 0}
 CORES = performance_cores()
 # Cores one job counts for. Each of these pools has processes for the whole machine and shares it with the other.
 COST = {"fast": 2, "dual": 4}
@@ -161,6 +167,75 @@ def require(*models):
 async def run_fast(function, url, request):
     with state["lanes"]["fast"].admit():
         return await submit("fast", function, url, request)
+
+
+def _call_mlx_vlm(source, request: Request, task: str = "text") -> str | None:
+    """Call local MLX PaddleOCR-VL endpoint for escalated pages; return None on failure."""
+    base = os.environ.get("MLX_OCR_API_BASE", "http://127.0.0.1:8004/v1").rstrip("/")
+    url = f"{base}/chat/completions"
+    if isinstance(source, str) and source.startswith("data:"):
+        data_uri = source
+    else:
+        img = jobs.load(source)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    payload = json.dumps(
+        {
+            "model": "paddleocr-vl",
+            "task": task,
+            "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_uri}}]}],
+        }
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    for name in ("x-project-id", "x-tenant-id", "x-priority"):
+        if value := request.headers.get(name):
+            headers[name] = value
+    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=120) as resp:
+            data = json.load(resp)
+        return str(data["choices"][0]["message"]["content"])
+    except Exception:
+        return None
+
+
+async def run_auto_ocr(source, options: ReadOptions, request: Request, task: str = "text") -> tuple[tuple[int, int], dict]:
+    """Two-stage smart router: pre-pass direct escalation, then fast PP-OCR + post-pass escalation."""
+    img = await asyncio.to_thread(jobs.load, source)
+    pixels = np.asarray(img)
+    pre_esc, pre_reason = await asyncio.to_thread(should_escalate_to_vlm, pixels)
+    if pre_esc:
+        vlm_text = await asyncio.to_thread(_call_mlx_vlm, source, request, task)
+        if vlm_text is not None:
+            _route_stats["escalated"] += 1
+            return img.size, {"text": vlm_text, "lines": [], "routed_to": "paddleocr-vl", "route_reason": pre_reason}
+
+    require("ppocr")
+    (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(source, options), request)
+    post_esc, post_reason = await asyncio.to_thread(
+        should_escalate_to_vlm,
+        pixels,
+        quality_report=result.get("quality"),
+        lines=result.get("lines"),
+    )
+    if post_esc:
+        vlm_text = await asyncio.to_thread(_call_mlx_vlm, source, request, task)
+        if vlm_text is not None:
+            _route_stats["escalated"] += 1
+            result["text"] = vlm_text
+            result["routed_to"] = "paddleocr-vl"
+            result["route_reason"] = post_reason
+            return (width, height), result
+        _route_stats["fallback"] += 1
+        result["routed_to"] = "pp-ocr"
+        result["route_reason"] = f"fallback:{post_reason}"
+        return (width, height), result
+    _route_stats["fast_ok"] += 1
+    result["routed_to"] = "pp-ocr"
+    result["route_reason"] = "fast_ok"
+    return (width, height), result
 
 
 def _kv_bare(text: str) -> str:
@@ -645,6 +720,7 @@ async def health():
             "merged_jobs": state["pools"]["full"].merged,
             "memory_pressure": memory_pressure_level(),
             "native_preprocess": native_stats(),
+            "auto_router": dict(_route_stats),
             "documents": {"unfinished": app.state.documents.store.active()}}
     if state["inference"]:  # while it is down the workers read on their CPU, so the service stays up
         body["inference"] = "running" if state["inference"].alive() else "down"
@@ -725,6 +801,8 @@ async def read_one(body: ChatRequest, source, request: Request, stamp_fields: Se
                 result["text"] = json.dumps(result["document"], ensure_ascii=False)
         else:
             (width, height), result = await run_fast(jobs.apple_vision, source, request)
+    elif name == "auto-ocr":
+        (width, height), result = await run_auto_ocr(source, options, request, body.task)
     elif name == "pp-ocr":
         require("ppocr")
         if layout:
