@@ -6,6 +6,7 @@ import numpy as np
 
 from config import Preprocess
 from pipeline.preprocess.context import PageContext
+from pipeline.preprocess.native import apply_illumination_native
 from pipeline.preprocess.registry import register
 from pipeline.preprocess.stages.geometry import _scale
 from pipeline.quality import ENDS, noise, stands_out
@@ -47,6 +48,9 @@ def normalize_illumination(image: np.ndarray, *, force: bool = False) -> np.ndar
     if not force and (bg_median < 80.0 or bg_range < 35.0 or bg_std < 12.0):
         return image
     target = float(np.clip(np.percentile(bg_small, 95), 220.0, 250.0))
+    native_out = apply_illumination_native(image, bg_small, target)
+    if native_out is not None:
+        return native_out
     bg_full = cv2.resize(bg_small.astype(np.float32), (width, height), interpolation=cv2.INTER_LINEAR)
     bg_full = np.maximum(bg_full, 16.0)
     corrected = image.astype(np.float32) * (target / bg_full[:, :, None])
@@ -67,8 +71,16 @@ def boost_contrast(image: np.ndarray, *, force: bool = False) -> np.ndarray:
     l_channel, a_channel, b_channel = cv2.split(lab)
     l_low, l_high = float(np.percentile(l_channel[::2, ::2], 1)), float(np.percentile(l_channel[::2, ::2], 99))
     if l_high - l_low > 1.0:
-        l_stretched = np.clip((l_channel.astype(np.float32) - l_low) * (225.0 / (l_high - l_low)) + 20.0, 0.0, 255.0)
-        l_channel = l_stretched.round().astype(np.uint8)
+        table = (
+            np.clip(
+                (np.arange(256, dtype=np.float32) - l_low) * (225.0 / (l_high - l_low)) + 20.0,
+                0.0,
+                255.0,
+            )
+            .round()
+            .astype(np.uint8)
+        )
+        l_channel = cv2.LUT(l_channel, table)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     l_boosted = clahe.apply(l_channel)
     return cv2.cvtColor(cv2.merge((l_boosted, a_channel, b_channel)), cv2.COLOR_LAB2RGB)
