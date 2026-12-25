@@ -1,4 +1,5 @@
 """Unit tests for the pluggable `pipeline.preprocess` stage pipeline."""
+from dataclasses import replace
 import pathlib
 import sys
 import unittest
@@ -8,12 +9,14 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src")]
 
-from config import Preprocess  # noqa: E402
+from config import Preprocess, load_config  # noqa: E402
 from pipeline.preprocess import (  # noqa: E402
     DEFAULT_STAGES,
     PageContext,
     PreprocessPipeline,
     list_stages,
+    pipeline_for,
+    prepare,
 )
 
 OPTIONS = Preprocess(
@@ -79,6 +82,33 @@ class PluggablePipelineTests(unittest.TestCase):
         out = PreprocessPipeline.from_preset("accounting_voucher").run(bordered, OPTIONS)
         self.assertIn("border_trim", out.applied)
         np.testing.assert_allclose(out.original_points(np.array([[0.0, 0.0]])), [[15.0, 20.0]], atol=1e-6)
+
+    def test_prepare_honors_preset_and_stages_override(self) -> None:
+        page = np.full((300, 400, 3), 248, dtype=np.uint8)
+        scan_opts = replace(OPTIONS, preset="scan_clean")
+        scan_out = prepare(page, scan_opts)
+        self.assertEqual([name for name, _ in scan_out.timings_ms], ["border_trim", "deskew"])
+
+        override_opts = replace(OPTIONS, preset="scan_clean", stages=["border_trim", "illumination"])
+        override_out = prepare(page, override_opts)
+        self.assertEqual([name for name, _ in override_out.timings_ms], ["border_trim", "illumination"])
+
+    def test_prepare_raises_on_unknown_preset_or_stage(self) -> None:
+        page = np.full((200, 200, 3), 248, dtype=np.uint8)
+        with self.assertRaises(KeyError):
+            prepare(page, replace(OPTIONS, preset="no_such_preset"))
+        with self.assertRaises(KeyError):
+            prepare(page, replace(OPTIONS, stages=["no_such_stage"]))
+
+    def test_pipeline_for_caches_identical_stage_tuples(self) -> None:
+        first = pipeline_for(replace(OPTIONS, preset="scan_clean"))
+        second = pipeline_for(replace(OPTIONS, stages=["border_trim", "deskew"]))
+        self.assertIs(first, second)
+
+    def test_load_config_includes_preset_and_stages_defaults(self) -> None:
+        cfg = load_config()
+        self.assertEqual(cfg.preprocess.preset, "default")
+        self.assertIsNone(cfg.preprocess.stages)
 
 
 if __name__ == "__main__":

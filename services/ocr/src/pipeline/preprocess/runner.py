@@ -71,7 +71,23 @@ class PreprocessPipeline:
         )
 
 
-_DEFAULT_PIPELINE: PreprocessPipeline | None = None
+_PIPELINE_CACHE: dict[tuple[str, ...], PreprocessPipeline] = {}
+
+
+def pipeline_for(options: Preprocess) -> PreprocessPipeline:
+    """Return a cached PreprocessPipeline resolved from options.stages or options.preset."""
+    if options.stages is not None:
+        stage_names = tuple(options.stages)
+    else:
+        if options.preset not in PRESETS:
+            known = ", ".join(sorted(PRESETS))
+            raise KeyError(f"unknown preprocessing preset {options.preset!r}; available: {known}")
+        stage_names = PRESETS[options.preset]
+    pipeline = _PIPELINE_CACHE.get(stage_names)
+    if pipeline is None:
+        pipeline = PreprocessPipeline(stage_names)
+        _PIPELINE_CACHE[stage_names] = pipeline
+    return pipeline
 
 
 def prepare(
@@ -81,8 +97,5 @@ def prepare(
     enlarge: float = 1.0,
     angle: float | None = None,
 ) -> PreparedPage:
-    """RGB uint8 page -> prepared page using the default pluggable stage pipeline."""
-    global _DEFAULT_PIPELINE
-    if _DEFAULT_PIPELINE is None:
-        _DEFAULT_PIPELINE = PreprocessPipeline(DEFAULT_STAGES)
-    return _DEFAULT_PIPELINE.run(image, options, turn=turn, enlarge=enlarge, angle=angle)
+    """RGB uint8 page -> prepared page using the configured pluggable stage pipeline."""
+    return pipeline_for(options).run(image, options, turn=turn, enlarge=enlarge, angle=angle)
