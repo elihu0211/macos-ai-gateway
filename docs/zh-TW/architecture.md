@@ -434,6 +434,8 @@ launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在�
 
 面對多專案並行流量，`WorkerPool` 以 Deficit Round Robin（DRR）依 `tenant_from_headers()` 公平輪詢派工（優先序：`X-Project-Id` > `X-Tenant-Id` > `X-LiteLLM-User-Id` > `X-Forwarded-User` > 雜湊 `Authorization` > `"default"`）；非同步 PDF `PoolReader` 則以 `doc:<id>` 分派，讓大份 PDF 逐頁交錯而不餓死單頁請求。`Lane.admit()` 直接透過 `libSystem.sysctlbyname` 讀取 `kern.memorystatus_vm_pressure_level`，在 critical 記憶體壓力時提前以 `Overloaded` 退流，防止統一記憶體跌入 Swap。
 
+針對混合難度文件，`auto-ocr` 提供雙階段智慧路由（`services/ocr/src/pipeline/router.py` 與 `worker.py`）：前檢偵測為 `blurry_fax` 或 `watermark` 時直轉 `:8004` `paddleocr-vl`；其餘頁面先走高速 `pp-ocr`，並依產出的版面與信心度在偵測到 `vertical_layout`、`low_quality` 或 `low_confidence` 時自動升級（若 `:8004` 離線則平滑降級回傳 `pp-ocr`）。
+
 ## 安全邊界
 
 | 邊界 | 措施 |

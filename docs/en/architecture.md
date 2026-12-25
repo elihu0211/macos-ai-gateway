@@ -433,6 +433,8 @@ If the native library is absent, every stage falls back cleanly to OpenCV/NumPy.
 
 For concurrent multi-project traffic, `WorkerPool` schedules jobs with per-tenant Deficit Round Robin (DRR) keyed by `tenant_from_headers()` (`X-Project-Id` > `X-Tenant-Id` > `X-LiteLLM-User-Id` > `X-Forwarded-User` > hashed `Authorization` > `"default"`), while async PDF `PoolReader` jobs use `doc:<id>` so large PDFs interleave page by page instead of starving single-page requests. `Lane.admit()` checks `kern.memorystatus_vm_pressure_level` via `libSystem.sysctlbyname` and sheds load with `Overloaded` at critical pressure to protect unified memory from swap thrashing.
 
+For mixed workloads, `auto-ocr` provides a two-stage smart router (`services/ocr/src/pipeline/router.py` and `worker.py`): pages flagged by image pre-check (`blurry_fax`, `watermark`) escalate directly to `:8004` `paddleocr-vl`, while remaining pages run fast `pp-ocr` first and escalate post-pass when `vertical_layout`, `low_quality`, or `low_confidence` is detected (falling back gracefully to `pp-ocr` if `:8004` is unavailable).
+
 ## Security boundaries
 
 | Boundary | Measure |
