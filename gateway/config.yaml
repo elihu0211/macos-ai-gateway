@@ -86,6 +86,25 @@ model_list:
       api_base: os.environ/REDACT_API_BASE
       api_key: unused
       timeout: os.environ/REDACT_REQUEST_TIMEOUT
+  # MLX VLM OCR: PaddleOCR-VL-1.8 BF16 on Apple Silicon unified memory (services/mlx-ocr)
+  - model_name: paddleocr-vl
+    litellm_params:
+      model: openai/paddleocr-vl
+      api_base: os.environ/MLX_OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/MLX_OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: paddleocr-vl
+    litellm_params:
+      model: mistral/paddleocr-vl
+      api_base: os.environ/MLX_OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/MLX_OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

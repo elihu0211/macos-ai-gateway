@@ -35,7 +35,7 @@ jobs:
       - name: Shell scripts
         run: >
           uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
-          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh gateway/run.sh
+          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh
       - name: Python
         run: uvx ruff@0.15.0 check --select E9,F .
       - name: Workflows
