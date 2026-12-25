@@ -22,7 +22,9 @@ if command -v swiftc >/dev/null && [ -f services/ocr/src/pipeline/vision_docs.sw
 fi
 if command -v clang++ >/dev/null && [ -f services/ocr/src/pipeline/preprocess/native_lighting.cpp ]; then
   echo "== building native preprocessing library (services/ocr/libpreprocess_native.dylib)"
-  clang++ -O3 -std=c++17 -shared -fPIC services/ocr/src/pipeline/preprocess/native_lighting.cpp \
+  clang++ -O3 -std=c++17 -shared -fPIC \
+    services/ocr/src/pipeline/preprocess/native_lighting.cpp \
+    services/ocr/src/pipeline/preprocess/native_geometry.cpp \
     -o services/ocr/libpreprocess_native.dylib ||
     echo "warning: could not compile services/ocr/libpreprocess_native.dylib; falling back to NumPy" >&2
 fi

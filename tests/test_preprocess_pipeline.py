@@ -136,6 +136,24 @@ class PluggablePipelineTests(unittest.TestCase):
         max_diff = int(np.max(np.abs(native_out.astype(np.int16) - ref_out.astype(np.int16))))
         self.assertLessEqual(max_diff, 1)
 
+    def test_native_estimate_skew_matches_reference(self) -> None:
+        import cv2
+        from pipeline.preprocess.native import estimate_skew_native, native_available
+
+        if not native_available():
+            self.skipTest("libpreprocess_native.dylib not built")
+        base = np.zeros((400, 600), dtype=np.uint8)
+        for y in range(60, 340, 36):
+            base[y : y + 8, 80:520] = 255
+        for tilt in (5.0, -5.0):
+            rot = cv2.getRotationMatrix2D((300, 200), tilt, 1.0)
+            tilted = cv2.warpAffine(base, rot, (600, 400), flags=cv2.INTER_NEAREST)
+            got = estimate_skew_native(tilted, 10.0)
+            self.assertIsNotNone(got)
+            assert got is not None
+            # Rotation by -tilt brings a +tilt image back upright.
+            self.assertAlmostEqual(got, -tilt, delta=0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

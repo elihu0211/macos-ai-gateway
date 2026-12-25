@@ -6,6 +6,7 @@ import numpy as np
 
 from config import Preprocess
 from pipeline.preprocess.context import PageContext
+from pipeline.preprocess.native import estimate_skew_native
 from pipeline.preprocess.registry import register
 
 MOST, WORTH = 3.0, 1.25
@@ -70,6 +71,9 @@ def estimate_skew(image: np.ndarray, max_angle: float) -> float:
     ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
     if ink.mean() > 127:
         ink = 255 - ink
+    native_angle = estimate_skew_native(ink, max_angle)
+    if native_angle is not None:
+        return native_angle
     side = int(np.hypot(*ink.shape)) + 2
     canvas = np.zeros((side, side), np.uint8)
     top, left = (side - ink.shape[0]) // 2, (side - ink.shape[1]) // 2
