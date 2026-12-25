@@ -397,6 +397,7 @@ components:
           - pp-ocr
           - sikadeer-ocr
           - apple-vision
+          - auto-ocr
           title: Model
           default: hybrid-ocr
         task:
@@ -495,6 +496,7 @@ components:
           - pp-ocr
           - sikadeer-ocr
           - apple-vision
+          - auto-ocr
           title: Model
         task:
           type: string
@@ -577,6 +579,7 @@ components:
           - pp-ocr
           - sikadeer-ocr
           - apple-vision
+          - auto-ocr
           title: Model
         task:
           type: string
