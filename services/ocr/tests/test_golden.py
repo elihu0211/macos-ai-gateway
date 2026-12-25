@@ -45,6 +45,12 @@ class GoldenSuiteTests(unittest.TestCase):
     def test_offline_cli(self) -> None:
         self.assertEqual(golden.main(["--offline"]), 0)
 
+    def test_check_flags_parse(self) -> None:
+        args = golden.parse_args(["--models", "auto-ocr", "--check", "--min-emr", "0.95", "--max-leak", "0.0"])
+        self.assertTrue(args.check)
+        self.assertEqual(args.min_emr, 0.95)
+        self.assertEqual(args.max_leak, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

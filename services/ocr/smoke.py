@@ -18,6 +18,8 @@ base = f"http://127.0.0.1:{sys.argv[1]}"
 image = "data:image/png;base64," + base64.b64encode((root / "samples/hello.png").read_bytes()).decode()
 
 models = ["apple-vision", "pp-ocr"]
+if (folders.ppocr / "det/inference.onnx").is_file() and (folders.ppocr / "rec/inference.onnx").is_file():
+    models.append("auto-ocr")
 if (folders.sikadeer / "onnx/flash.int8.onnx").is_file():
     models.append("hybrid-ocr")
 if (folders.sikadeer_full / "model.safetensors").is_file():

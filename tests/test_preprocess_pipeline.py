@@ -257,6 +257,24 @@ class PluggablePipelineTests(unittest.TestCase):
         esc_v, reason_v = should_escalate_to_vlm(clean, lines=vert_lines)
         self.assertEqual((esc_v, reason_v), (True, "vertical_layout"))
 
+        # High median but one very weak line (< 0.50) -> low_line_confidence
+        weak_line = [
+            {"bbox": [40, 40, 360, 60], "confidence": 0.367},
+            {"bbox": [40, 90, 360, 110], "confidence": 0.976},
+            {"bbox": [40, 140, 360, 160], "confidence": 0.999},
+        ]
+        esc_wl, reason_wl = should_escalate_to_vlm(clean, lines=weak_line)
+        self.assertEqual((esc_wl, reason_wl), (True, "low_line_confidence"))
+
+        # Clean accounting table with min line 0.542 >= 0.50 stays on fast_ok
+        table_lines = [
+            {"bbox": [40, 40, 360, 60], "confidence": 0.542},
+            {"bbox": [40, 90, 360, 110], "confidence": 0.996},
+            {"bbox": [40, 140, 360, 160], "confidence": 0.999},
+        ]
+        esc_tbl, reason_tbl = should_escalate_to_vlm(clean, lines=table_lines)
+        self.assertEqual((esc_tbl, reason_tbl), (False, "fast_ok"))
+
 
 if __name__ == "__main__":
     unittest.main()
