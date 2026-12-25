@@ -154,6 +154,30 @@ class PluggablePipelineTests(unittest.TestCase):
             # Rotation by -tilt brings a +tilt image back upright.
             self.assertAlmostEqual(got, -tilt, delta=0.5)
 
+    def test_native_slab_pool_zero_copy_and_reuse(self) -> None:
+        from pipeline.preprocess.native import NativeSlabPool, native_available
+
+        if not native_available():
+            self.skipTest("libpreprocess_native.dylib not built")
+        pool = NativeSlabPool(1024, max_slabs=2)
+        try:
+            with pool.acquire() as s1:
+                s1[:4] = [10, 20, 30, 40]
+                self.assertEqual(s1.shape, (1024,))
+                self.assertEqual(s1.dtype, np.uint8)
+                with pool.acquire() as s2:
+                    s2[:4] = [50, 60, 70, 80]
+                    self.assertEqual(pool.stats(), {"total": 2, "in_use": 2, "reuses": 0})
+                    with self.assertRaises(MemoryError):
+                        with pool.acquire():
+                            pass
+            with pool.acquire() as s3:
+                self.assertEqual(s3.shape, (1024,))
+                self.assertGreaterEqual(pool.stats()["reuses"], 1)
+        finally:
+            pool.close()
+        self.assertEqual(pool.stats(), {"total": 0, "in_use": 0, "reuses": 0})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -531,6 +531,21 @@ class FairQueueAndPressureTest(unittest.IsolatedAsyncioTestCase):
         # Tenant B must be scheduled ahead of Tenant A's 3rd queued job.
         self.assertLess(order.index("b0"), order.index("a2"))
 
+    def test_tenant_from_headers_priority_and_secret_hashing(self):
+        from aigw.queueing import tenant_from_headers
+
+        self.assertEqual(tenant_from_headers({}), "default")
+        self.assertEqual(tenant_from_headers({"X-Project-Id": "proj-1", "X-Tenant-Id": "t-1"}), "proj-1")
+        self.assertEqual(tenant_from_headers({"x-tenant-id": "t-2", "x-litellm-user-id": "u-1"}), "t-2")
+        self.assertEqual(tenant_from_headers({"X-LiteLLM-User-Id": "u-2", "X-Forwarded-User": "f-1"}), "u-2")
+        self.assertEqual(tenant_from_headers({"X-Forwarded-User": "f-2"}), "f-2")
+        self.assertEqual(len(tenant_from_headers({"X-Project-Id": "p" * 100})), 64)
+        secret = "sk-super-secret-token"
+        hashed = tenant_from_headers({"Authorization": f"Bearer {secret}"})
+        self.assertTrue(hashed.startswith("key:"))
+        self.assertNotIn(secret, hashed)
+        self.assertEqual(len(hashed), 16)
+
 
 if __name__ == "__main__":
     unittest.main()

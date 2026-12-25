@@ -1,7 +1,9 @@
 """Optional native C++17 + GCD preprocessing kernels loaded via ctypes with clean fallback."""
 from __future__ import annotations
 
+import contextlib
 import ctypes
+from collections.abc import Generator
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +37,21 @@ def _load_library() -> ctypes.CDLL | None:
         skew_fn = lib.estimate_skew_binary_u8
         skew_fn.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_float]
         skew_fn.restype = ctypes.c_float
+        lib.slab_pool_create.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+        lib.slab_pool_create.restype = ctypes.c_void_p
+        lib.slab_pool_acquire.argtypes = [ctypes.c_void_p]
+        lib.slab_pool_acquire.restype = ctypes.c_void_p
+        lib.slab_pool_release.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.slab_pool_release.restype = None
+        lib.slab_pool_stats.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        lib.slab_pool_stats.restype = None
+        lib.slab_pool_destroy.argtypes = [ctypes.c_void_p]
+        lib.slab_pool_destroy.restype = None
         _LIB = lib
     except OSError:
         _LIB = None
@@ -88,3 +105,58 @@ def estimate_skew_native(ink: np.ndarray, max_angle: float) -> float | None:
     src = np.ascontiguousarray(ink)
     height, width = src.shape
     return float(lib.estimate_skew_binary_u8(src.ctypes.data, height, width, float(max_angle)))
+
+
+class NativeSlabPool:
+    """Thread-safe fixed-size C++ slab pool returning zero-copy uint8 NumPy views."""
+
+    def __init__(self, slab_bytes: int, max_slabs: int) -> None:
+        lib = _load_library()
+        if lib is None:
+            raise RuntimeError("libpreprocess_native.dylib is not available")
+        handle = lib.slab_pool_create(slab_bytes, max_slabs)
+        if not handle:
+            raise RuntimeError("slab_pool_create failed")
+        self._lib = lib
+        self._handle: int | None = int(handle)
+        self.slab_bytes = slab_bytes
+        self.max_slabs = max_slabs
+
+    @contextlib.contextmanager
+    def acquire(self) -> Generator[np.ndarray]:
+        """Acquire a fixed-size slab as a zero-copy 1D uint8 NumPy array view."""
+        if self._handle is None:
+            raise RuntimeError("slab pool is closed")
+        ptr = self._lib.slab_pool_acquire(self._handle)
+        if not ptr:
+            raise MemoryError("slab pool exhausted")
+        buf = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint8))
+        view = np.ctypeslib.as_array(buf, shape=(self.slab_bytes,))
+        try:
+            yield view
+        finally:
+            if self._handle is not None:
+                self._lib.slab_pool_release(self._handle, ptr)
+
+    def stats(self) -> dict[str, int]:
+        """Return pool counts: total allocated, currently in use, and reuse hits."""
+        if self._handle is None:
+            return {"total": 0, "in_use": 0, "reuses": 0}
+        total = ctypes.c_size_t(0)
+        in_use = ctypes.c_size_t(0)
+        reuses = ctypes.c_size_t(0)
+        self._lib.slab_pool_stats(
+            self._handle,
+            ctypes.byref(total),
+            ctypes.byref(in_use),
+            ctypes.byref(reuses),
+        )
+        return {"total": int(total.value), "in_use": int(in_use.value), "reuses": int(reuses.value)}
+
+    def close(self) -> None:
+        if self._handle is not None:
+            self._lib.slab_pool_destroy(self._handle)
+            self._handle = None
+
+    def __del__(self) -> None:
+        self.close()

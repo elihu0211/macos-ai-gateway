@@ -37,7 +37,18 @@ from aigw import document, errors, upload
 from aigw.images import media_type
 from aigw.memory import MB
 from aigw.queueing import (
-    Abandoned, Bodies, Cores, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool)
+    Abandoned,
+    Bodies,
+    Cores,
+    JobFailed,
+    Lane,
+    Overloaded,
+    Place,
+    Rejected,
+    WorkerFailed,
+    WorkerPool,
+    tenant_from_headers,
+)
 from aigw.settings import Ocr, load, memory_gb, performance_cores
 from annotation import Annotation
 from documents import api as documents_api
@@ -131,7 +142,8 @@ async def submit(pool, function, payload, request, batch=False):
     async def wanted():
         return not await request.is_disconnected()
 
-    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted)
+    tenant = tenant_from_headers(request.headers)
+    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted, tenant=tenant)
 
 
 def require(*models):
@@ -297,53 +309,57 @@ class PoolReader:
         self.store = store
 
     @staticmethod
-    async def run(pool, function, payload, batch=False):
+    async def run(pool, function, payload, batch=False, tenant="default"):
         async with state["lanes"][pool].background():
-            return await state["pools"][pool].run(function, payload, batch=batch)
+            return await state["pools"][pool].run(function, payload, batch=batch, tenant=tenant)
 
     async def count_pages(self, job):
-        return await self.run("fast", jobs.count_pages, (str(self.store.source(job["id"])), job["media_type"]))
+        tenant = f"doc:{job['id']}"
+        return await self.run("fast", jobs.count_pages, (str(self.store.source(job["id"])), job["media_type"]), tenant=tenant)
 
     async def read_page(self, job, number):
         reason = unavailable(job["model"], job["task"])
         if reason:
             raise Rejected(503, reason)
+        tenant = f"doc:{job['id']}"
         source = PageRef(str(self.store.source(job["id"])), job["media_type"], number, job["dpi"])
         if job["lane"] == "full":
             if job["task"] == "kv" and jobs.present("ppocr"):
                 full_out, fast_out = await asyncio.gather(
-                    self.run("full", jobs.read_kv_fast, source),
-                    self.run("fast", jobs.pp_ocr_lines, source),
+                    self.run("full", jobs.read_kv_fast, source, tenant=tenant),
+                    self.run("fast", jobs.pp_ocr_lines, source, tenant=tenant),
                     return_exceptions=True,
                 )
                 if isinstance(full_out, BaseException):
                     raise full_out
                 if isinstance(fast_out, (Overloaded, WorkerFailed)):
-                    size, result = await self.run("full", jobs.read_page, (source, "kv"))
+                    size, result = await self.run("full", jobs.read_page, (source, "kv"), tenant=tenant)
                 elif isinstance(fast_out, BaseException):
                     raise fast_out
                 else:
                     size, result = full_out
                     result = await asyncio.to_thread(verify_kv_lines, result, fast_out)
             else:
-                size, result = await self.run("full", jobs.read_page, (source, job["task"]))
+                size, result = await self.run("full", jobs.read_page, (source, job["task"]), tenant=tenant)
         elif job["lane"] == "fast":
             if job["model"] == "pp-ocr" and job["task"] != "text":
-                size, result = await self.run("fast", jobs.pp_ocr_described, (source, ReadOptions(), job["task"], ()))
+                size, result = await self.run(
+                    "fast", jobs.pp_ocr_described, (source, ReadOptions(), job["task"], ()), tenant=tenant
+                )
             else:
                 function = jobs.apple_vision if job["model"] == "apple-vision" else jobs.pp_ocr
-                size, result = await self.run("fast", function, source)
+                size, result = await self.run("fast", function, source, tenant=tenant)
         else:
-            size, result, crops = await self.run("dual", jobs.first_pass, source)
+            size, result, crops = await self.run("dual", jobs.first_pass, source, tenant=tenant)
             readings, decoder = None, decoder_unused(crops)
             if decoder is None:
                 # a failed decoder raises, and the scheduler reads the page again
-                readings, decoder = await self.run("full", jobs.read_disputed, crops, batch=True), "used"
+                readings, decoder = await self.run("full", jobs.read_disputed, crops, batch=True, tenant=tenant), "used"
             result = await asyncio.to_thread(settled, result, readings, decoder)
         if job["task"] != "text" and job["lane"] != "full" and not (
             job["lane"] == "fast" and job["model"] == "pp-ocr"
         ):
-            result = await self.run("fast", jobs.describe, (source, result, job["task"]))
+            result = await self.run("fast", jobs.describe, (source, result, job["task"]), tenant=tenant)
         if "status" in result:  # of the structured output; "status" of a page means something else
             result["parse_status"] = result.pop("status")
         result.update(width=size[0], height=size[1], review=len(to_check(result)))
