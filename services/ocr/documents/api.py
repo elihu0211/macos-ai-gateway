@@ -29,7 +29,7 @@ from documents.scheduler import Scheduler
 from documents.store import COMPLETED, FAILED, IdempotencyConflict, NotDeleted, Store
 
 PATH = "/v1/documents"
-Model = Literal["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision"]
+Model = Literal["hybrid-ocr", "pp-ocr", "sikadeer-ocr", "apple-vision", "auto-ocr"]
 Task = Literal["text", "markdown", "json", "kv"]
 Status = Literal["queued", "processing", "completed", "failed"]
 HEARTBEAT = 15.0
