@@ -15,9 +15,10 @@ _SPEC.loader.exec_module(golden)
 
 
 class GoldenSuiteTests(unittest.TestCase):
-    def test_suite_builds_six_cases(self) -> None:
+    def test_suite_builds_eleven_cases(self) -> None:
         cases = golden.build_golden_suite()
-        self.assertEqual(len(cases), 6)
+        self.assertEqual(len(cases), 11)
+        self.assertEqual(len({c.name for c in cases}), 11)
         for case in cases:
             self.assertEqual(case.image.mode, "RGB")
             self.assertTrue(case.reference_text.strip())

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Taiwan Traditional Chinese enterprise hard golden benchmark suite.
 
-Synthesizes 6 challenging accounting / official-document scenarios in memory (zero external files):
-  1. clean_tw_invoice        - Uniform invoice + itemized table
-  2. shadow_tw_voucher       - Strong diagonal shadow gradient
-  3. faint_carbon_receipt    - Low-contrast carbon-copy receipt
-  4. red_stamp_over_amount   - Red official stamp overlapping total amount
-  5. black_border_skewed_doc - Thick scanner border + 5-degree skew
-  6. checkbox_form           - Multi-option checkbox application form
+Synthesizes 11 challenging accounting / official-document scenarios in memory (zero external files):
+  1. clean_tw_invoice               - Uniform invoice + itemized table
+  2. shadow_tw_voucher              - Strong diagonal shadow gradient
+  3. faint_carbon_receipt           - Low-contrast carbon-copy receipt
+  4. red_stamp_over_amount          - Red official stamp overlapping total amount
+  5. black_border_skewed_doc        - Thick scanner border + 5-degree skew
+  6. checkbox_form                  - Multi-option checkbox application form
+  7. low_res_fax_blur               - Downsampled + Gaussian-blurred fax scan
+  8. diagonal_watermark             - Semi-transparent diagonal watermark overlay
+  9. merged_header_accounting_table - Multi-column statement with merged header
+ 10. vertical_roc_official_doc      - Right-to-left vertical ROC official notice
+ 11. uneven_ink_handwritten_receipt - Uneven ink + jittered handwritten receipt
 
 Measures CER, critical accounting Field EMR (exact match rate), and Simplified Chinese leakage rate.
 
@@ -29,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FONT_CANDIDATES = (
     "/System/Library/Fonts/STHeiti Medium.ttc",
@@ -120,7 +125,7 @@ def _draw_base_tw_doc(paper: int = 255, ink: int = 20) -> tuple[Image.Image, str
 
 
 def build_golden_suite() -> list[GoldenCase]:
-    """Build all 6 deterministic Taiwan enterprise OCR test scenarios."""
+    """Build all 11 deterministic Taiwan enterprise OCR test scenarios."""
     cases: list[GoldenCase] = []
 
     # 1. Clean Taiwan uniform invoice + table
@@ -170,6 +175,117 @@ def build_golden_suite() -> list[GoldenCase]:
             cb_img,
             "付款方式申請表（統一編號：87654321）\n銀行轉帳（核准金額：NT$18,000）\n支票郵寄",
             {"tax_id": "87654321", "amount": "18,000"},
+        )
+    )
+
+    # 7. Low-res fax blur
+    fax = base_img.resize((base_img.width // 2, base_img.height // 2), Image.Resampling.BILINEAR)
+    fax = fax.resize(base_img.size, Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=1.1))
+    cases.append(GoldenCase("low_res_fax_blur", "低解析傳真模糊件", fax, ref, fields))
+
+    # 8. Semi-transparent diagonal watermark
+    wm_layer = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
+    wm_draw = ImageDraw.Draw(wm_layer)
+    wm_font = _load_font(76)
+    wm_draw.text((160, 360), "機密文件 僅供內部審核", fill=(120, 120, 120, 72), font=wm_font)
+    wm_layer = wm_layer.rotate(22, resample=Image.Resampling.BICUBIC, expand=False)
+    wm_img = Image.alpha_composite(base_img.convert("RGBA"), wm_layer).convert("RGB")
+    cases.append(GoldenCase("diagonal_watermark", "半透明斜向浮水印壓字", wm_img, ref, fields))
+
+    # 9. Merged header accounting table
+    tbl = Image.new("RGB", (1240, 720), (255, 255, 255))
+    tdraw = ImageDraw.Draw(tbl)
+    f_title = _load_font(36)
+    f_tbl = _load_font(28)
+    tdraw.text((80, 40), "115年度財務損益明細表（統一編號：24567890）", fill=(20, 20, 20), font=f_title)
+    tx0, ty0, tx1, ty1 = 80, 120, 1160, 560
+    tdraw.rectangle((tx0, ty0, tx1, ty1), outline=(20, 20, 20), width=3)
+    tdraw.line((tx0, 210, tx1, 210), fill=(20, 20, 20), width=2)
+    tdraw.text((440, 148), "損益科目彙總", fill=(20, 20, 20), font=f_tbl)
+    for y in (300, 390, 480):
+        tdraw.line((tx0, y, tx1, y), fill=(20, 20, 20), width=2)
+    for x in (400, 660, 920):
+        tdraw.line((x, 210, x, ty1), fill=(20, 20, 20), width=2)
+    tbl_rows = [
+        ("科目", "上期", "本期", "增減"),
+        ("營業收入", "145,000", "171,300", "26,300"),
+        ("營業費用", "24,000", "12,400", "(11,600)"),
+        ("本期淨利", "121,000", "158,900", "37,900"),
+    ]
+    for ri, row in enumerate(tbl_rows):
+        for ci, cell in enumerate(row):
+            tdraw.text(([110, 430, 690, 950][ci], 235 + ri * 90), cell, fill=(20, 20, 20), font=f_tbl)
+    tdraw.text((80, 600), "合計淨額：NT$158,900", fill=(20, 20, 20), font=f_tbl)
+    tbl_ref = (
+        "115年度財務損益明細表（統一編號：24567890）\n"
+        "損益科目彙總\n"
+        "科目 上期 本期 增減\n"
+        "營業收入 145,000 171,300 26,300\n"
+        "營業費用 24,000 12,400 (11,600)\n"
+        "本期淨利 121,000 158,900 37,900\n"
+        "合計淨額：NT$158,900"
+    )
+    cases.append(
+        GoldenCase(
+            "merged_header_accounting_table",
+            "多欄合併表頭會計損益表",
+            tbl,
+            tbl_ref,
+            {"tax_id": "24567890", "negative": "(11,600)", "total": "158,900"},
+        )
+    )
+
+    # 10. Right-to-left vertical ROC official document
+    vimg = Image.new("RGB", (900, 1100), (255, 255, 255))
+    vdraw = ImageDraw.Draw(vimg)
+    f_vert = _load_font(34)
+    columns = [
+        "主旨：檢送年度預算執行報告",
+        "發文字號：府授財字第1150028491號",
+        "日期：中華民國115年12月25日",
+    ]
+    for ci, col in enumerate(columns):
+        x = 700 - ci * 180
+        for ri, ch in enumerate(col):
+            vdraw.text((x, 80 + ri * 46), ch, fill=(20, 20, 20), font=f_vert)
+    cases.append(
+        GoldenCase(
+            "vertical_roc_official_doc",
+            "直書右起民國公文",
+            vimg,
+            "\n".join(columns),
+            {"doc_no": "1150028491", "roc_date": "115年12月25日"},
+        )
+    )
+
+    # 11. Uneven ink / jittered handwritten-style receipt
+    hw = Image.new("RGB", (1100, 560), (250, 248, 242))
+    hdraw = ImageDraw.Draw(hw)
+    f_hw = _load_font(34)
+    hw_lines = [
+        ("收據編號：RC-2026-0912", 70, 55, (30, 32, 38)),
+        ("金額：新臺幣肆萬捌仟貳佰元整", 82, 165, (62, 65, 72)),
+        ("阿拉伯數字：NT$48,200", 66, 280, (25, 28, 35)),
+        ("經手人：黃志強  核對無誤", 78, 395, (75, 78, 86)),
+    ]
+    for line, lx, ly, color in hw_lines:
+        for idx, ch in enumerate(line):
+            jitter_y = (idx * 7) % 5 - 2
+            shade = min(130, color[0] + (idx * 11) % 35)
+            hdraw.text((lx + idx * 34, ly + jitter_y), ch, fill=(shade, shade, shade + 4), font=f_hw)
+    hw_ref = (
+        "收據編號：RC-2026-0912\n"
+        "金額：新臺幣肆萬捌仟貳佰元整\n"
+        "阿拉伯數字：NT$48,200\n"
+        "經手人：黃志強 核對無誤"
+    )
+    cases.append(
+        GoldenCase(
+            "uneven_ink_handwritten_receipt",
+            "墨色不均手寫感收據",
+            hw,
+            hw_ref,
+            {"receipt_no": "RC-2026-0912", "amount": "48,200"},
         )
     )
     return cases

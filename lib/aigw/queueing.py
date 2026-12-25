@@ -84,6 +84,23 @@ class Abandoned(Exception):
 
 
 _TENANT_HEADERS = ("x-project-id", "x-tenant-id", "x-litellm-user-id", "x-forwarded-user")
+PRIORITY_HIGH = 0
+PRIORITY_NORMAL = 1
+PRIORITY_LOW = 2
+
+
+def priority_from_headers(headers: Mapping[str, str]) -> int:
+    """Resolve request priority band (0=high, 1=normal, 2=low) from X-Priority."""
+    raw = ""
+    for key, value in headers.items():
+        if key.lower() == "x-priority":
+            raw = value.strip().lower()
+            break
+    if raw in ("high", "urgent", "0"):
+        return PRIORITY_HIGH
+    if raw in ("low", "batch", "2"):
+        return PRIORITY_LOW
+    return PRIORITY_NORMAL
 
 
 def tenant_from_headers(headers: Mapping[str, str]) -> str:
@@ -342,9 +359,11 @@ class _Job:
     is typed for the caller."""
 
     def __init__(self, function: Callable[[Any], Any], payload: Any, batch: bool,
-                 wanted: Callable[[], Awaitable[bool]] | None, tenant: str = "default") -> None:
+                 wanted: Callable[[], Awaitable[bool]] | None, tenant: str = "default",
+                 priority: int = PRIORITY_NORMAL) -> None:
         self.function, self.payload, self.batch, self.wanted = function, payload, batch, wanted
         self.tenant = tenant
+        self.priority = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
         self.future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
 
 
@@ -376,8 +395,13 @@ class WorkerPool:
         self.reloading = asyncio.Lock()
         self.reloads: set[asyncio.Task[None]] = set()
         self.processes = [self._start(index) for index in range(size)]
-        self._tenant_queues: dict[str, collections.deque[_Job]] = {}
-        self._active_tenants: collections.deque[str] = collections.deque()
+        self._priority_tenants: dict[int, collections.deque[str]] = {
+            PRIORITY_HIGH: collections.deque(),
+            PRIORITY_NORMAL: collections.deque(),
+            PRIORITY_LOW: collections.deque(),
+        }
+        self._tenant_queues: dict[tuple[int, str], collections.deque[_Job]] = {}
+        self._in_flight = 0
         self.arrived = asyncio.Event()
         self.merged = 0
         self.tasks = [asyncio.create_task(self._serve(index)) for index in range(size)]
@@ -385,28 +409,30 @@ class WorkerPool:
     @overload
     async def run[T, R](self, function: Callable[[list[T]], list[R]], payload: list[T], batch: Literal[True],
                         wanted: Callable[[], Awaitable[bool]] | None = None,
-                        tenant: str = "default") -> list[R]: ...
+                        tenant: str = "default", priority: int = PRIORITY_NORMAL) -> list[R]: ...
 
     @overload
     async def run[P, R](self, function: Callable[[P], R], payload: P, batch: Literal[False] = False,
                         wanted: Callable[[], Awaitable[bool]] | None = None,
-                        tenant: str = "default") -> R: ...
+                        tenant: str = "default", priority: int = PRIORITY_NORMAL) -> R: ...
 
     @overload
     async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default") -> Any: ...
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> Any: ...
 
     async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool = False,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default") -> Any:
-        """Queue `function(payload)` with per-tenant round-robin fairness. `wanted` False drops the job."""
-        job = _Job(function, payload, batch, wanted, tenant=tenant)
-        queue = self._tenant_queues.get(tenant)
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> Any:
+        """Queue `function(payload)` with priority bands and per-tenant round-robin fairness."""
+        band = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
+        job = _Job(function, payload, batch, wanted, tenant=tenant, priority=band)
+        key = (band, tenant)
+        queue = self._tenant_queues.get(key)
         if queue is None:
             queue = collections.deque[_Job]()
-            self._tenant_queues[tenant] = queue
-            self._active_tenants.append(tenant)
+            self._tenant_queues[key] = queue
+            self._priority_tenants[band].append(tenant)
         queue.append(job)
         self.arrived.set()
         return await job.future
@@ -430,19 +456,37 @@ class WorkerPool:
         return (process.retried and process.state == "failed"
                 and any(other.state != "failed" for other in self.processes))
 
+    def _low_allowed(self) -> bool:
+        """Reserve one worker slot for high/normal interactive jobs when pool has multiple workers."""
+        return len(self.processes) <= 1 or self._in_flight < len(self.processes) - 1
+
+    def _next_eligible_priority(self) -> int | None:
+        if self._priority_tenants[PRIORITY_HIGH]:
+            return PRIORITY_HIGH
+        if self._priority_tenants[PRIORITY_NORMAL]:
+            return PRIORITY_NORMAL
+        if self._priority_tenants[PRIORITY_LOW] and self._low_allowed():
+            return PRIORITY_LOW
+        return None
+
     async def _waiting(self, index: int) -> None:
-        """Until there is a job for the process in this place."""
-        while not self._active_tenants or self._leaves_jobs(index):
-            if self._active_tenants:
+        """Until there is an eligible job for the process in this place."""
+        while self._next_eligible_priority() is None or self._leaves_jobs(index):
+            if self._next_eligible_priority() is not None:
                 await asyncio.sleep(WATCH_EVERY)  # look again: there may be another process in this place by then
             else:
                 self.arrived.clear()
                 await self.arrived.wait()
 
     async def _take(self) -> list[_Job]:
-        """The next job via deficit round-robin across active tenants, plus compatible neighbours."""
-        tenant = self._active_tenants.popleft()
-        queue = self._tenant_queues[tenant]
+        """The next job via priority + deficit round-robin across active tenants, plus compatible neighbours."""
+        band = self._next_eligible_priority()
+        if band is None:
+            return []
+        tenants = self._priority_tenants[band]
+        tenant = tenants.popleft()
+        key = (band, tenant)
+        queue = self._tenant_queues[key]
         first = queue.popleft()
         batch = [first]
         if first.batch and self.batch_limit:
@@ -453,9 +497,9 @@ class WorkerPool:
                 size += len(job.payload)
                 batch.append(job)
         if queue:
-            self._active_tenants.append(tenant)
+            tenants.append(tenant)
         else:
-            del self._tenant_queues[tenant]
+            del self._tenant_queues[key]
         wanted: list[_Job] = []
         for job in batch:
             if job.future.done():
@@ -520,9 +564,14 @@ class WorkerPool:
             await self._waiting(index)
             async with self._cores():
                 # another process may have taken the job while this one waited for cores
-                if self._active_tenants and not self._leaves_jobs(index) and (jobs := await self._take()):
+                if self._next_eligible_priority() is not None and not self._leaves_jobs(index) and (jobs := await self._take()):
                     async with self.working[index]:
-                        await self._call(index, jobs)
+                        self._in_flight += 1
+                        try:
+                            await self._call(index, jobs)
+                        finally:
+                            self._in_flight -= 1
+                            self.arrived.set()
 
     def _cores(self) -> contextlib.AbstractAsyncContextManager[None]:
         if not self.share:
