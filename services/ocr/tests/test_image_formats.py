@@ -40,7 +40,13 @@ class ImageFormats(unittest.TestCase):
             with self.assertRaises(Rejected) as caught:
                 opened(raw)
             self.assertEqual(caught.exception.status, 400)
-            self.assertIn("PNG, JPEG, TIFF, WebP or BMP", caught.exception.message)
+            self.assertIn("PNG, JPEG, TIFF, WebP, BMP or HEIC", caught.exception.message)
+
+    def test_heic_media_type_is_recognized(self):
+        from aigw.images import media_type
+
+        self.assertEqual(media_type(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00"), "image/heic")
+        self.assertEqual(media_type(b"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00"), "image/heic")
 
     def test_what_is_not_base64_is_refused(self):
         for payload in ("AAA", "A*A=", "\u00e9"):  # Python has another exception for text that is not ASCII

@@ -3,7 +3,8 @@
 # For Pillow's Image.open(formats=...). By itself it opens about 40 formats, most of which nobody scans to and each of
 # which is one more parser for a hostile file; EPS even starts Ghostscript when the machine has it.
 FORMATS = ("PNG", "JPEG", "TIFF", "WEBP", "BMP")
-NAMES = "PNG, JPEG, TIFF, WebP or BMP"
+HEIC_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1")
+NAMES = "PNG, JPEG, TIFF, WebP, BMP or HEIC"
 
 
 def media_type(head: bytes) -> str | None:
@@ -20,4 +21,6 @@ def media_type(head: bytes) -> str | None:
         return "image/webp"
     if head.startswith(b"BM"):
         return "image/bmp"
+    if len(head) >= 12 and head[4:8] == b"ftyp" and head[8:12] in HEIC_BRANDS:
+        return "image/heic"
     return None

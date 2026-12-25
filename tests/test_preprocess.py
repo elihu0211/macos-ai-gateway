@@ -19,6 +19,7 @@ from pipeline.preprocessor import (  # noqa: E402
     boost_contrast,
     closer,
     full_range,
+    is_blank_page,
     line_height,
     normalize_illumination,
     prepare,
@@ -373,6 +374,27 @@ class ContrastBoost(unittest.TestCase):
         opts = Preprocess(**{**OPTIONS.__dict__, "contrast_boost": "ultra"})
         with self.assertRaises(ValueError):
             prepare(page(248, 20), opts)
+
+
+class BlankPageAndTelemetry(unittest.TestCase):
+    def test_blank_white_page_is_detected(self):
+        blank = np.full((600, 400, 3), 252, dtype=np.uint8)
+        self.assertTrue(is_blank_page(blank))
+
+    def test_text_page_and_dark_page_are_not_blank(self):
+        self.assertFalse(is_blank_page(page(248, 20)))
+        self.assertFalse(is_blank_page(page(40, 220)))
+
+    def test_prepared_page_records_applied_stages(self):
+        bordered = page(248, 20)
+        bordered[:20, :] = 10
+        bordered[-20:, :] = 10
+        opts = Preprocess(**{**OPTIONS.__dict__, "border_trim": "auto", "illumination": "auto"})
+        prepared = prepare(bordered, opts)
+        self.assertIn("border_trim", prepared.applied)
+        self.assertNotIn("illumination", prepared.applied)
+        clean = prepare(page(248, 20), opts)
+        self.assertEqual(clean.applied, ())
 
 
 if __name__ == "__main__":

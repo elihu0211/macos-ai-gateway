@@ -18,7 +18,7 @@ from typing import Any
 
 from PIL import Image, UnidentifiedImageError
 
-from aigw.images import FORMATS, NAMES
+from aigw.images import FORMATS, NAMES, media_type
 from aigw.queueing import Rejected
 from aigw.settings import Ocr, load
 from pipeline.layout import reading_order
@@ -28,12 +28,38 @@ from pipeline.pixels import to_rgb
 objc: Any = importlib.import_module("objc")
 Quartz: Any = importlib.import_module("Quartz")
 Vision: Any = importlib.import_module("Vision")
-NSData: Any = importlib.import_module("Foundation").NSData
+Foundation: Any = importlib.import_module("Foundation")
+NSData: Any = Foundation.NSData
 
 settings = load(Ocr)
 LANGUAGES = settings.ocr_languages.split(",")
 MAX_PIXELS = settings.ocr_max_megapixels * 1_000_000
 SRGB = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
+
+
+def _decode_heic(raw: bytes) -> Image.Image:
+    """Decode HEIC/HEIF images natively via macOS ImageIO (zero extra Python deps)."""
+    with objc.autorelease_pool():
+        data = NSData.dataWithBytes_length_(raw, len(raw))
+        src = Quartz.CGImageSourceCreateWithData(data, None)
+        if src is None or Quartz.CGImageSourceGetCount(src) < 1:
+            raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}")
+        props = Quartz.CGImageSourceCopyPropertiesAtIndex(src, 0, None) or {}
+        width = int(props.get("PixelWidth", 0) or 0)
+        height = int(props.get("PixelHeight", 0) or 0)
+        if width <= 0 or height <= 0:
+            raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}")
+        if width * height > MAX_PIXELS:
+            raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
+        out = Foundation.NSMutableData.data()
+        dest = Quartz.CGImageDestinationCreateWithData(out, "public.png", 1, None)
+        if dest is None:
+            raise Rejected(400, "cannot initialize HEIC decoder")
+        Quartz.CGImageDestinationAddImageFromSource(dest, src, 0, None)
+        if not Quartz.CGImageDestinationFinalize(dest):
+            raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}")
+        png_bytes = bytes(out)
+    return Image.open(io.BytesIO(png_bytes), formats=("PNG",))
 
 
 @contextlib.contextmanager
@@ -51,6 +77,9 @@ def open_image(source: str | bytes):
     else:
         raw = source
     try:
+        if media_type(raw[:16]) == "image/heic":
+            yield _decode_heic(raw)
+            return
         image = Image.open(io.BytesIO(raw), formats=FORMATS)
         if image.width * image.height > MAX_PIXELS:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")

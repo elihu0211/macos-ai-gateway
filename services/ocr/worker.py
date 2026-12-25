@@ -685,8 +685,9 @@ async def read_one(body: ChatRequest, source, request: Request, stamp_fields: Se
     asked for."""
     name = model_of(body)
     started = time.perf_counter()
+    native_docs = name == "apple-vision" and body.task in ("markdown", "json") and jobs.vision.vision_docs_available()
     layout = structured(name, body.task)
-    if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr") and not layout:
+    if body.task != "text" and name not in ("hybrid-ocr", "sikadeer-ocr") and not layout and not native_docs:
         raise HTTPException(400, f"{name} cannot do task {body.task}; use hybrid-ocr or sikadeer-ocr")
     options = ReadOptions(body.banned_chars, body.char_boxes)
     if options != ReadOptions() and (name not in ("pp-ocr", "hybrid-ocr") or needs_full(name, body.task)):
@@ -696,7 +697,12 @@ async def read_one(body: ChatRequest, source, request: Request, stamp_fields: Se
         require("structure")
     single_pass = False
     if name == "apple-vision":
-        (width, height), result = await run_fast(jobs.apple_vision, source, request)
+        if native_docs:
+            (width, height), result = await run_fast(jobs.apple_vision_document, source, request)
+            if body.task == "json" and "document" in result:
+                result["text"] = json.dumps(result["document"], ensure_ascii=False)
+        else:
+            (width, height), result = await run_fast(jobs.apple_vision, source, request)
     elif name == "pp-ocr":
         require("ppocr")
         if layout:
