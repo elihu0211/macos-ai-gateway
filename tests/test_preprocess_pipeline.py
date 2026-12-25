@@ -110,6 +110,32 @@ class PluggablePipelineTests(unittest.TestCase):
         self.assertEqual(cfg.preprocess.preset, "default")
         self.assertIsNone(cfg.preprocess.stages)
 
+    def test_native_illumination_matches_reference(self) -> None:
+        import cv2
+        from pipeline.preprocess.native import apply_illumination_native, native_available
+
+        if not native_available():
+            self.skipTest("libpreprocess_native.dylib not built")
+        h, w = 800, 600
+        y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+        bg = 245.0 - 150.0 * (0.5 * (x / w) + 0.5 * (y / h))
+        shadowed = np.clip(np.repeat(bg[:, :, None], 3, axis=2), 0, 255).astype(np.uint8)
+        shadowed[200:220, 80:520] = 30
+        bg_small = cv2.resize(shadowed[:, :, 0], (240, 320), interpolation=cv2.INTER_AREA)
+        target = 235.0
+        native_out = apply_illumination_native(shadowed, bg_small, target)
+        self.assertIsNotNone(native_out)
+        assert native_out is not None
+        bg_full = np.maximum(
+            cv2.resize(bg_small.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR),
+            16.0,
+        )
+        ref_out = np.clip(shadowed.astype(np.float32) * (target / bg_full[:, :, None]), 0.0, 255.0).round().astype(np.uint8)
+        self.assertEqual(native_out.shape, ref_out.shape)
+        self.assertEqual(native_out.dtype, ref_out.dtype)
+        max_diff = int(np.max(np.abs(native_out.astype(np.int16) - ref_out.astype(np.int16))))
+        self.assertLessEqual(max_diff, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

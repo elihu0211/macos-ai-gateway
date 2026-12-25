@@ -20,6 +20,12 @@ if command -v swiftc >/dev/null && [ -f services/ocr/src/pipeline/vision_docs.sw
   swiftc -O -parse-as-library services/ocr/src/pipeline/vision_docs.swift -o services/ocr/vision-docs-native ||
     echo "warning: could not compile services/ocr/vision-docs-native; RecognizeDocumentsRequest disabled" >&2
 fi
+if command -v clang++ >/dev/null && [ -f services/ocr/src/pipeline/preprocess/native_lighting.cpp ]; then
+  echo "== building native preprocessing library (services/ocr/libpreprocess_native.dylib)"
+  clang++ -O3 -std=c++17 -shared -fPIC services/ocr/src/pipeline/preprocess/native_lighting.cpp \
+    -o services/ocr/libpreprocess_native.dylib ||
+    echo "warning: could not compile services/ocr/libpreprocess_native.dylib; falling back to NumPy" >&2
+fi
 for name in $(services); do
   [ ! -x "services/$name/fetch.sh" ] || "services/$name/fetch.sh"
 done
