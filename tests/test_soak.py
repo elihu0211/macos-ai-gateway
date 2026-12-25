@@ -42,7 +42,11 @@ class AlertTests(unittest.TestCase):
         return soak.Sample(**base)
 
     def test_healthy_sample_has_no_alerts(self):
-        self.assertEqual(soak.evaluate_alerts(self._sample(), soak.Thresholds()), [])
+        self.assertEqual(soak.evaluate_alerts(self._sample(mlx_ocr_ok=True), soak.Thresholds()), [])
+
+    def test_mlx_ocr_unhealthy_alerts(self):
+        alerts = soak.evaluate_alerts(self._sample(mlx_ocr_ok=False), soak.Thresholds())
+        self.assertIn("mlx-ocr service unhealthy", alerts)
 
     def test_thresholds_trigger_alerts(self):
         prev = self._sample(lanes={"fast": soak.LaneSnapshot(pending=0, done=10, rejected=1)})

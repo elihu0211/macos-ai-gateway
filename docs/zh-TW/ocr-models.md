@@ -11,6 +11,7 @@
 | `sikadeer-ocr` | 整張影像交給完整版 SikaDeer-OCR | 抽欄位、手寫便條 | 慢；純文字模式讀框線表單會漏掉大多數填寫值 |
 | `apple-vision` | Apple Vision（macOS 26+ 另附原生 Swift `RecognizeDocumentsRequest` 輔助程式 `services/ocr/vision-docs-native`，支援結構化段落、清單、表格與條碼） | 印刷頁；執行時不用下載的模型 | 直書與手寫讀得差 |
 | `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16`（Apple Silicon 原生 MLX BF16，獨立服務 `:8004`） | 複雜表格、跨欄排版、生僻繁中（M5 Max 實測僅佔 `2.70 GB`、`3.71s`/頁） | VLM 自回歸較慢；重要數字建議與 `hybrid-ocr` 交叉覆核 |
+| `uzhi-ocr` | `Uzhi-AI/Uzhi-OCR-Luma-3.1`（0.85B `qwen3_5` Apache 2.0，Apple Silicon MLX `:8004`） | 高密度表格、公式與印章干擾文件（OmniDocBench v1.6 榜首） | 須實測台灣繁中 `golden.py` 與繁簡漂移率後決定預設順序 |
 
 整頁文件本身有文字層時，直接取字，不要送 OCR。
 

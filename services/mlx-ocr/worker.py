@@ -1,7 +1,7 @@
-"""MLX VLM OCR service with OpenAI-compatible interface: model `paddleocr-vl`.
+"""MLX VLM OCR service with OpenAI-compatible interface: `paddleocr-vl` and `uzhi-ocr`.
 
-Runs mlx-community/PaddleOCR-VL-1.8-bf16 natively on Apple Silicon unified memory via mlx-vlm.
-Listens on loopback only; inputs and OCR outputs are never logged.
+Runs `mlx-community/PaddleOCR-VL-1.8-bf16` and `Uzhi-AI/Uzhi-OCR-Luma-3.1` natively on
+Apple Silicon unified memory via mlx-vlm. Listens on loopback only; inputs and outputs are never logged.
 """
 from __future__ import annotations
 
@@ -25,9 +25,13 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel
 
 MODEL = "paddleocr-vl"
+MODELS = ("paddleocr-vl", "uzhi-ocr")
 ROOT = Path(__file__).resolve().parents[2]
 settings = load(MlxOcr)
-MODEL_DIR = settings.mlx_ocr_model_dir or (ROOT / "models" / "paddleocr-vl-1.8-bf16")
+MODEL_DIRS: dict[str, Path] = {
+    "paddleocr-vl": settings.mlx_ocr_model_dir or (ROOT / "models" / "paddleocr-vl-1.8-bf16"),
+    "uzhi-ocr": settings.mlx_ocr_uzhi_model_dir or (ROOT / "models" / "uzhi-ocr-luma-3.1"),
+}
 MAX_PIXELS = settings.mlx_ocr_max_megapixels * 1_000_000
 MAX_BODY = settings.mlx_ocr_max_body_mb * MB
 MAX_TOKENS = settings.mlx_ocr_max_tokens
@@ -35,7 +39,7 @@ MAX_TOKENS = settings.mlx_ocr_max_tokens
 lane = Lane(1, settings.mlx_ocr_queue)
 bodies = Bodies(MAX_BODY, settings.mlx_ocr_body_budget_mb * MB)
 _gpu_lock = asyncio.Lock()
-_loaded_state: dict[str, Any] = {}
+_loaded_state: dict[str, tuple[Any, Any, Any]] = {}
 
 app = FastAPI(title="mlx-ocr-service")
 
@@ -66,8 +70,9 @@ class OcrRequest(BaseModel):
     max_tokens: int | None = None
 
 
-def weights_present() -> bool:
-    return (MODEL_DIR / "config.json").is_file()
+def weights_present(model_name: str = MODEL) -> bool:
+    folder = MODEL_DIRS.get(model_name)
+    return folder is not None and (folder / "config.json").is_file()
 
 
 def _decode_data_uri(source: str) -> Image.Image:
@@ -98,32 +103,35 @@ def _extract_image_url(body: ChatRequest) -> str:
     raise HTTPException(400, "exactly one image per request is required")
 
 
-def _prompt_for_task(task: str) -> str:
+def _prompt_for_task(model_name: str, task: str) -> str:
+    if model_name == "uzhi-ocr":
+        if task in ("markdown", "table"):
+            return "Parse the document into Markdown with all text and tables preserved in Traditional Chinese."
+        return "Extract all text from this image accurately."
     if task == "table":
         return "Table Recognition:"
     return "OCR:"
 
 
-def _ensure_loaded() -> tuple[Any, Any, Any]:
-    if "model" not in _loaded_state:
-        if not weights_present():
-            raise HTTPException(503, f"model weights missing at {MODEL_DIR}; run services/mlx-ocr/fetch.sh")
+def _ensure_loaded(model_name: str) -> tuple[Any, Any, Any]:
+    if model_name not in _loaded_state:
+        folder = MODEL_DIRS[model_name]
+        if not weights_present(model_name):
+            raise HTTPException(503, f"model weights missing at {folder}; run services/mlx-ocr/fetch.sh")
         from mlx_vlm import load as mlx_load
         from mlx_vlm.utils import load_config
 
-        model, processor = mlx_load(str(MODEL_DIR))
-        config = load_config(str(MODEL_DIR))
-        _loaded_state["model"] = model
-        _loaded_state["processor"] = processor
-        _loaded_state["config"] = config
-    return _loaded_state["model"], _loaded_state["processor"], _loaded_state["config"]
+        model, processor = mlx_load(str(folder))
+        config = load_config(str(folder))
+        _loaded_state[model_name] = (model, processor, config)
+    return _loaded_state[model_name]
 
 
-def _run_mlx(image: Image.Image, prompt_text: str, max_tokens: int) -> str:
+def _run_mlx(image: Image.Image, model_name: str, prompt_text: str, max_tokens: int) -> str:
     from mlx_vlm import generate
     from mlx_vlm.prompt_utils import apply_chat_template
 
-    model, processor, config = _ensure_loaded()
+    model, processor, config = _ensure_loaded(model_name)
     prompt = cast(str, apply_chat_template(processor, config, prompt_text, num_images=1))
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
         tmp_path = tmp.name
@@ -140,23 +148,28 @@ def _run_mlx(image: Image.Image, prompt_text: str, max_tokens: int) -> str:
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
+    models_status = {
+        name: {"loaded": name in _loaded_state, "weights_present": weights_present(name)}
+        for name in MODELS
+    }
     return {
         "status": "ok",
         "model": MODEL,
-        "loaded": "model" in _loaded_state,
-        "weights_present": weights_present(),
+        "models": models_status,
+        "loaded": MODEL in _loaded_state,
+        "weights_present": weights_present(MODEL),
         "lane": lane.stats(),
     }
 
 
-async def _infer(image: Image.Image, task: str, max_tokens: int | None) -> tuple[str, float]:
+async def _infer(image: Image.Image, model_name: str, task: str, max_tokens: int | None) -> tuple[str, float]:
     limit = min(max_tokens or MAX_TOKENS, MAX_TOKENS)
-    prompt_text = _prompt_for_task(task)
+    prompt_text = _prompt_for_task(model_name, task)
     try:
         with lane.admit():
             started = time.perf_counter()
             async with _gpu_lock:
-                text = await asyncio.to_thread(_run_mlx, image, prompt_text, limit)
+                text = await asyncio.to_thread(_run_mlx, image, model_name, prompt_text, limit)
             elapsed = time.perf_counter() - started
             lane.record(elapsed)
     except Overloaded as error:
@@ -171,23 +184,23 @@ async def chat_completions(request: Request) -> JSONResponse:
         raise HTTPException(413, f"request body larger than {settings.mlx_ocr_max_body_mb} MB")
     body = ChatRequest.model_validate_json(raw)
     name = body.model.removeprefix("openai/")
-    if name != MODEL:
-        raise HTTPException(404, f"unknown model {body.model}; available: {MODEL}")
+    if name not in MODELS:
+        raise HTTPException(404, f"unknown model {body.model}; available: {', '.join(MODELS)}")
     if body.stream:
         raise HTTPException(400, "stream is not supported; set stream=false")
-    if not weights_present():
-        raise HTTPException(503, f"model weights missing at {MODEL_DIR}; run services/mlx-ocr/fetch.sh")
+    if not weights_present(name):
+        raise HTTPException(503, f"model weights missing at {MODEL_DIRS[name]}; run services/mlx-ocr/fetch.sh")
     try:
         image = _decode_data_uri(_extract_image_url(body))
     except Rejected as error:
         raise HTTPException(error.status, error.message) from error
-    text, seconds = await _infer(image, body.task, body.max_tokens)
+    text, seconds = await _infer(image, name, body.task, body.max_tokens)
     return JSONResponse(
         {
             "id": f"chatcmpl-{uuid.uuid4().hex}",
             "object": "chat.completion",
             "created": int(time.time()),
-            "model": MODEL,
+            "model": name,
             "choices": [
                 {
                     "index": 0,
@@ -195,7 +208,7 @@ async def chat_completions(request: Request) -> JSONResponse:
                     "finish_reason": "stop",
                 }
             ],
-            "engine": MODEL,
+            "engine": name,
             "seconds": seconds,
         }
     )
@@ -208,10 +221,10 @@ async def ocr_endpoint(request: Request) -> JSONResponse:
         raise HTTPException(413, f"request body larger than {settings.mlx_ocr_max_body_mb} MB")
     body = OcrRequest.model_validate_json(raw)
     name = body.model.removeprefix("mistral/").removeprefix("openai/")
-    if name != MODEL:
-        raise HTTPException(404, f"unknown model {body.model}; available: {MODEL}")
-    if not weights_present():
-        raise HTTPException(503, f"model weights missing at {MODEL_DIR}; run services/mlx-ocr/fetch.sh")
+    if name not in MODELS:
+        raise HTTPException(404, f"unknown model {body.model}; available: {', '.join(MODELS)}")
+    if not weights_present(name):
+        raise HTTPException(503, f"model weights missing at {MODEL_DIRS[name]}; run services/mlx-ocr/fetch.sh")
     doc = body.document or {}
     source = doc.get("image_url") or doc.get("document_url")
     if not isinstance(source, str):
@@ -220,11 +233,11 @@ async def ocr_endpoint(request: Request) -> JSONResponse:
         image = _decode_data_uri(source)
     except Rejected as error:
         raise HTTPException(error.status, error.message) from error
-    text, seconds = await _infer(image, body.task, body.max_tokens)
+    text, seconds = await _infer(image, name, body.task, body.max_tokens)
     return JSONResponse(
         {
             "pages": [{"index": 0, "markdown": text}],
-            "model": MODEL,
+            "model": name,
             "seconds": seconds,
         }
     )
