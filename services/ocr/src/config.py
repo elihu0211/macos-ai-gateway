@@ -79,6 +79,8 @@ class Preprocess:
     perspective: str = "none"  # none | auto
     border_trim: str = "none"  # none | auto
     contrast_boost: str = "none"  # none | auto | force
+    preset: str = "default"  # default | scan_clean | mobile_photo | accounting_voucher
+    stages: list[str] | tuple[str, ...] | None = None  # overrides preset when set
 
 
 @dataclass(frozen=True)

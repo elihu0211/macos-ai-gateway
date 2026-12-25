@@ -247,7 +247,36 @@ def run_preprocess_bench() -> dict[str, float]:
     faint_before = float(np.percentile(faint[:, :, 0], 99) - np.percentile(faint[:, :, 0], 1))
     faint_after = float(np.percentile(faint_out[:, :, 0], 99) - np.percentile(faint_out[:, :, 0], 1))
 
-    return {
+    # Realistic 300-DPI A4 page for per-stage hotspot profiling
+    a4_h, a4_w = 2480, 1754
+    ay, ax = np.mgrid[0:a4_h, 0:a4_w].astype(np.float32)
+    a4_bg = 246.0 - 120.0 * (0.5 * (ax / a4_w) + 0.5 * (ay / a4_h))
+    a4_img = np.clip(np.repeat(a4_bg[:, :, None], 3, axis=2), 0, 255).astype(np.uint8)
+    for row in range(240, a4_h - 240, 120):
+        a4_img[row : row + 24, 180 : a4_w - 180] = 35
+    a4_img[:24, :] = 10
+    a4_img[-24:, :] = 10
+    a4_img[:, :24] = 10
+    a4_img[:, -24:] = 10
+    a4_opts = Preprocess(
+        max_side=4000,
+        min_side=64,
+        full_range=True,
+        enlarge_below=12,
+        enlarge_to=20,
+        orientation=False,
+        deskew=True,
+        deskew_max_angle=10.0,
+        denoise="none",
+        binarize="none",
+        illumination="force",
+        perspective="none",
+        border_trim="auto",
+        contrast_boost="force",
+    )
+    a4_out = prepare(a4_img, a4_opts)
+
+    result: dict[str, float] = {
         "preprocess_shadow_ms": round(shadow_ms, 2),
         "preprocess_border_trim_ms": round(border_ms, 2),
         "preprocess_clahe_ms": round(clahe_ms, 2),
@@ -258,7 +287,11 @@ def run_preprocess_bench() -> dict[str, float]:
         "preprocess_shadow_std_ratio": round(bg_std_after / max(bg_std_before, 1e-6), 3),
         "preprocess_border_pixels_removed": float((h - trimmed.image.shape[0]) + (w - trimmed.image.shape[1])),
         "preprocess_clahe_contrast_gain": round(faint_after / max(faint_before, 1e-6), 3),
+        "preprocess_a4_total_ms": round(sum(ms for _, ms in a4_out.timings_ms), 2),
     }
+    for stage_name, ms in a4_out.timings_ms:
+        result[f"preprocess_a4_stage_{stage_name}_ms"] = round(ms, 2)
+    return result
 
 
 def _post_pdf_ocr(base_url: str, api_key: str, model: str, pdf_uri: str) -> None:
