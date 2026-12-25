@@ -190,3 +190,14 @@ def get_a4_slab_pool(slab_bytes: int = 16 * 1024 * 1024, max_slabs: int = 8) -> 
     if _A4_SLAB_POOL is None:
         _A4_SLAB_POOL = NativeSlabPool(slab_bytes, max_slabs)
     return _A4_SLAB_POOL
+
+
+def native_stats() -> dict[str, int | bool]:
+    """Return native library availability and A4 slab pool telemetry for /health."""
+    slab = _A4_SLAB_POOL.stats() if _A4_SLAB_POOL is not None else {"total": 0, "in_use": 0, "reuses": 0}
+    return {
+        "available": native_available(),
+        "slab_total": slab["total"],
+        "slab_in_use": slab["in_use"],
+        "slab_reuses": slab["reuses"],
+    }

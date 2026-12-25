@@ -23,6 +23,7 @@ from aigw import document, errors, upload
 from aigw.images import media_type
 from aigw.memory import MB
 from aigw.queueing import (
+    PRIORITY_NORMAL,
     Abandoned,
     Bodies,
     JobFailed,
@@ -32,6 +33,7 @@ from aigw.queueing import (
     Rejected,
     WorkerFailed,
     WorkerPool,
+    priority_from_headers,
     tenant_from_headers,
 )
 from aigw.settings import Redact, load, performance_cores
@@ -59,7 +61,7 @@ class Runner(Protocol):
 
     async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default") -> jobs.Answer: ...
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> jobs.Answer: ...
 
     def state(self) -> str: ...
 
@@ -72,7 +74,7 @@ class Unstarted:
 
     async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default") -> jobs.Answer:
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> jobs.Answer:
         raise WorkerFailed("the service has not started")
 
     def state(self) -> str:
@@ -303,7 +305,11 @@ async def answer(body: ChatRequest, request: Request) -> dict[str, Any]:
 
     with state["lane"].admit():
         result = await state["pool"].run(
-            jobs.run, job, wanted=wanted, tenant=tenant_from_headers(request.headers)
+            jobs.run,
+            job,
+            wanted=wanted,
+            tenant=tenant_from_headers(request.headers),
+            priority=priority_from_headers(request.headers),
         )
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",

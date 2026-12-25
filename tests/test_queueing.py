@@ -546,6 +546,36 @@ class FairQueueAndPressureTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(secret, hashed)
         self.assertEqual(len(hashed), 16)
 
+    def test_priority_from_headers(self):
+        from aigw.queueing import PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_NORMAL, priority_from_headers
+
+        self.assertEqual(priority_from_headers({}), PRIORITY_NORMAL)
+        self.assertEqual(priority_from_headers({"X-Priority": "high"}), PRIORITY_HIGH)
+        self.assertEqual(priority_from_headers({"x-priority": "URGENT"}), PRIORITY_HIGH)
+        self.assertEqual(priority_from_headers({"X-Priority": "0"}), PRIORITY_HIGH)
+        self.assertEqual(priority_from_headers({"X-Priority": "low"}), PRIORITY_LOW)
+        self.assertEqual(priority_from_headers({"X-Priority": "batch"}), PRIORITY_LOW)
+        self.assertEqual(priority_from_headers({"X-Priority": "2"}), PRIORITY_LOW)
+        self.assertEqual(priority_from_headers({"X-Priority": "normal"}), PRIORITY_NORMAL)
+
+    async def test_reserved_interactive_slot_preempts_low_priority(self):
+        from aigw.queueing import PRIORITY_HIGH, PRIORITY_LOW
+
+        pool = WorkerPool(2)
+        self.addAsyncCleanup(pool.close)
+        order: list[str] = []
+
+        async def submit(name: str, secs: float, priority: int) -> None:
+            await pool.run(sleep, secs, tenant=name, priority=priority)
+            order.append(name)
+
+        low_tasks = [asyncio.create_task(submit(f"low-{i}", 0.4, PRIORITY_LOW)) for i in range(4)]
+        await asyncio.sleep(0.1)
+        high_task = asyncio.create_task(submit("high-0", 0.05, PRIORITY_HIGH))
+        await asyncio.gather(high_task, *low_tasks)
+        # Because 1 of the 2 workers stays reserved for interactive traffic, high-0 finishes well before low tail.
+        self.assertLess(order.index("high-0"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

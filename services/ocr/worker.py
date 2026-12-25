@@ -35,8 +35,9 @@ import jobs
 import mistral
 from aigw import document, errors, upload
 from aigw.images import media_type
-from aigw.memory import MB
+from aigw.memory import MB, memory_pressure_level
 from aigw.queueing import (
+    PRIORITY_LOW,
     Abandoned,
     Bodies,
     Cores,
@@ -47,6 +48,7 @@ from aigw.queueing import (
     Rejected,
     WorkerFailed,
     WorkerPool,
+    priority_from_headers,
     tenant_from_headers,
 )
 from aigw.settings import Ocr, load, memory_gb, performance_cores
@@ -61,6 +63,7 @@ from documents.store import Store
 from pipeline.arbiter import apply_third_readings, finalise
 from pipeline.chars import attach
 from pipeline.inference import InferenceProcess
+from pipeline.preprocess.native import native_stats
 from recognizers.base import ReadOptions
 
 
@@ -143,7 +146,8 @@ async def submit(pool, function, payload, request, batch=False):
         return not await request.is_disconnected()
 
     tenant = tenant_from_headers(request.headers)
-    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted, tenant=tenant)
+    priority = priority_from_headers(request.headers)
+    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted, tenant=tenant, priority=priority)
 
 
 def require(*models):
@@ -309,9 +313,9 @@ class PoolReader:
         self.store = store
 
     @staticmethod
-    async def run(pool, function, payload, batch=False, tenant="default"):
+    async def run(pool, function, payload, batch=False, tenant="default", priority=PRIORITY_LOW):
         async with state["lanes"][pool].background():
-            return await state["pools"][pool].run(function, payload, batch=batch, tenant=tenant)
+            return await state["pools"][pool].run(function, payload, batch=batch, tenant=tenant, priority=priority)
 
     async def count_pages(self, job):
         tenant = f"doc:{job['id']}"
@@ -639,6 +643,8 @@ async def health():
             "cores": state["cores"].stats(),
             "bodies": bodies.stats(),
             "merged_jobs": state["pools"]["full"].merged,
+            "memory_pressure": memory_pressure_level(),
+            "native_preprocess": native_stats(),
             "documents": {"unfinished": app.state.documents.store.active()}}
     if state["inference"]:  # while it is down the workers read on their CPU, so the service stays up
         body["inference"] = "running" if state["inference"].alive() else "down"
