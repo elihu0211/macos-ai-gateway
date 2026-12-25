@@ -93,6 +93,21 @@ Each PDF, in the OCR service and in de-identification, is parsed in a [sandboxed
 | `PDF_TIMEOUT` | 30 | Seconds the parser may take for one page; then it is ended and the page gets a 503 |
 | `PDF_MAX_MEMORY_MB` | 1536 | Memory the parser may take, on top of what its worker takes; above it the same. 0 is no limit |
 
+### MLX OCR service
+
+Native Apple Silicon MLX BF16 VLM service (`services/mlx-ocr/`, `paddleocr-vl`).
+
+| Name | Default | Effect |
+| :--- | :--- | :--- |
+| `MLX_OCR_PORT` | 8004 | Loopback port of the service |
+| `MLX_OCR_QUEUE` | 16 | Requests that may wait |
+| `MLX_OCR_JOB_TIMEOUT` | 300 | Seconds the gateway waits for one inference |
+| `MLX_OCR_MAX_BODY_MB` | 32 | Largest request body |
+| `MLX_OCR_BODY_BUDGET_MB` | 1024 | Request bodies held at once; 0 is no limit |
+| `MLX_OCR_MAX_MEGAPIXELS` | 50 | Largest image |
+| `MLX_OCR_MAX_TOKENS` | 2048 | Maximum output tokens per page |
+| `MLX_OCR_MODEL_DIR` | `models/paddleocr-vl-1.8-bf16` | Model weights directory |
+
 ### Documents API
 
 See the [Documents API](documents-api.md).
@@ -150,6 +165,7 @@ See the [Documents API](documents-api.md).
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
 | 8001 | OCR service | Always `127.0.0.1` |
 | 8002 | Redact service | Always `127.0.0.1` |
+| 8004 | MLX OCR service (`paddleocr-vl`) | Always `127.0.0.1` |
 | 5432 | PostgreSQL | As configured in PostgreSQL |
 | A free one at each start | State of the WireGuard tunnel, read by `scripts/wireguard_watch.py` | Always `127.0.0.1` |
 

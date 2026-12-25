@@ -10,6 +10,7 @@
 | `pp-ocr` | 只用 PP-OCRv6 | 大量清晰印刷頁，求快 | 只讀一次，沒有第二個讀法可比對；只有[被印章壓到](#印章壓到的字)或[被另一張紙蓋住](#疊在一起的單據與便利貼)的行，以及 `document.v1` 裡信心值低的行，會標成待覆核 |
 | `sikadeer-ocr` | 整張影像交給完整版 SikaDeer-OCR | 抽欄位、手寫便條 | 慢；純文字模式讀框線表單會漏掉大多數填寫值 |
 | `apple-vision` | Apple Vision（macOS 26+ 另附原生 Swift `RecognizeDocumentsRequest` 輔助程式 `services/ocr/vision-docs-native`，支援結構化段落、清單、表格與條碼） | 印刷頁；執行時不用下載的模型 | 直書與手寫讀得差 |
+| `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16`（Apple Silicon 原生 MLX BF16，獨立服務 `:8004`） | 複雜表格、跨欄排版、生僻繁中（M5 Max 實測僅佔 `2.70 GB`、`3.71s`/頁） | VLM 自回歸較慢；重要數字建議與 `hybrid-ocr` 交叉覆核 |
 
 整頁文件本身有文字層時，直接取字，不要送 OCR。
 

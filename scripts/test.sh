@@ -20,6 +20,7 @@ run() {
 run uv run --locked --project services/ocr python -m unittest discover -s tests
 run uv run --locked --project services/ocr python -m unittest discover -s services/ocr/tests
 run uv run --locked --project services/redact python -m unittest discover -s services/redact/tests
+run uv run --locked --project services/mlx-ocr python -m unittest discover -s services/mlx-ocr/tests
 run scripts/typecheck.sh
 
 if [ "${1:-}" = "--live" ]; then

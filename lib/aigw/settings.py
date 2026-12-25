@@ -146,6 +146,20 @@ class Redact:
 
 
 @dataclass(frozen=True)
+class MlxOcr:
+    """The MLX VLM OCR service (services/mlx-ocr/, PaddleOCR-VL-1.8 BF16)."""
+
+    mlx_ocr_port: Port
+    mlx_ocr_queue: Count
+    mlx_ocr_job_timeout: Positive
+    mlx_ocr_max_body_mb: Positive
+    mlx_ocr_body_budget_mb: Count
+    mlx_ocr_max_megapixels: Positive
+    mlx_ocr_max_tokens: Positive
+    mlx_ocr_model_dir: Path | None
+
+
+@dataclass(frozen=True)
 class Pdf:
     """The process each PDF is parsed in (lib/aigw/pdf.py), in the OCR service and in de-identification."""
 
@@ -153,8 +167,8 @@ class Pdf:
     pdf_max_memory_mb: Count
 
 
-GROUPS: tuple[type[Gateway | Ocr | Redact | Pdf], ...] = (Gateway, Ocr, Redact, Pdf)
-Group = TypeVar("Group", bound=Gateway | Ocr | Redact | Pdf)
+GROUPS: tuple[type[Gateway | Ocr | Redact | MlxOcr | Pdf], ...] = (Gateway, Ocr, Redact, MlxOcr, Pdf)
+Group = TypeVar("Group", bound=Gateway | Ocr | Redact | MlxOcr | Pdf)
 
 
 def resolve(environ: Mapping[str, str]) -> dict[str, str]:

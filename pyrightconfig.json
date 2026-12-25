@@ -44,6 +44,13 @@
       ]
     },
     {
+      "root": "services/mlx-ocr",
+      "extraPaths": [
+        "lib",
+        "services/mlx-ocr/.venv/lib/python3.13/site-packages"
+      ]
+    },
+    {
       "root": "services/ocr",
       "extraPaths": [
         "services/ocr/src",

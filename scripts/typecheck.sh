@@ -11,4 +11,5 @@ cd "$ROOT"
 # where the example scripts' openai comes from
 uv sync --locked --inexact --project services/ocr --group client
 uv sync --locked --inexact --project services/redact
+uv sync --locked --inexact --project services/mlx-ocr
 exec uvx pyright==1.1.414 "$@"

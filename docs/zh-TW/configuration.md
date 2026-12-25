@@ -93,6 +93,21 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | `PDF_TIMEOUT` | 30 | 解析行程處理一頁最多幾秒；超過就結束它，該頁回 503 |
 | `PDF_MAX_MEMORY_MB` | 1536 | 解析行程可用的記憶體，另計於工作行程之外；超過的處理同上。0 表示不限 |
 
+### MLX OCR 服務
+
+Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl`）。
+
+| 名稱 | 預設值 | 作用 |
+| :--- | :--- | :--- |
+| `MLX_OCR_PORT` | 8004 | 服務的本機埠 |
+| `MLX_OCR_QUEUE` | 16 | 可等待的請求數 |
+| `MLX_OCR_JOB_TIMEOUT` | 300 | 閘道等待單次推論的秒數 |
+| `MLX_OCR_MAX_BODY_MB` | 32 | 單一請求內文上限 |
+| `MLX_OCR_BODY_BUDGET_MB` | 1024 | 服務同時握著的請求內文總量；0 為不限 |
+| `MLX_OCR_MAX_MEGAPIXELS` | 50 | 影像像素上限 |
+| `MLX_OCR_MAX_TOKENS` | 2048 | 單頁輸出 token 上限 |
+| `MLX_OCR_MODEL_DIR` | `models/paddleocr-vl-1.8-bf16` | 模型權重目錄 |
+
 ### 文件 API
 
 見[文件 API](documents-api.md)。
@@ -150,6 +165,7 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 | 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
+| 8004 | MLX OCR 服務（`paddleocr-vl`） | 固定 `127.0.0.1` |
 | 5432 | PostgreSQL | 依 PostgreSQL 設定 |
 | 每次啟動挑一個沒人用的 | WireGuard 通道的狀態，給 `scripts/wireguard_watch.py` 讀 | 固定 `127.0.0.1` |
 

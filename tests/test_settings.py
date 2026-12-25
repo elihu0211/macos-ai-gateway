@@ -100,7 +100,7 @@ class Scripts(unittest.TestCase):
         self.home, self.checkout = self.tmp / "a home", self.tmp / "checkout"
         for name in ("config", "deploy", "gateway", "lib", "scripts"):
             shutil.copytree(ROOT / name, self.checkout / name, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
-        for name in ("ocr", "redact"):
+        for name in ("ocr", "redact", "mlx-ocr"):
             self.write(self.checkout / "services" / name / "service.env", (ROOT / "services" / name / "service.env").read_text())
         self.home.mkdir()
         self.settings = self.home / "settings.env"
@@ -229,7 +229,7 @@ class Lists(unittest.TestCase):
         from documents.api import Model
 
         listed = cast("dict[str, Any]", yaml.safe_load((ROOT / "gateway/config.yaml").read_text(encoding="utf-8")))["model_list"]
-        self.assertEqual({entry["model_name"] for entry in listed}, {*worker.MODELS, "redact"})
+        self.assertEqual({entry["model_name"] for entry in listed}, {*worker.MODELS, "redact", "paddleocr-vl"})
         self.assertEqual(set(get_args(Model)), set(worker.MODELS))
 
     def test_an_ocr_model_has_one_entry_for_chat_and_one_for_the_ocr_route(self):

@@ -1,0 +1,16 @@
+[project]
+name = "mlx-ocr-service"
+version = "0.1.0"
+description = "MLX VLM OCR service (PaddleOCR-VL-1.8 BF16) behind an OpenAI-compatible interface"
+license = "MIT"
+requires-python = "==3.13.*"
+dependencies = [
+    "fastapi>=0.168.3",
+    "mlx-vlm>=0.3.0",
+    "pillow>=13",
+    "pydantic>=2",
+    "uvicorn>=0.58",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
