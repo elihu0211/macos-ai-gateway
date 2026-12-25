@@ -354,6 +354,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gateway-url", default="")
     parser.add_argument("--api-key", default="unused")
     parser.add_argument("--offline", action="store_true", help="Only build and validate golden cases offline")
+    parser.add_argument("--check", action="store_true", help="Exit 1 if any model violates EMR/leakage thresholds")
+    parser.add_argument("--min-emr", type=float, default=0.95, help="Minimum avg_emr required with --check")
+    parser.add_argument("--max-leak", type=float, default=0.0, help="Maximum avg_simplified_leakage with --check")
     parser.add_argument("--json", action="store_true")
     return parser.parse_args(argv)
 
@@ -409,6 +412,23 @@ def main(argv: list[str] | None = None) -> int:
                 f"{model}: avg_cer={data['avg_cer']} avg_emr={data['avg_emr']} "
                 f"leak={data['avg_simplified_leakage']} avg_s={data['avg_seconds']}"
             )
+    if args.check:
+        failures: list[str] = []
+        for model, data in results.items():
+            emr = data["avg_emr"]
+            leak = data["avg_simplified_leakage"]
+            if emr is None or leak is None:
+                failures.append(f"{model}: no successful cases")
+                continue
+            if emr < args.min_emr:
+                failures.append(f"{model}: avg_emr {emr} < {args.min_emr}")
+            if leak > args.max_leak:
+                failures.append(f"{model}: avg_simplified_leakage {leak} > {args.max_leak}")
+        if failures:
+            for item in failures:
+                print(f"FAIL: {item}")
+            return 1
+        print(f"OK: all models passed golden gate (min_emr={args.min_emr}, max_leak={args.max_leak})")
     return 0
 
 

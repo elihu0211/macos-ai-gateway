@@ -48,6 +48,7 @@ def should_escalate_to_vlm(
     quality_report: dict[str, Any] | None = None,
     lines: list[dict[str, Any]] | None = None,
     min_confidence: float = 0.88,
+    min_line_confidence: float = 0.50,
 ) -> tuple[bool, str]:
     """Decide whether a page should escalate from fast PP-OCR to MLX PaddleOCR-VL."""
     if quality_report is not None:
@@ -77,6 +78,8 @@ def should_escalate_to_vlm(
                 confidences.append(float(conf))
         if vertical > len(lines) / 2:
             return True, "vertical_layout"
+        if confidences and min(confidences) < min_line_confidence:
+            return True, "low_line_confidence"
         if confidences and statistics.median(confidences) < min_confidence:
             return True, "low_confidence"
     return False, "fast_ok"
