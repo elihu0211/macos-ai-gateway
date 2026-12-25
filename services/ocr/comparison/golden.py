@@ -40,7 +40,7 @@ FONT_CANDIDATES = (
 )
 
 # Unambiguous Simplified-only characters that must never appear in Taiwan Traditional Chinese output.
-SIMPLIFIED_ONLY = frozenset("万发证务单号总计税备账记体国为里这着么观华营业额签核明细项")
+SIMPLIFIED_ONLY = frozenset("万发证务单号总计税备账记体国为里这着么观华营业额签细项")
 MLX_MODELS = frozenset({"paddleocr-vl", "uzhi-ocr"})
 _NORMALIZE_RE = re.compile(r"[\s|｜\t\r\n]+")
 
