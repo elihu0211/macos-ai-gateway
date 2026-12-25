@@ -421,6 +421,18 @@ launchd only starts a program again when it has ended, and wireproxy keeps runni
 | Cannot connect to the database after a pip install | Prisma is not part of the `proxy` extra | Install `extra-proxy` too and run `prisma generate` |
 | Reporting views are not created | LiteLLM matches an English error message, but a localized PostgreSQL replies in its own language | Set `lc_messages = 'C'` on the `litellm` database only |
 
+### Pluggable preprocessing, C++17 GCD acceleration and fair queueing
+
+Image preprocessing runs as a composable stage pipeline under `services/ocr/src/pipeline/preprocess/` (`PreprocessPipeline`, presets such as `default` / `scan_clean` / `mobile_photo` / `accounting_voucher`, and per-stage `timings_ms`). On macOS, `scripts/setup.sh` compiles `services/ocr/libpreprocess_native.dylib` (zero external dependencies, C++17 + Apple GCD) containing:
+
+- `normalize_illumination_rgb_u8`: fused bilinear background upsampling, illumination division and rounding without full-frame `float32` allocations.
+- `estimate_skew_binary_u8`: parallel sparse-ink projection search replacing dense `warpAffine` sweeps.
+- `SlabPool` (`NativeSlabPool` in `native.py`): thread-safe fixed-size slab allocator exposing zero-copy `uint8` NumPy views (`apply_illumination_into()` writes directly into caller-owned slab views).
+
+If the native library is absent, every stage falls back cleanly to OpenCV/NumPy. On M5 Max, warm 300-DPI A4 preprocessing dropped from ~91 ms to ~40 ms (`services/ocr/baselines/m5-max-48gb.json` guards `preprocess_a4_total_ms`).
+
+For concurrent multi-project traffic, `WorkerPool` schedules jobs with per-tenant Deficit Round Robin (DRR) keyed by `tenant_from_headers()` (`X-Project-Id` > `X-Tenant-Id` > `X-LiteLLM-User-Id` > `X-Forwarded-User` > hashed `Authorization` > `"default"`), while async PDF `PoolReader` jobs use `doc:<id>` so large PDFs interleave page by page instead of starving single-page requests. `Lane.admit()` checks `kern.memorystatus_vm_pressure_level` via `libSystem.sysctlbyname` and sheds load with `Overloaded` at critical pressure to protect unified memory from swap thrashing.
+
 ## Security boundaries
 
 | Boundary | Measure |

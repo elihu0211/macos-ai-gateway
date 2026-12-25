@@ -422,6 +422,18 @@ launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在�
 | pip 裝完連不上資料庫 | `proxy` extra 不含 Prisma | 加裝 `extra-proxy` 並 `prisma generate` |
 | 報表 view 建不起來 | LiteLLM 以英文錯誤訊息判斷，非英文語系的 PostgreSQL 回自己的語言 | 只把 `litellm` 資料庫的 `lc_messages` 設為 `C` |
 
+### 可插拔前處理、C++17 GCD 加速與多租戶公平佇列
+
+影像前處理以可組合的階段管線實作於 `services/ocr/src/pipeline/preprocess/`（`PreprocessPipeline`、`default` / `scan_clean` / `mobile_photo` / `accounting_voucher` preset 與逐階段 `timings_ms`）。在 macOS 上，`scripts/setup.sh` 會編譯零外部相依的 `services/ocr/libpreprocess_native.dylib`（C++17 + Apple GCD），包含：
+
+- `normalize_illumination_rgb_u8`：單趟融合雙線性背景插值、亮度除法與四捨五入，避免整張 `float32` 配置。
+- `estimate_skew_binary_u8`：以稀疏前景墨點平行搜尋投影角度，取代密集 `warpAffine` 掃描。
+- `SlabPool`（`native.py` 內的 `NativeSlabPool`）：執行緒安全的固定尺寸記憶體池，提供零拷貝 `uint8` NumPy view（`apply_illumination_into()` 可直接寫入呼叫端持有的 slab view）。
+
+未編譯或非 macOS 環境下會自動退回 OpenCV/NumPy。在 M5 Max 實機上，300-DPI A4 暖機前處理總耗時已由 ~91 ms 降至 ~40 ms（並由 `services/ocr/baselines/m5-max-48gb.json` 的 `preprocess_a4_total_ms` 自動守門）。
+
+面對多專案並行流量，`WorkerPool` 以 Deficit Round Robin（DRR）依 `tenant_from_headers()` 公平輪詢派工（優先序：`X-Project-Id` > `X-Tenant-Id` > `X-LiteLLM-User-Id` > `X-Forwarded-User` > 雜湊 `Authorization` > `"default"`）；非同步 PDF `PoolReader` 則以 `doc:<id>` 分派，讓大份 PDF 逐頁交錯而不餓死單頁請求。`Lane.admit()` 直接透過 `libSystem.sysctlbyname` 讀取 `kern.memorystatus_vm_pressure_level`，在 critical 記憶體壓力時提前以 `Overloaded` 退流，防止統一記憶體跌入 Swap。
+
 ## 安全邊界
 
 | 邊界 | 措施 |

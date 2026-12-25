@@ -1,6 +1,6 @@
 {
-  "version": "v1.3.0",
-  "commit": "c88a6e8",
+  "version": "v1.8.0",
+  "commit": "934a662",
   "hardware": {
     "chip": "Apple M5 Max",
     "ram_gb": 48,
@@ -15,7 +15,8 @@
     "mixed_burst_34_jobs_s": 28.77,
     "mixed_burst_peak_footprint_gb": 25.15,
     "mdpbench_152p_pp_ocr_cer": 0.37,
-    "mdpbench_152p_hybrid_ocr_cer": 0.372
+    "mdpbench_152p_hybrid_ocr_cer": 0.372,
+    "preprocess_a4_total_ms": 45.0
   },
   "tolerances": {
     "throughput_min_ratio": 0.85,
