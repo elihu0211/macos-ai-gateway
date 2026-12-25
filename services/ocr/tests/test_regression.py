@@ -12,9 +12,10 @@ import regression  # noqa: E402
 class BaselineTests(unittest.TestCase):
     def test_m5_max_baseline_loads(self):
         data = regression.load_baseline(regression.DEFAULT_BASELINE)
-        self.assertEqual(data["version"], "v1.3.0")
+        self.assertRegex(data["version"], r"^v\d+\.\d+\.\d+$")
         self.assertIn("pp_ocr_pages_per_min", data["metrics"])
         self.assertIn("hybrid_ocr_pages_per_min", data["metrics"])
+        self.assertIn("preprocess_a4_total_ms", data["metrics"])
         self.assertIn("throughput_min_ratio", data["tolerances"])
 
     def test_within_tolerance_passes(self):
