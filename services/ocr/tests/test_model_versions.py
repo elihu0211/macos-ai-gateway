@@ -195,7 +195,7 @@ class Models(unittest.IsolatedAsyncioTestCase):
         self.disputed_line()
         store: Any = types.SimpleNamespace(source=lambda job_id: self.folder / "page.png")
 
-        async def run(pool, function, payload, batch=False):
+        async def run(pool, function, payload, batch=False, tenant="default"):
             return function(payload)
 
         job = {"id": "doc_1", "media_type": "image/png", "dpi": 200, "lane": "dual", "model": "hybrid-ocr",

@@ -9,6 +9,7 @@ that hangs, dies, takes too much memory or cannot load what it needs without dis
 import asyncio
 import collections
 import contextlib
+import hashlib
 import itertools
 import logging
 import math
@@ -80,6 +81,20 @@ def _where(error: BaseException) -> str:
 
 class Abandoned(Exception):
     """The caller went away while the job was still waiting, so it was never run."""
+
+
+_TENANT_HEADERS = ("x-project-id", "x-tenant-id", "x-litellm-user-id", "x-forwarded-user")
+
+
+def tenant_from_headers(headers: Mapping[str, str]) -> str:
+    """Derive a stable, non-secret tenant identifier from HTTP headers for DRR fair queueing."""
+    lowered = {k.lower(): v for k, v in headers.items()}
+    for name in _TENANT_HEADERS:
+        if value := lowered.get(name, "").strip():
+            return value[:64]
+    if auth := lowered.get("authorization", "").strip():
+        return "key:" + hashlib.sha256(auth.encode("utf-8")).hexdigest()[:12]
+    return "default"
 
 
 class Lane:

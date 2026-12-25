@@ -22,7 +22,18 @@ import redaction
 from aigw import document, errors, upload
 from aigw.images import media_type
 from aigw.memory import MB
-from aigw.queueing import Abandoned, Bodies, JobFailed, Lane, Overloaded, Place, Rejected, WorkerFailed, WorkerPool
+from aigw.queueing import (
+    Abandoned,
+    Bodies,
+    JobFailed,
+    Lane,
+    Overloaded,
+    Place,
+    Rejected,
+    WorkerFailed,
+    WorkerPool,
+    tenant_from_headers,
+)
 from aigw.settings import Redact, load, performance_cores
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -47,7 +58,8 @@ class Runner(Protocol):
     """What the service needs of its pool of worker processes: aigw.queueing.WorkerPool is one."""
 
     async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
-                  wanted: Callable[[], Awaitable[bool]] | None = None) -> jobs.Answer: ...
+                  wanted: Callable[[], Awaitable[bool]] | None = None,
+                  tenant: str = "default") -> jobs.Answer: ...
 
     def state(self) -> str: ...
 
@@ -59,7 +71,8 @@ class Unstarted:
     opened in `lifespan`."""
 
     async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
-                  wanted: Callable[[], Awaitable[bool]] | None = None) -> jobs.Answer:
+                  wanted: Callable[[], Awaitable[bool]] | None = None,
+                  tenant: str = "default") -> jobs.Answer:
         raise WorkerFailed("the service has not started")
 
     def state(self) -> str:
@@ -289,7 +302,9 @@ async def answer(body: ChatRequest, request: Request) -> dict[str, Any]:
         return not await request.is_disconnected()
 
     with state["lane"].admit():
-        result = await state["pool"].run(jobs.run, job, wanted=wanted)
+        result = await state["pool"].run(
+            jobs.run, job, wanted=wanted, tenant=tenant_from_headers(request.headers)
+        )
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
         "object": "chat.completion",

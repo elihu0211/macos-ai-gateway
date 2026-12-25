@@ -191,7 +191,7 @@ async def chat(request: object) -> dict[str, Any]:
 class Inline:
     """A pool that runs the job here instead of in another process."""
 
-    async def run(self, function, payload, batch=False, wanted=None):
+    async def run(self, function, payload, batch=False, wanted=None, tenant="default"):
         return function(payload)
 
 
