@@ -576,6 +576,37 @@ class FairQueueAndPressureTest(unittest.IsolatedAsyncioTestCase):
         # Because 1 of the 2 workers stays reserved for interactive traffic, high-0 finishes well before low tail.
         self.assertLess(order.index("high-0"), 2)
 
+    async def test_fair_lock_priority_and_drr(self):
+        from aigw.queueing import PRIORITY_HIGH, PRIORITY_LOW, PRIORITY_NORMAL, FairLock
+
+        lock = FairLock()
+        order: list[str] = []
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def holder() -> None:
+            async with lock.hold(tenant="init", priority=PRIORITY_NORMAL):
+                started.set()
+                await release.wait()
+
+        async def waiter(name: str, tenant: str, priority: int) -> None:
+            async with lock.hold(tenant=tenant, priority=priority):
+                order.append(name)
+
+        t_init = asyncio.create_task(holder())
+        await started.wait()
+        tasks = [
+            asyncio.create_task(waiter("low-a1", "a", PRIORITY_LOW)),
+            asyncio.create_task(waiter("low-a2", "a", PRIORITY_LOW)),
+            asyncio.create_task(waiter("low-b1", "b", PRIORITY_LOW)),
+            asyncio.create_task(waiter("high-1", "u", PRIORITY_HIGH)),
+        ]
+        await asyncio.sleep(0.02)
+        release.set()
+        await asyncio.gather(t_init, *tasks)
+        self.assertEqual(order[0], "high-1")
+        self.assertLess(order.index("low-b1"), order.index("low-a2"))
+
 
 if __name__ == "__main__":
     unittest.main()

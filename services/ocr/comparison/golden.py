@@ -373,21 +373,37 @@ def main(argv: list[str] | None = None) -> int:
         rows = []
         for case in cases:
             try:
-                text, seconds = _call_chat(base_url, model, case.image, args.api_key)
+                routed_to = model
+                route_reason = "direct"
+                call_url = base_url
+                if model == "auto-ocr":
+                    import sys
+
+                    ocr_src = str(Path(__file__).resolve().parents[1] / "src")
+                    if ocr_src not in sys.path:
+                        sys.path.insert(0, ocr_src)
+                    from pipeline.router import should_escalate_to_vlm
+
+                    escalate, route_reason = should_escalate_to_vlm(np.asarray(case.image))
+                    routed_to = "paddleocr-vl" if escalate else "pp-ocr"
+                    call_url = args.gateway_url or (args.mlx_url if escalate else args.ocr_url)
+                text, seconds = _call_chat(call_url, routed_to, case.image, args.api_key)
                 c_rate = cer(case.reference_text, text)
                 emr, hits = field_emr(case.expected_fields, text)
                 leak_rate, leaked = simplified_leakage(text)
-                rows.append(
-                    {
-                        "case": case.name,
-                        "cer": c_rate,
-                        "emr": emr,
-                        "field_hits": hits,
-                        "simplified_leakage": leak_rate,
-                        "leaked_chars": leaked,
-                        "seconds": seconds,
-                    }
-                )
+                row: dict[str, Any] = {
+                    "case": case.name,
+                    "cer": c_rate,
+                    "emr": emr,
+                    "field_hits": hits,
+                    "simplified_leakage": leak_rate,
+                    "leaked_chars": leaked,
+                    "seconds": seconds,
+                }
+                if model == "auto-ocr":
+                    row["routed_to"] = routed_to
+                    row["route_reason"] = route_reason
+                rows.append(row)
             except Exception as error:
                 rows.append({"case": case.name, "error": str(error)})
         ok_rows = [r for r in rows if "error" not in r]

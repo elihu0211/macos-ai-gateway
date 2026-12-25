@@ -89,6 +89,68 @@ PRIORITY_NORMAL = 1
 PRIORITY_LOW = 2
 
 
+class FairLock:
+    """Async exclusive lock with priority bands and per-tenant DRR fairness for GPU services."""
+
+    def __init__(self) -> None:
+        self._busy = False
+        self._bands: dict[int, collections.deque[str]] = {
+            PRIORITY_HIGH: collections.deque(),
+            PRIORITY_NORMAL: collections.deque(),
+            PRIORITY_LOW: collections.deque(),
+        }
+        self._waiters: dict[tuple[int, str], collections.deque[asyncio.Future[None]]] = {}
+
+    def _wake_next(self) -> None:
+        for band in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW):
+            tenants = self._bands[band]
+            while tenants:
+                tenant = tenants.popleft()
+                key = (band, tenant)
+                queue = self._waiters[key]
+                while queue:
+                    fut = queue.popleft()
+                    if not fut.done():
+                        if queue:
+                            tenants.append(tenant)
+                        else:
+                            del self._waiters[key]
+                        self._busy = True
+                        fut.set_result(None)
+                        return
+                del self._waiters[key]
+        self._busy = False
+
+    @contextlib.asynccontextmanager
+    async def hold(self, tenant: str = "default", priority: int = PRIORITY_NORMAL) -> AsyncGenerator[None]:
+        band = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
+        if not self._busy:
+            self._busy = True
+            try:
+                yield
+            finally:
+                self._wake_next()
+            return
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        key = (band, tenant)
+        queue = self._waiters.get(key)
+        if queue is None:
+            queue = collections.deque[asyncio.Future[None]]()
+            self._waiters[key] = queue
+            self._bands[band].append(tenant)
+        queue.append(fut)
+        try:
+            await fut
+        except BaseException:
+            if fut.done() and not fut.cancelled():
+                self._wake_next()
+            raise
+        try:
+            yield
+        finally:
+            self._wake_next()
+
+
 def priority_from_headers(headers: Mapping[str, str]) -> int:
     """Resolve request priority band (0=high, 1=normal, 2=low) from X-Priority."""
     raw = ""

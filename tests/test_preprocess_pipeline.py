@@ -206,6 +206,57 @@ class PluggablePipelineTests(unittest.TestCase):
         finally:
             pool.close()
 
+    def test_watermark_suppress_and_fax_sharpen_stages(self) -> None:
+        import cv2
+        from pipeline.preprocess.stages.enhance import sharpen_blur, suppress_watermark
+
+        # White page with dark text + light gray watermark band (>= 1.5% coverage)
+        img = np.full((300, 400, 3), 255, dtype=np.uint8)
+        img[80:96, 40:360] = 20  # dark text
+        img[140:200, 60:340] = 190  # light gray watermark
+        cleaned = suppress_watermark(img)
+        self.assertGreater(float(cleaned[150:190, 80:320].mean()), 245.0)
+        self.assertLess(float(cleaned[84:92, 60:340].mean()), 30.0)
+
+        # Blurred high-contrast text should gain Laplacian sharpness
+        crisp = np.full((300, 400, 3), 255, dtype=np.uint8)
+        cv2.rectangle(crisp, (50, 80), (350, 120), (20, 20, 20), -1)
+        blurred = cv2.GaussianBlur(crisp, (9, 9), 3.0)
+        before_var = float(cv2.Laplacian(cv2.cvtColor(blurred, cv2.COLOR_RGB2GRAY), cv2.CV_64F).var())
+        sharpened = sharpen_blur(blurred)
+        after_var = float(cv2.Laplacian(cv2.cvtColor(sharpened, cv2.COLOR_RGB2GRAY), cv2.CV_64F).var())
+        self.assertGreater(after_var, before_var)
+
+        out = PreprocessPipeline.from_preset("hard_scan").run(img, OPTIONS)
+        self.assertEqual(out.image.shape, img.shape)
+
+    def test_smart_router_escalation_rules(self) -> None:
+        import cv2
+        from pipeline.router import should_escalate_to_vlm
+
+        # Clean crisp page with horizontal text boxes -> fast_ok
+        clean = np.full((300, 400, 3), 255, dtype=np.uint8)
+        for y in range(40, 260, 40):
+            cv2.rectangle(clean, (40, y), (360, y + 10), (20, 20, 20), -1)
+        esc, reason = should_escalate_to_vlm(clean, lines=[{"bbox": [40, 40, 360, 60], "confidence": 0.96}])
+        self.assertEqual((esc, reason), (False, "fast_ok"))
+
+        # Watermarked page -> watermark
+        wm = clean.copy()
+        wm[140:210, 60:340] = 190
+        esc_wm, reason_wm = should_escalate_to_vlm(wm)
+        self.assertEqual((esc_wm, reason_wm), (True, "watermark"))
+
+        # Blurry fax -> blurry_fax
+        blur = cv2.GaussianBlur(clean, (11, 11), 3.5)
+        esc_bl, reason_bl = should_escalate_to_vlm(blur)
+        self.assertEqual((esc_bl, reason_bl), (True, "blurry_fax"))
+
+        # Majority vertical boxes -> vertical_layout
+        vert_lines = [{"bbox": [100, 20, 120, 200], "confidence": 0.95}, {"bbox": [150, 20, 170, 200], "confidence": 0.95}]
+        esc_v, reason_v = should_escalate_to_vlm(clean, lines=vert_lines)
+        self.assertEqual((esc_v, reason_v), (True, "vertical_layout"))
+
 
 if __name__ == "__main__":
     unittest.main()

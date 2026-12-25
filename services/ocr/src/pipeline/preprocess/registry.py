@@ -20,6 +20,7 @@ PRESETS: dict[str, tuple[str, ...]] = {
     "scan_clean": ("border_trim", "deskew"),
     "mobile_photo": ("border_trim", "perspective", "illumination", "contrast_boost", "deskew"),
     "accounting_voucher": ("border_trim", "illumination", "contrast_boost", "deskew"),
+    "hard_scan": ("border_trim", "illumination", "watermark_suppress", "contrast_boost", "fax_sharpen", "deskew"),
 }
 
 
