@@ -32,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 DEFAULT_BASELINE = Path(__file__).resolve().parent / "baselines" / "m5-max-48gb.json"
 
 THROUGHPUT_KEYS = ("pp_ocr_pages_per_min", "hybrid_ocr_pages_per_min", "kv_c2_forms_per_min")
-LATENCY_KEYS = ("hybrid_ocr_c1_p50_s", "kv_c1_s", "pdf_5p_s", "mixed_burst_34_jobs_s")
+LATENCY_KEYS = ("hybrid_ocr_c1_p50_s", "kv_c1_s", "pdf_5p_s", "mixed_burst_34_jobs_s", "preprocess_a4_total_ms")
 CER_KEYS = ("mdpbench_152p_pp_ocr_cer", "mdpbench_152p_hybrid_ocr_cer")
 
 

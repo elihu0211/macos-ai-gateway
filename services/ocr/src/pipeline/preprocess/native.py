@@ -63,23 +63,25 @@ def native_available() -> bool:
     return _load_library() is not None
 
 
-def apply_illumination_native(
+def apply_illumination_into(
     image: np.ndarray,
     bg_small: np.ndarray,
     target: float,
-) -> np.ndarray | None:
-    """Fused bilinear upsample + illumination division on RGB uint8 via C++ GCD, or None if unavailable."""
+    out: np.ndarray,
+) -> bool:
+    """Fused bilinear upsample + illumination division into caller-owned C-contiguous RGB uint8 buffer."""
     lib = _load_library()
     if lib is None:
-        return None
+        return False
     if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
-        return None
+        return False
     if bg_small.ndim != 2 or bg_small.dtype != np.uint8:
-        return None
+        return False
+    if out.shape != image.shape or out.dtype != np.uint8 or not out.flags["C_CONTIGUOUS"]:
+        return False
 
     src = np.ascontiguousarray(image)
     bg = np.ascontiguousarray(bg_small)
-    out = np.empty_like(src)
     height, width = src.shape[:2]
     bg_h, bg_w = bg.shape[:2]
     rc = int(
@@ -94,7 +96,22 @@ def apply_illumination_native(
             out.ctypes.data,
         )
     )
-    return out if rc == 0 else None
+    return rc == 0
+
+
+def apply_illumination_native(
+    image: np.ndarray,
+    bg_small: np.ndarray,
+    target: float,
+) -> np.ndarray | None:
+    """Fused bilinear upsample + illumination division on RGB uint8 via C++ GCD, or None if unavailable."""
+    if not native_available():
+        return None
+    if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
+        return None
+    src = np.ascontiguousarray(image)
+    out = np.empty_like(src)
+    return out if apply_illumination_into(src, bg_small, target, out) else None
 
 
 def estimate_skew_native(ink: np.ndarray, max_angle: float) -> float | None:
@@ -160,3 +177,16 @@ class NativeSlabPool:
 
     def __del__(self) -> None:
         self.close()
+
+
+_A4_SLAB_POOL: NativeSlabPool | None = None
+
+
+def get_a4_slab_pool(slab_bytes: int = 16 * 1024 * 1024, max_slabs: int = 8) -> NativeSlabPool | None:
+    """Return a lazy process-local fixed-size slab pool for A4-class buffers, or None if native lib is absent."""
+    global _A4_SLAB_POOL
+    if not native_available():
+        return None
+    if _A4_SLAB_POOL is None:
+        _A4_SLAB_POOL = NativeSlabPool(slab_bytes, max_slabs)
+    return _A4_SLAB_POOL

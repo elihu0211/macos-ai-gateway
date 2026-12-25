@@ -178,6 +178,34 @@ class PluggablePipelineTests(unittest.TestCase):
             pool.close()
         self.assertEqual(pool.stats(), {"total": 0, "in_use": 0, "reuses": 0})
 
+    def test_apply_illumination_into_with_slab_pool(self) -> None:
+        import cv2
+        from pipeline.preprocess.native import (
+            NativeSlabPool,
+            apply_illumination_into,
+            apply_illumination_native,
+            native_available,
+        )
+
+        if not native_available():
+            self.skipTest("libpreprocess_native.dylib not built")
+        h, w = 800, 600
+        y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+        bg = 245.0 - 150.0 * (0.5 * (x / w) + 0.5 * (y / h))
+        shadowed = np.clip(np.repeat(bg[:, :, None], 3, axis=2), 0, 255).astype(np.uint8)
+        bg_small = cv2.resize(shadowed[:, :, 0], (240, 320), interpolation=cv2.INTER_AREA)
+        expected = apply_illumination_native(shadowed, bg_small, 235.0)
+        self.assertIsNotNone(expected)
+        assert expected is not None
+        pool = NativeSlabPool(h * w * 3, max_slabs=1)
+        try:
+            with pool.acquire() as slab:
+                out_view = slab.reshape((h, w, 3))
+                self.assertTrue(apply_illumination_into(shadowed, bg_small, 235.0, out_view))
+                np.testing.assert_array_equal(out_view, expected)
+        finally:
+            pool.close()
+
 
 if __name__ == "__main__":
     unittest.main()
