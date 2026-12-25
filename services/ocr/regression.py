@@ -309,8 +309,35 @@ def _post_pdf_ocr(base_url: str, api_key: str, model: str, pdf_uri: str) -> None
         resp.read()
 
 
+def _post_chat_ocr(
+    base_url: str,
+    api_key: str,
+    model: str,
+    data_uri: str,
+    extra_body: dict[str, Any] | None = None,
+) -> None:
+    """POST an image OCR request to /v1/chat/completions using stdlib urllib."""
+    url = base_url.rstrip("/") + "/chat/completions"
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_uri}}]}],
+    }
+    if extra_body:
+        body.update(extra_body)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=600) as resp:
+        resp.read()
+
+
 async def _run_batch(
-    client: Any,
+    base_url: str,
+    api_key: str,
     model: str,
     data_uri: str,
     concurrency: int,
@@ -326,13 +353,7 @@ async def _run_batch(
         async with gate:
             t0 = time.perf_counter()
             try:
-                kwargs: dict[str, Any] = {
-                    "model": model,
-                    "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_uri}}]}],
-                }
-                if extra_body:
-                    kwargs["extra_body"] = extra_body
-                await client.chat.completions.create(**kwargs)
+                await asyncio.to_thread(_post_chat_ocr, base_url, api_key, model, data_uri, extra_body)
                 latencies.append(time.perf_counter() - t0)
                 outcomes["ok"] += 1
             except Exception as error:
@@ -365,9 +386,6 @@ def _sample_footprint_gb() -> float | None:
 
 async def run_burst(base_url: str, api_key: str) -> tuple[dict[str, float], int]:
     """Run a 34-job mixed burst (16 pp-ocr + 12 hybrid-ocr + 4 kv + 2 5p PDF)."""
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=600)
     data_uri = image_to_data_uri(make_synthetic_a4())
     pdf_uri = pdf_to_data_uri(make_synthetic_pdf(5))
     errors = 0
@@ -375,13 +393,7 @@ async def run_burst(base_url: str, api_key: str) -> tuple[dict[str, float], int]
     async def chat_job(model: str, extra: dict[str, Any] | None = None) -> None:
         nonlocal errors
         try:
-            kwargs: dict[str, Any] = {
-                "model": model,
-                "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_uri}}]}],
-            }
-            if extra:
-                kwargs["extra_body"] = extra
-            await client.chat.completions.create(**kwargs)
+            await asyncio.to_thread(_post_chat_ocr, base_url, api_key, model, data_uri, extra)
         except Exception:
             errors += 1
 
@@ -415,9 +427,6 @@ async def run_suite(mode: str, base_url: str, api_key: str) -> tuple[dict[str, f
     if mode == "burst":
         return await run_burst(base_url, api_key)
 
-    from openai import AsyncOpenAI
-
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, max_retries=0, timeout=600)
     data_uri = image_to_data_uri(make_synthetic_a4())
     metrics: dict[str, float] = {}
     errors = 0
@@ -436,7 +445,7 @@ async def run_suite(mode: str, base_url: str, api_key: str) -> tuple[dict[str, f
         ]
 
     for model, conc, reqs, ppm_key, lat_key, extra in plan:
-        ppm, p50, err = await _run_batch(client, model, data_uri, conc, reqs, extra_body=extra)
+        ppm, p50, err = await _run_batch(base_url, api_key, model, data_uri, conc, reqs, extra_body=extra)
         errors += err
         if ppm_key:
             metrics[ppm_key] = ppm

@@ -23,3 +23,20 @@ def footprint(pid: int) -> int:
     if _system.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(0), ctypes.byref(usage)) != 0:
         return 0
     return int(usage.phys_footprint)
+
+
+def memory_pressure_level() -> int:
+    """Return macOS VM pressure level: 1=normal, 2=warn, 4=critical (1 on non-macOS or error)."""
+    level = ctypes.c_int(1)
+    size = ctypes.c_size_t(ctypes.sizeof(level))
+    try:
+        rc = _system.sysctlbyname(
+            b"kern.memorystatus_vm_pressure_level",
+            ctypes.byref(level),
+            ctypes.byref(size),
+            None,
+            ctypes.c_size_t(0),
+        )
+        return int(level.value) if rc == 0 and level.value > 0 else 1
+    except AttributeError:
+        return 1

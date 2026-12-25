@@ -22,7 +22,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any, Literal, Protocol, overload
 
-from aigw.memory import MB, footprint
+from aigw.memory import MB, footprint, memory_pressure_level
 
 log = logging.getLogger("uvicorn.error")
 
@@ -85,8 +85,17 @@ class Abandoned(Exception):
 class Lane:
     """Admission control: `slots` jobs run and `queue` more wait; anything beyond is rejected at once."""
 
-    def __init__(self, slots: int, queue: int) -> None:
+    def __init__(
+        self,
+        slots: int,
+        queue: int,
+        *,
+        pressure_limit: int = 4,
+        pressure_fn: Callable[[], int] | None = None,
+    ) -> None:
         self.slots, self.queue = slots, queue
+        self.pressure_limit = pressure_limit
+        self._pressure_fn = pressure_fn or memory_pressure_level
         self.pending = self.done = self.rejected = 0
         self.seconds = 1.0  # moving average of one job, used to estimate Retry-After
         self.patient = 0  # places held by background work
@@ -94,7 +103,10 @@ class Lane:
 
     @contextlib.contextmanager
     def admit(self) -> Generator[None]:
-        """Take a place before doing any expensive work; reject when there is none."""
+        """Take a place before doing any expensive work; reject when full or memory pressure is critical."""
+        if self.pressure_limit and self._pressure_fn() >= self.pressure_limit:
+            self.rejected += 1
+            raise Overloaded("system memory pressure critical, retry later", 10)
         if self.pending >= self.slots + self.queue:
             self.rejected += 1
             retry_after = min(60, max(1, math.ceil(self.pending * self.seconds / self.slots)))
@@ -315,8 +327,9 @@ class _Job:
     is typed for the caller."""
 
     def __init__(self, function: Callable[[Any], Any], payload: Any, batch: bool,
-                 wanted: Callable[[], Awaitable[bool]] | None) -> None:
+                 wanted: Callable[[], Awaitable[bool]] | None, tenant: str = "default") -> None:
         self.function, self.payload, self.batch, self.wanted = function, payload, batch, wanted
+        self.tenant = tenant
         self.future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
 
 
@@ -348,28 +361,38 @@ class WorkerPool:
         self.reloading = asyncio.Lock()
         self.reloads: set[asyncio.Task[None]] = set()
         self.processes = [self._start(index) for index in range(size)]
-        self.jobs: collections.deque[_Job] = collections.deque()
+        self._tenant_queues: dict[str, collections.deque[_Job]] = {}
+        self._active_tenants: collections.deque[str] = collections.deque()
         self.arrived = asyncio.Event()
         self.merged = 0
         self.tasks = [asyncio.create_task(self._serve(index)) for index in range(size)]
 
     @overload
     async def run[T, R](self, function: Callable[[list[T]], list[R]], payload: list[T], batch: Literal[True],
-                        wanted: Callable[[], Awaitable[bool]] | None = None) -> list[R]: ...
+                        wanted: Callable[[], Awaitable[bool]] | None = None,
+                        tenant: str = "default") -> list[R]: ...
 
     @overload
     async def run[P, R](self, function: Callable[[P], R], payload: P, batch: Literal[False] = False,
-                        wanted: Callable[[], Awaitable[bool]] | None = None) -> R: ...
+                        wanted: Callable[[], Awaitable[bool]] | None = None,
+                        tenant: str = "default") -> R: ...
 
     @overload
     async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool,
-                  wanted: Callable[[], Awaitable[bool]] | None = None) -> Any: ...
+                  wanted: Callable[[], Awaitable[bool]] | None = None,
+                  tenant: str = "default") -> Any: ...
 
     async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool = False,
-                  wanted: Callable[[], Awaitable[bool]] | None = None) -> Any:
-        """Queue `function(payload)`. `wanted` is awaited just before running; False drops the job."""
-        job = _Job(function, payload, batch, wanted)
-        self.jobs.append(job)
+                  wanted: Callable[[], Awaitable[bool]] | None = None,
+                  tenant: str = "default") -> Any:
+        """Queue `function(payload)` with per-tenant round-robin fairness. `wanted` False drops the job."""
+        job = _Job(function, payload, batch, wanted, tenant=tenant)
+        queue = self._tenant_queues.get(tenant)
+        if queue is None:
+            queue = collections.deque[_Job]()
+            self._tenant_queues[tenant] = queue
+            self._active_tenants.append(tenant)
+        queue.append(job)
         self.arrived.set()
         return await job.future
 
@@ -394,24 +417,30 @@ class WorkerPool:
 
     async def _waiting(self, index: int) -> None:
         """Until there is a job for the process in this place."""
-        while not self.jobs or self._leaves_jobs(index):
-            if self.jobs:
+        while not self._active_tenants or self._leaves_jobs(index):
+            if self._active_tenants:
                 await asyncio.sleep(WATCH_EVERY)  # look again: there may be another process in this place by then
             else:
                 self.arrived.clear()
                 await self.arrived.wait()
 
     async def _take(self) -> list[_Job]:
-        """The next job, plus the neighbours that can share its call."""
-        first = self.jobs.popleft()
+        """The next job via deficit round-robin across active tenants, plus compatible neighbours."""
+        tenant = self._active_tenants.popleft()
+        queue = self._tenant_queues[tenant]
+        first = queue.popleft()
         batch = [first]
         if first.batch and self.batch_limit:
             size = len(first.payload)
-            while (self.jobs and self.jobs[0].batch and self.jobs[0].function == first.function
-                   and size + len(self.jobs[0].payload) <= self.batch_limit):
-                job = self.jobs.popleft()
+            while (queue and queue[0].batch and queue[0].function == first.function
+                   and size + len(queue[0].payload) <= self.batch_limit):
+                job = queue.popleft()
                 size += len(job.payload)
                 batch.append(job)
+        if queue:
+            self._active_tenants.append(tenant)
+        else:
+            del self._tenant_queues[tenant]
         wanted: list[_Job] = []
         for job in batch:
             if job.future.done():
@@ -476,7 +505,7 @@ class WorkerPool:
             await self._waiting(index)
             async with self._cores():
                 # another process may have taken the job while this one waited for cores
-                if self.jobs and not self._leaves_jobs(index) and (jobs := await self._take()):
+                if self._active_tenants and not self._leaves_jobs(index) and (jobs := await self._take()):
                     async with self.working[index]:
                         await self._call(index, jobs)
 

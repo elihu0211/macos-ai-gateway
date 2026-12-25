@@ -32,6 +32,9 @@ def _load_library() -> ctypes.CDLL | None:
             ctypes.c_void_p,
         ]
         fn.restype = ctypes.c_int32
+        skew_fn = lib.estimate_skew_binary_u8
+        skew_fn.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_float]
+        skew_fn.restype = ctypes.c_float
         _LIB = lib
     except OSError:
         _LIB = None
@@ -75,3 +78,13 @@ def apply_illumination_native(
         )
     )
     return out if rc == 0 else None
+
+
+def estimate_skew_native(ink: np.ndarray, max_angle: float) -> float | None:
+    """Estimate skew angle from a 2D uint8 binary ink mask via C++ GCD sparse-ink projection."""
+    lib = _load_library()
+    if lib is None or ink.ndim != 2 or ink.dtype != np.uint8:
+        return None
+    src = np.ascontiguousarray(ink)
+    height, width = src.shape
+    return float(lib.estimate_skew_binary_u8(src.ctypes.data, height, width, float(max_angle)))

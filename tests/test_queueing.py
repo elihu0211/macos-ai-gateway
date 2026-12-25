@@ -500,5 +500,37 @@ class FailedLoadTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.settled(pool), self.loads()), (["ready"], 3))
 
 
+class FairQueueAndPressureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_lane_rejects_under_critical_memory_pressure(self):
+        lane = Lane(slots=2, queue=4, pressure_limit=4, pressure_fn=lambda: 4)
+        with self.assertRaises(Overloaded) as caught:
+            with lane.admit():
+                pass
+        self.assertEqual((caught.exception.retry_after, lane.rejected), (10, 1))
+
+        normal = Lane(slots=2, queue=4, pressure_limit=4, pressure_fn=lambda: 1)
+        with normal.admit():
+            self.assertEqual(normal.pending, 1)
+        self.assertEqual(normal.pending, 0)
+
+    async def test_worker_pool_serves_tenants_round_robin(self):
+        pool = WorkerPool(1)
+        self.addAsyncCleanup(pool.close)
+        busy = asyncio.create_task(pool.run(sleep, 0.4, tenant="warmup"))
+        await asyncio.sleep(0.1)
+
+        order: list[str] = []
+
+        async def submit(name: str, tenant: str) -> None:
+            await pool.run(sleep, 0.05, tenant=tenant)
+            order.append(name)
+
+        tasks = [asyncio.create_task(submit(f"a{i}", "tenant-a")) for i in range(6)]
+        tasks.append(asyncio.create_task(submit("b0", "tenant-b")))
+        await asyncio.gather(busy, *tasks)
+        # Tenant B must be scheduled ahead of Tenant A's 3rd queued job.
+        self.assertLess(order.index("b0"), order.index("a2"))
+
+
 if __name__ == "__main__":
     unittest.main()
