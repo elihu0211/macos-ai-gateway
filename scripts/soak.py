@@ -68,6 +68,7 @@ class Sample:
     ocr_ok: bool
     redact_ok: bool
     gateway_ok: bool
+    mlx_ocr_ok: bool | None = None
     lanes: dict[str, LaneSnapshot] = field(default_factory=dict)
     footprint_gb: float | None = None
     swap_used_mb: float | None = None
@@ -215,6 +216,8 @@ def evaluate_alerts(
         alerts.append("redact service unhealthy")
     if not sample.gateway_ok:
         alerts.append("gateway readiness unhealthy")
+    if sample.mlx_ocr_ok is False:
+        alerts.append("mlx-ocr service unhealthy")
     if sample.footprint_gb is not None and sample.footprint_gb > thresholds.max_footprint_gb:
         alerts.append(f"footprint {sample.footprint_gb:.2f} GB > {thresholds.max_footprint_gb:.2f} GB")
     if sample.swap_used_mb is not None and sample.swap_used_mb > thresholds.max_swap_mb:
@@ -235,11 +238,15 @@ def take_sample(
     gateway_port: int,
     thresholds: Thresholds,
     previous: Sample | None = None,
+    mlx_ocr_port: int = 8004,
 ) -> Sample:
     """Take one read-only telemetry snapshot."""
     ocr_ok, ocr_body = _fetch_json(f"http://127.0.0.1:{ocr_port}/health")
     redact_ok, _ = _fetch_json(f"http://127.0.0.1:{redact_port}/health")
     gateway_ok, _ = _fetch_json(f"http://127.0.0.1:{gateway_port}/health/readiness")
+    mlx_ocr_ok: bool | None = None
+    if mlx_ocr_port > 0:
+        mlx_ocr_ok, _ = _fetch_json(f"http://127.0.0.1:{mlx_ocr_port}/health")
     footprint_gb, process_count = measure_footprint_gb()
     swap_used_mb = parse_swap_used_mb(_sysctl("vm.swapusage"))
     vm_pressure = _sysctl_int("kern.memorystatus_vm_pressure_level")
@@ -249,6 +256,7 @@ def take_sample(
         ocr_ok=ocr_ok,
         redact_ok=redact_ok,
         gateway_ok=gateway_ok,
+        mlx_ocr_ok=mlx_ocr_ok,
         lanes=extract_lanes(ocr_body),
         footprint_gb=footprint_gb,
         swap_used_mb=swap_used_mb,
@@ -290,10 +298,11 @@ def summarize(samples: list[Sample]) -> dict[str, Any]:
 
 
 def _format_sample(sample: Sample) -> str:
+    mlx_str = "" if sample.mlx_ocr_ok is None else f" mlx={'ok' if sample.mlx_ocr_ok else 'DOWN'}"
     svc = (
         f"ocr={'ok' if sample.ocr_ok else 'DOWN'} "
         f"redact={'ok' if sample.redact_ok else 'DOWN'} "
-        f"gw={'ok' if sample.gateway_ok else 'DOWN'}"
+        f"gw={'ok' if sample.gateway_ok else 'DOWN'}{mlx_str}"
     )
     mem = f"fp={sample.footprint_gb:.2f}GB" if sample.footprint_gb is not None else "fp=n/a"
     swp = f"swap={sample.swap_used_mb:.2f}MB" if sample.swap_used_mb is not None else "swap=n/a"
@@ -316,6 +325,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ocr-port", type=int, default=8001)
     parser.add_argument("--redact-port", type=int, default=8002)
     parser.add_argument("--gateway-port", type=int, default=4000)
+    parser.add_argument("--mlx-ocr-port", type=int, default=8004)
     parser.add_argument("--max-footprint-gb", type=float, default=36.0)
     parser.add_argument("--max-swap-mb", type=float, default=512.0)
     parser.add_argument("--max-pressure", type=int, default=2)
@@ -345,6 +355,7 @@ def main(argv: list[str] | None = None) -> int:
                 gateway_port=args.gateway_port,
                 thresholds=thresholds,
                 previous=previous,
+                mlx_ocr_port=args.mlx_ocr_port,
             )
             samples.append(sample)
             previous = sample

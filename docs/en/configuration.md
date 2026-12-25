@@ -107,6 +107,7 @@ Native Apple Silicon MLX BF16 VLM service (`services/mlx-ocr/`, `paddleocr-vl`).
 | `MLX_OCR_MAX_MEGAPIXELS` | 50 | Largest image |
 | `MLX_OCR_MAX_TOKENS` | 2048 | Maximum output tokens per page |
 | `MLX_OCR_MODEL_DIR` | `models/paddleocr-vl-1.8-bf16` | Model weights directory |
+| `MLX_OCR_UZHI_MODEL_DIR` | `models/uzhi-ocr-luma-3.1` | `uzhi-ocr` model weights directory |
 
 ### Documents API
 

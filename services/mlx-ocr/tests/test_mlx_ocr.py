@@ -34,7 +34,23 @@ class MlxOcrServiceTests(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["model"], "paddleocr-vl")
-        self.assertIn("weights_present", body)
+        self.assertIn("paddleocr-vl", body["models"])
+        self.assertIn("uzhi-ocr", body["models"])
+
+    def test_uzhi_ocr_mocked(self) -> None:
+        with mock.patch.object(worker, "weights_present", return_value=True), mock.patch.object(
+            worker, "_run_mlx", return_value="統一編號：12345678"
+        ):
+            resp = self.client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": "uzhi-ocr",
+                    "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": _png_data_uri()}}]}],
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["model"], "uzhi-ocr")
+        self.assertEqual(resp.json()["choices"][0]["message"]["content"], "統一編號：12345678")
 
     def test_chat_completions_mocked(self) -> None:
         with mock.patch.object(worker, "weights_present", return_value=True), mock.patch.object(

@@ -107,6 +107,7 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl`�
 | `MLX_OCR_MAX_MEGAPIXELS` | 50 | 影像像素上限 |
 | `MLX_OCR_MAX_TOKENS` | 2048 | 單頁輸出 token 上限 |
 | `MLX_OCR_MODEL_DIR` | `models/paddleocr-vl-1.8-bf16` | 模型權重目錄 |
+| `MLX_OCR_UZHI_MODEL_DIR` | `models/uzhi-ocr-luma-3.1` | `uzhi-ocr` 模型權重目錄 |
 
 ### 文件 API
 

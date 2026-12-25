@@ -38,6 +38,12 @@ uv run --project services/ocr python services/ocr/regression.py --mode preproces
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode burst --check
 ```
 
+6-scenario Taiwan Traditional Chinese enterprise golden benchmark (CER, accounting Field EMR, Simplified leakage):
+
+```bash
+uv run --project services/ocr python services/ocr/comparison/golden.py --models hybrid-ocr,pp-ocr,paddleocr-vl,uzhi-ocr
+```
+
 Nothing here sends alerts. Point an uptime monitor at the public `/health/liveliness`; it does not cover the database, whose state is in `/health/readiness`, open on the server itself only. Check now and then that new backups appear.
 
 ## Update

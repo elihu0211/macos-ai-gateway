@@ -38,6 +38,12 @@ uv run --project services/ocr python services/ocr/regression.py --mode preproces
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode burst --check
 ```
 
+台灣繁體中文 6 情境企業黃金測試集（CER、會計欄位 EMR、繁簡漂移率）：
+
+```bash
+uv run --project services/ocr python services/ocr/comparison/golden.py --models hybrid-ocr,pp-ocr,paddleocr-vl,uzhi-ocr
+```
+
 這裡沒有任何告警。用外部監控盯公開的 `/health/liveliness`；它不含資料庫，資料庫的狀態看伺服器本機的 `/health/readiness`。並不時確認有新的備份檔。
 
 ## 更新

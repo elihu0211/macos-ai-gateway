@@ -11,6 +11,7 @@ For whoever decides what to put in `model`. How the pipeline works is in the [du
 | `sikadeer-ocr` | The whole image goes to the full SikaDeer-OCR | Field extraction, handwritten notes | Slow; its plain-text mode misses most filled-in values on ruled forms |
 | `apple-vision` | Apple Vision (on macOS 26+ also ships the native Swift `RecognizeDocumentsRequest` helper `services/ocr/vision-docs-native` for structured paragraphs, lists, tables, and barcodes) | Print; it needs no downloaded model at run time | Poor on vertical text and handwriting |
 | `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16` (native Apple Silicon MLX BF16, standalone service `:8004`) | Complex tables, multi-column layouts, rare Traditional Chinese (`2.70 GB`, `3.71s`/page on M5 Max) | Slower autoregressive VLM; cross-check critical numbers with `hybrid-ocr` |
+| `uzhi-ocr` | `Uzhi-AI/Uzhi-OCR-Luma-3.1` (0.85B `qwen3_5`, Apache 2.0, Apple Silicon MLX `:8004`) | Dense tables, formulas, and stamped documents (OmniDocBench v1.6 top rank) | Validate Traditional Chinese `golden.py` EMR & Simplified leakage before promoting |
 
 If a document already has a text layer, extract the text instead of running OCR.
 

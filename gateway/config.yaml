@@ -105,6 +105,25 @@ model_list:
       supported_endpoints: [/v1/ocr]
       enforce_supported_endpoints: true
       ocr_cost_per_page: 0
+  # Uzhi-OCR Luma 3.1 (0.85B qwen3_5 BF16) on Apple Silicon MLX (services/mlx-ocr)
+  - model_name: uzhi-ocr
+    litellm_params:
+      model: openai/uzhi-ocr
+      api_base: os.environ/MLX_OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/MLX_OCR_REQUEST_TIMEOUT
+      weight: 0
+  - model_name: uzhi-ocr
+    litellm_params:
+      model: mistral/uzhi-ocr
+      api_base: os.environ/MLX_OCR_API_BASE
+      api_key: unused
+      timeout: os.environ/MLX_OCR_REQUEST_TIMEOUT
+      weight: 1
+    model_info:
+      supported_endpoints: [/v1/ocr]
+      enforce_supported_endpoints: true
+      ocr_cost_per_page: 0
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
