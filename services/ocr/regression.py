@@ -151,6 +151,20 @@ def check_regression(measured: dict[str, float], baseline: dict[str, Any]) -> li
     return failures
 
 
+def cer(reference: str, hypothesis: str) -> float:
+    """Standard character error rate (Levenshtein edit distance / len(reference))."""
+    if not reference:
+        return 0.0 if not hypothesis else 1.0
+    prev = list(range(len(hypothesis) + 1))
+    for i, rc in enumerate(reference, 1):
+        curr = [i] + [0] * len(hypothesis)
+        for j, hc in enumerate(hypothesis, 1):
+            cost = 0 if rc == hc else 1
+            curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+        prev = curr
+    return round(prev[-1] / len(reference), 4)
+
+
 def run_preprocess_bench() -> dict[str, float]:
     """Run an offline benchmark of non-LLM OpenCV preprocessing stages."""
     import numpy as np
@@ -162,7 +176,8 @@ def run_preprocess_bench() -> dict[str, float]:
             sys.path.insert(0, p)
 
     from config import Preprocess
-    from pipeline.preprocessor import boost_contrast, normalize_illumination, prepare
+    from pipeline.checkboxes import detect_checkboxes
+    from pipeline.preprocessor import boost_contrast, is_blank_page, normalize_illumination, prepare
 
     opts = Preprocess(
         max_side=4000,
@@ -210,6 +225,21 @@ def run_preprocess_bench() -> dict[str, float]:
     faint_out = boost_contrast(faint)
     clahe_ms = (time.perf_counter() - t2) * 1000.0
 
+    import cv2
+
+    blank = np.full((h, w, 3), 252, dtype=np.uint8)
+    t3 = time.perf_counter()
+    blank_hit = is_blank_page(blank)
+    blank_ms = (time.perf_counter() - t3) * 1000.0
+
+    form = np.full((400, 400, 3), 255, dtype=np.uint8)
+    cv2.rectangle(form, (40, 40), (70, 70), (0, 0, 0), 2)
+    cv2.rectangle(form, (40, 120), (70, 150), (0, 0, 0), 2)
+    cv2.rectangle(form, (46, 126), (64, 144), (0, 0, 0), -1)
+    t4 = time.perf_counter()
+    checkbox_count = len(detect_checkboxes(form))
+    checkbox_ms = (time.perf_counter() - t4) * 1000.0
+
     bg_std_before = float(shadow_img[:150, :, 0].std())
     bg_std_after = float(shadow_out[:150, :, 0].std())
     faint_before = float(np.percentile(faint[:, :, 0], 99) - np.percentile(faint[:, :, 0], 1))
@@ -219,6 +249,10 @@ def run_preprocess_bench() -> dict[str, float]:
         "preprocess_shadow_ms": round(shadow_ms, 2),
         "preprocess_border_trim_ms": round(border_ms, 2),
         "preprocess_clahe_ms": round(clahe_ms, 2),
+        "preprocess_blank_ms": round(blank_ms, 2),
+        "preprocess_blank_hit": 1.0 if blank_hit else 0.0,
+        "preprocess_checkbox_ms": round(checkbox_ms, 2),
+        "preprocess_checkbox_count": float(checkbox_count),
         "preprocess_shadow_std_ratio": round(bg_std_after / max(bg_std_before, 1e-6), 3),
         "preprocess_border_pixels_removed": float((h - trimmed.image.shape[0]) + (w - trimmed.image.shape[1])),
         "preprocess_clahe_contrast_gain": round(faint_after / max(faint_before, 1e-6), 3),

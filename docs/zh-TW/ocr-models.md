@@ -21,7 +21,7 @@
 | `markdown`、`json` | 雙讀的行＋版面與表格 | 單讀的行＋版面與表格 | 完整版讀整頁 |
 | `kv` | 完整版讀整頁 | 回 400 | 完整版讀整頁 |
 
-`apple-vision` 只做 `text`。
+`apple-vision` 預設做 `text`；macOS 26+ 且已編譯 `vision-docs-native` 時，`markdown` 與 `json` 直接走原生 `RecognizeDocumentsRequest` 輸出段落、清單、表格與條碼。
 
 `sikadeer-ocr` 照[官方教學](https://github.com/OpenFormosa/sikadeer-ocr/blob/main/docs/tutorials/02-read.md)選（查證於 2026-12）：照片、筆記、單據用 `text`，印刷文件與書頁用 `markdown`。一行字的高度最好有 30 像素以上，長邊會縮到 1280 像素，所以整頁小字先裁出要讀的區域。`/v1/ocr` 不給 `task` 時是 `markdown`，讀單據要自己寫 `text`。
 
@@ -86,6 +86,6 @@
 | 格線極淡又斷續的表格切不出格子，改由表格模型推測，格子可能錯位；文字與核對不受影響 | 提高掃描濃度；重要欄位人工覆核 |
 | 勾選框有沒有打勾不判讀；沒有框線的表格由模型推測欄位 | 重要欄位人工覆核 |
 | Apple Vision 可能輸出簡體字，各模型都可能輸出異體字 | 繁中文件用 `pp-ocr` 或 `hybrid-ocr`（依 [`OCR_LANGUAGES`](configuration.md) 不輸出簡體字）；比對前做字形正規化 |
-| 不支援注音與 HEIC | HEIC 先轉檔：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 不支援注音（HEIC 已透過 macOS 原生 ImageIO 支援直讀） | 無 |
 
 沒有覆核標記不代表讀對。寫進正式紀錄前，要有自己的校驗規則或人工覆核。

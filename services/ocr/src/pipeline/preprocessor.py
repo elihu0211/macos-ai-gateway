@@ -32,6 +32,7 @@ class PreparedPage:
     image: np.ndarray  # RGB uint8
     to_original: np.ndarray  # 3x3, prepared -> original
     angle: float  # degrees of skew that were removed
+    applied: tuple[str, ...] = ()  # preprocessing stages that modified the page
 
     def original_points(self, points: np.ndarray) -> np.ndarray:
         """(N, 2) points on the prepared page -> the same points on the original image."""
@@ -329,6 +330,17 @@ def unwarp_perspective(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return image, identity
 
 
+def is_blank_page(image: np.ndarray) -> bool:
+    """Fast (< 2 ms) blank-page detector for skipping empty scan backsides without touching text or dark pages."""
+    if min(image.shape[:2]) < 16:
+        small = image
+    else:
+        small = image[::4, ::4]
+    gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
+    p1, p99 = float(np.percentile(gray, 1)), float(np.percentile(gray, 99))
+    return p99 >= 180.0 and not stands_out(p99 - p1, noise(gray))
+
+
 def prepare(image: np.ndarray, options: Preprocess, turn: int = 0, enlarge: float = 1.0,
             angle: float | None = None) -> PreparedPage:
     """RGB uint8 page -> prepared page. turn: quarter turns (in degrees) that make it upright. enlarge: how many
@@ -350,32 +362,48 @@ def prepare(image: np.ndarray, options: Preprocess, turn: int = 0, enlarge: floa
         image = _scale(image, factor)
         matrix = np.diag([image.shape[1] / width, image.shape[0] / height, 1.0]) @ matrix
 
+    applied: list[str] = []
+
     if options.border_trim == "auto":
-        image, shift = trim_borders(image)
-        matrix = shift @ matrix
+        trimmed, shift = trim_borders(image)
+        if trimmed is not image:
+            image = trimmed
+            matrix = shift @ matrix
+            applied.append("border_trim")
     elif options.border_trim != "none":
         raise ValueError(f"unknown border_trim method {options.border_trim}")
 
     if options.perspective == "auto":
-        image, homography = unwarp_perspective(image)
-        matrix = homography @ matrix
+        warped, homography = unwarp_perspective(image)
+        if warped is not image:
+            image = warped
+            matrix = homography @ matrix
+            applied.append("perspective")
     elif options.perspective != "none":
         raise ValueError(f"unknown perspective method {options.perspective}")
 
     if options.illumination in ("auto", "force"):
-        image = normalize_illumination(image, force=(options.illumination == "force"))
+        lit = normalize_illumination(image, force=(options.illumination == "force"))
+        if lit is not image:
+            image = lit
+            applied.append("illumination")
     elif options.illumination != "none":
         raise ValueError(f"unknown illumination method {options.illumination}")
 
     if options.contrast_boost in ("auto", "force"):
-        image = boost_contrast(image, force=(options.contrast_boost == "force"))
+        boosted = boost_contrast(image, force=(options.contrast_boost == "force"))
+        if boosted is not image:
+            image = boosted
+            applied.append("contrast_boost")
     elif options.contrast_boost != "none":
         raise ValueError(f"unknown contrast_boost method {options.contrast_boost}")
 
     if options.denoise == "median":
         image = cv2.medianBlur(image, 3)
+        applied.append("denoise")
     elif options.denoise == "nlmeans":
         image = cv2.fastNlMeansDenoisingColored(image, None, 5, 5, 7, 21)
+        applied.append("denoise")
     elif options.denoise != "none":
         raise ValueError(f"unknown denoise method {options.denoise}")
 
@@ -390,6 +418,7 @@ def prepare(image: np.ndarray, options: Preprocess, turn: int = 0, enlarge: floa
         rotation[1, 2] += (size[1] - height) / 2
         image = cv2.warpAffine(image, rotation, size, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         matrix = np.vstack([rotation, [0, 0, 1]]) @ matrix
+        applied.append("deskew")
     else:
         angle = 0.0
 
@@ -398,7 +427,8 @@ def prepare(image: np.ndarray, options: Preprocess, turn: int = 0, enlarge: floa
         block = max(15, (min(gray.shape) // 30) | 1)
         binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block, 15)
         image = cv2.cvtColor(binary, cv2.COLOR_GRAY2RGB)
+        applied.append("binarize")
     elif options.binarize != "none":
         raise ValueError(f"unknown binarize method {options.binarize}")
 
-    return PreparedPage(image=image, to_original=np.linalg.inv(matrix), angle=angle)
+    return PreparedPage(image=image, to_original=np.linalg.inv(matrix), angle=angle, applied=tuple(applied))

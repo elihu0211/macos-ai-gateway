@@ -59,6 +59,12 @@ class BaselineTests(unittest.TestCase):
         self.assertLess(metrics["preprocess_shadow_std_ratio"], 0.5)
         self.assertEqual(metrics["preprocess_border_pixels_removed"], 96.0)
         self.assertGreater(metrics["preprocess_clahe_contrast_gain"], 1.0)
+        self.assertEqual(metrics["preprocess_blank_hit"], 1.0)
+        self.assertEqual(metrics["preprocess_checkbox_count"], 2.0)
+
+    def test_cer_metric(self):
+        self.assertEqual(regression.cer("台灣繁體中文", "台灣繁體中文"), 0.0)
+        self.assertAlmostEqual(regression.cer("台灣繁體中文", "台灣簡體中文"), 1 / 6, places=4)
 
 
 if __name__ == "__main__":

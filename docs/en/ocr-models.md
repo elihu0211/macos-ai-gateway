@@ -21,7 +21,7 @@ If a document already has a text layer, extract the text instead of running OCR.
 | `markdown`, `json` | Dual-read lines plus layout and tables | One reader's lines plus layout and tables | The full model reads the page |
 | `kv` | The full model reads the page | 400 | The full model reads the page |
 
-`apple-vision` does `text` only.
+`apple-vision` defaults to `text`; on macOS 26+ with `vision-docs-native` compiled, `markdown` and `json` route directly to native `RecognizeDocumentsRequest` for paragraphs, lists, tables, and barcodes.
 
 For `sikadeer-ocr` follow its [publisher's tutorial](https://github.com/OpenFormosa/sikadeer-ocr/blob/main/docs/tutorials/02-read.md) (in Chinese, checked 2026-12): `text` for photos, notes and receipts, `markdown` for printed documents and book pages. A line of text should be at least 30 pixels high, and the long side is reduced to 1280 pixels, so crop a page of small print to the part you need. `/v1/ocr` without `task` means `markdown`: ask for `text` when reading receipts.
 
@@ -86,6 +86,6 @@ If nothing may be generated, set `full.escalate: false` in `services/ocr/config/
 | A table with very faint, broken ruling lines cannot be cut along them; the table model estimates the cells and may misplace some. The text and the checks do not depend on it | Scan darker; review important fields |
 | Whether a checkbox is ticked is not read; in tables without ruling lines the cells are a model's estimate | Review important fields |
 | Apple Vision can write Simplified forms, and any model can write variant forms | For Traditional Chinese use `pp-ocr` or `hybrid-ocr` (no Simplified forms, see [`OCR_LANGUAGES`](configuration.md)); normalise before comparing |
-| No Zhuyin, no HEIC | Convert HEIC first: `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| No Zhuyin (HEIC is now decoded natively on macOS via ImageIO) | None |
 
 No review mark does not mean the text is right. Before it enters a record of consequence, apply your own validation or a human check.
