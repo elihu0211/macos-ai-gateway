@@ -325,7 +325,7 @@ class TheJob(unittest.TestCase):
             with self.assertRaises(Rejected) as caught:
                 jobs.run(self.job(url=data_uri(fmt=fmt)))
             self.assertEqual(caught.exception.status, 400)
-            self.assertIn("PNG, JPEG, TIFF, WebP or BMP", caught.exception.message)
+            self.assertIn("PNG, JPEG, TIFF, WebP, BMP or HEIC", caught.exception.message)
         self.assertEqual(self.ocr.asked, [])
 
     def test_pages_that_are_not_inline_images_are_refused_before_anything_is_read(self):
