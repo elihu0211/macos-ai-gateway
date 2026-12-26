@@ -149,6 +149,8 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 Under **Virtual Keys**, create one key per caller with its models, budget, rate limit and expiry. A key without limits gets [the defaults](configuration.md#gateway-and-access): 16 requests at a time, 600 a minute. Then [switch to a personal admin account](operations.md#switch-to-a-personal-admin-account).
 
+For your own administrator account and keys per tenant, see [Administrator accounts and tenants](tenants.md).
+
 ## 9. Try the four kinds of call
 
 Make one more key for this test. It can use every model and the [documents API](documents-api.md). An alias can be used once, so delete the old key in the Admin UI before running this again:
