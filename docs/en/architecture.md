@@ -261,7 +261,7 @@ LiteLLM's own `/v1/ocr` works only with providers such as Mistral, while Chat Co
 | Telling them apart by `order` | No | A failed call is sent a second time |
 | Forwarding `/v1/ocr` straight to the service (pass-through) | No | The service would have to check keys itself, and the rate limits and usage of the model would not apply |
 
-Tested with LiteLLM 1.113.7 (2026-12); the install job of CI checks it again on an upgrade.
+Tested with LiteLLM 1.114.3 (2026-12); the install job of CI checks it again on an upgrade.
 
 ### Processes, not threads
 
@@ -425,7 +425,7 @@ launchd only starts a program again when it has ended, and wireproxy keeps runni
 
 | Problem | Cause | What this repository does |
 | :--- | :--- | :--- |
-| `/ui` returns 404 | The LiteLLM 1.114.x PyPI wheels ship without the Admin UI ([BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358), checked 2026-12) | Pin 1.113.7; `setup.sh` checks that the UI files exist |
+| `/ui` returns 404 | The LiteLLM 1.114.0–1.114.2 PyPI wheels ship without the Admin UI ([BerriAI/litellm#59341](https://github.com/BerriAI/litellm/issues/59341), checked 2026-12) | Use 1.114.3 or later; `setup.sh` checks that the UI files are there |
 | Cannot connect to the database after a pip install | Prisma is not part of the `proxy` extra | Install `extra-proxy` too and run `prisma generate` |
 | Reporting views are not created | LiteLLM matches an English error message, but a localized PostgreSQL replies in its own language | Set `lc_messages = 'C'` on the `litellm` database only |
 
