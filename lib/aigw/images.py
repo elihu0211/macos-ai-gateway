@@ -5,6 +5,10 @@
 FORMATS = ("PNG", "JPEG", "TIFF", "WEBP", "BMP")
 HEIC_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1")
 NAMES = "PNG, JPEG, TIFF, WebP, BMP or HEIC"
+PILLOW_NAMES = "PNG, JPEG, TIFF, WebP or BMP"
+DOCUMENT_TYPES = frozenset({
+    "application/pdf", "image/png", "image/jpeg", "image/tiff", "image/webp", "image/bmp",
+})
 
 
 def media_type(head: bytes) -> str | None:

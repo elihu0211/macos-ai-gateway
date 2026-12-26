@@ -1,4 +1,4 @@
-# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-24)
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-26)
 # Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: How a request flows
 subtitle: (runs natively on Mac Studio M5 Max 48 GB)
@@ -24,8 +24,9 @@ bands:
     name: Services
     note: loopback only
     rows:
-      - - {id: ocr, at: [7, 27], strong: true, text: [OCR service, bounded queues · 429 when full]}
-        - {id: next, at: [37, 12], callout: true, accent: 1, text: [Your next service, one more folder]}
+      - - {id: redact, at: [1, 14], text: [De-identification :8002, find personal data and paint it out]}
+        - {id: ocr, at: [16, 18], strong: true, text: [OCR service :8001, bounded queues · 429 when full]}
+        - {id: mlx, at: [35, 13], text: [MLX OCR :8004, "paddleocr-vl, uzhi-ocr"]}
   - color: yellow
     name: Preparation
     note: OpenCV
@@ -51,7 +52,11 @@ edges:
   - {from: entry, to: gateway}
   - {from: admin, to: gateway, label: /ui}
   - {from: gateway, to: db, arrow: both}
+  - {from: gateway, to: redact, label: "127.0.0.1:8002"}
   - {from: gateway, to: ocr, weight: thick, label: "127.0.0.1:8001"}
+  - {from: gateway, to: mlx, label: "127.0.0.1:8004"}
+  - {from: redact.right, to: ocr.left, style: dashed}
+  - {from: ocr.right, to: mlx.left, style: dashed}
   - {from: ocr.bottom, to: vision.top}
   - {from: ocr.bottom, to: turn.top}
   - {from: turn.right, to: split.left}

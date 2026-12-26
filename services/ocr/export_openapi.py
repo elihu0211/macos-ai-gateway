@@ -94,7 +94,7 @@ def ocr_spec(worker) -> dict:
         "OcrRequest": thing({"model": model, "document": {"$ref": "#/components/schemas/Source"}, **shared},
                             "model", "document"),
         "OcrUpload": thing({"model": model, "file": {"type": "string", "format": "binary",
-                                                     "description": "PDF, PNG, JPEG, TIFF, WebP or BMP"}, **shared},
+                                                     "description": "PDF, PNG, JPEG, TIFF, WebP, BMP, or a single HEIC image"}, **shared},
                            "model", "file"),
         "DocumentV1": {name: value for name, value in result.items() if name != "$schema"},
         "OcrAnswer": {"allOf": [{"$ref": "#/components/schemas/DocumentV1"}, thing({

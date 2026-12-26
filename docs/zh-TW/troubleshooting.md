@@ -44,7 +44,7 @@
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | 給了網址 | 改傳 base64 data URI |
-| 400 `cannot decode image` | 檔案損壞；或格式不在該路徑接受的清單裡。OCR 服務的 Chat Completions 與單張影像 `/v1/ocr` 接受 PNG、JPEG、TIFF、WebP、BMP、HEIC。去識別化、MLX OCR 與文件 API 的頁面渲染只接受前五種；HEIC 走這三條路徑會失敗，錯誤文字仍可能寫 `or HEIC` | HEIC 走這三條路徑時：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | 檔案損壞；或格式不在該路徑接受的清單裡。OCR 服務的 Chat Completions 與單張影像 `/v1/ocr` 接受 PNG、JPEG、TIFF、WebP、BMP、HEIC。去識別化與 MLX OCR 只接受前五種，錯誤文字寫 `PNG, JPEG, TIFF, WebP or BMP` | HEIC 走去識別化或 MLX OCR 時：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | 金鑰錯或過期 | 在管理介面查虛擬金鑰 |
 | 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱是 `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr`、`auto-ocr`、`paddleocr-vl`、`uzhi-ocr`、`redact` |
 | 400 `Invalid model name passed in` | `model` 拼錯，而金鑰沒有限定模型（含 master key） | 修正名稱 |
@@ -52,7 +52,7 @@
 | `/v1/ocr` 讀到的是下一頁 | 經閘道的 `pages` 從 0 起算 | 頁碼減 1；[文件 API](documents-api.md) 才從 1 起算 |
 | 400 `invalid provider: openai` | 用 `redact` 呼叫 `/v1/ocr` | 去識別化用 [Chat Completions](redact-api.md) |
 | 413 `… pages; this endpoint reads up to …` | 超過 `/v1/ocr` 一次的頁數 | 用 `pages` 分批，或改用文件 API |
-| 415 `not a PDF, PNG, …` | `/v1/ocr` 收到其他格式或損壞的檔案 | 轉成支援的格式 |
+| 415 `not a PDF, PNG, …` | `/v1/ocr` 或文件 API 收到其他格式或損壞的檔案；文件 API 的 HEIC 也回這個 | 轉成支援的格式 |
 | 413 `request body larger than 32 MB` 或 `image larger than 50 megapixels` | 超過上限 | 縮小或切分影像 |
 | 429 `request bodies already take …` | 處理中的請求內文加起來到了 `OCR_BODY_BUDGET_MB` 或 `REDACT_BODY_BUDGET_MB` | 退避重送、縮小影像或降併發；記憶體有餘就調高設定 |
 | 429 `Rate limit exceeded for api_key …` | 金鑰到了同時請求數或每分鐘請求數的上限，訊息會寫是哪一個 | 呼叫端降併發，或在管理介面調高那把金鑰的上限；新金鑰的預設值是[設定](configuration.md#閘道與存取) |

@@ -247,7 +247,7 @@ components:
         file:
           type: string
           format: binary
-          description: PDF, PNG, JPEG, TIFF, WebP or BMP
+          description: PDF, PNG, JPEG, TIFF, WebP, BMP, or a single HEIC image
         pages:
           anyOf:
           - type: string

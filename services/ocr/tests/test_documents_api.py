@@ -299,6 +299,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
     async def test_refused_uploads_leave_nothing_behind(self):
         cases: list[tuple[int, dict[str, Any]]] = [
             (415, {"file": b"just text"}),
+            (415, {"file": b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00"}),
             (400, {"file": b""}),
             (413, {"file": PNG + b"0" * 20_000}),
             (400, {"model": "pp-ocr", "task": "kv"}),

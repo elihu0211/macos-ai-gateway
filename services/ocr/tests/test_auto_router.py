@@ -90,6 +90,13 @@ class AutoRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["routed_to"], "pp-ocr")
         self.assertEqual(result["route_reason"], "fallback:vertical_layout")
 
+    def test_auto_ocr_is_unavailable_only_when_ppocr_weights_are_missing(self) -> None:
+        with mock.patch.object(jobs, "present", side_effect=lambda name: name == "ppocr"):
+            self.assertIsNone(worker.unavailable("auto-ocr", "text"))
+        with mock.patch.object(jobs, "present", return_value=False):
+            self.assertEqual(worker.unavailable("auto-ocr", "text"),
+                             "model files missing for auto-ocr; see scripts/setup.sh")
+
     async def test_clean_horizontal_stays_on_fast_path(self) -> None:
         clean = _clean_page()
         fast_result: dict[str, Any] = {
