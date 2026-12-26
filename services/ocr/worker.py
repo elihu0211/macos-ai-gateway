@@ -169,14 +169,21 @@ async def run_fast(function, url, request):
         return await submit("fast", function, url, request)
 
 
-def _call_mlx_vlm(source, request: Request, task: str = "text") -> str | None:
+def _is_heic_data_uri(source: object) -> bool:
+    if not isinstance(source, str) or not source.startswith("data:"):
+        return False
+    head = source.split(",", 1)[0].lower()
+    return head.startswith("data:image/heic") or head.startswith("data:image/heif")
+
+
+def _call_mlx_vlm(source, request: Request | None, task: str = "text", *, preloaded_image=None) -> str | None:
     """Call local MLX PaddleOCR-VL endpoint for escalated pages; return None on failure."""
     base = os.environ.get("MLX_OCR_API_BASE", "http://127.0.0.1:8004/v1").rstrip("/")
     url = f"{base}/chat/completions"
-    if isinstance(source, str) and source.startswith("data:"):
+    if isinstance(source, str) and source.startswith("data:") and not _is_heic_data_uri(source):
         data_uri = source
     else:
-        img = jobs.load(source)
+        img = preloaded_image if preloaded_image is not None else jobs.load(source)
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
@@ -188,9 +195,10 @@ def _call_mlx_vlm(source, request: Request, task: str = "text") -> str | None:
         }
     ).encode("utf-8")
     headers = {"Content-Type": "application/json"}
-    for name in ("x-project-id", "x-tenant-id", "x-priority"):
-        if value := request.headers.get(name):
-            headers[name] = value
+    if request is not None:
+        for name in ("x-project-id", "x-tenant-id", "x-priority"):
+            if value := request.headers.get(name):
+                headers[name] = value
     req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
@@ -201,19 +209,31 @@ def _call_mlx_vlm(source, request: Request, task: str = "text") -> str | None:
         return None
 
 
-async def run_auto_ocr(source, options: ReadOptions, request: Request, task: str = "text") -> tuple[tuple[int, int], dict]:
-    """Two-stage smart router: pre-pass direct escalation, then fast PP-OCR + post-pass escalation."""
+async def _route_auto_ocr(
+    source,
+    run_pp_ocr,
+    request: Request | None,
+    task: str = "text",
+) -> tuple[tuple[int, int], dict]:
+    """Single two-stage smart router shared by sync endpoints and /v1/documents."""
     img = await asyncio.to_thread(jobs.load, source)
-    pixels = np.asarray(img)
+    raw_pixels = np.asarray(img)
+    if config.preprocess.full_range:
+        from pipeline.preprocess.stages.lighting import full_range
+
+        pixels = await asyncio.to_thread(full_range, raw_pixels)
+    else:
+        pixels = raw_pixels
+    vlm_failed = False
     pre_esc, pre_reason = await asyncio.to_thread(should_escalate_to_vlm, pixels)
     if pre_esc:
-        vlm_text = await asyncio.to_thread(_call_mlx_vlm, source, request, task)
+        vlm_text = await asyncio.to_thread(_call_mlx_vlm, source, request, task, preloaded_image=img)
         if vlm_text is not None:
             _route_stats["escalated"] += 1
             return img.size, {"text": vlm_text, "lines": [], "routed_to": "paddleocr-vl", "route_reason": pre_reason}
+        vlm_failed = True
 
-    require("ppocr")
-    (width, height), result = await run_fast(jobs.pp_ocr, jobs.Read(source, options), request)
+    (width, height), result = await run_pp_ocr()
     post_esc, post_reason = await asyncio.to_thread(
         should_escalate_to_vlm,
         pixels,
@@ -221,13 +241,14 @@ async def run_auto_ocr(source, options: ReadOptions, request: Request, task: str
         lines=result.get("lines"),
     )
     if post_esc:
-        vlm_text = await asyncio.to_thread(_call_mlx_vlm, source, request, task)
-        if vlm_text is not None:
-            _route_stats["escalated"] += 1
-            result["text"] = vlm_text
-            result["routed_to"] = "paddleocr-vl"
-            result["route_reason"] = post_reason
-            return (width, height), result
+        if not vlm_failed:
+            vlm_text = await asyncio.to_thread(_call_mlx_vlm, source, request, task, preloaded_image=img)
+            if vlm_text is not None:
+                _route_stats["escalated"] += 1
+                result["text"] = vlm_text
+                result["routed_to"] = "paddleocr-vl"
+                result["route_reason"] = post_reason
+                return (width, height), result
         _route_stats["fallback"] += 1
         result["routed_to"] = "pp-ocr"
         result["route_reason"] = f"fallback:{post_reason}"
@@ -236,6 +257,15 @@ async def run_auto_ocr(source, options: ReadOptions, request: Request, task: str
     result["routed_to"] = "pp-ocr"
     result["route_reason"] = "fast_ok"
     return (width, height), result
+
+
+async def run_auto_ocr(source, options: ReadOptions, request: Request, task: str = "text") -> tuple[tuple[int, int], dict]:
+    """Two-stage smart router for sync /v1/chat/completions and /v1/ocr."""
+    async def _fast():
+        require("ppocr")
+        return await run_fast(jobs.pp_ocr, jobs.Read(source, options), request)
+
+    return await _route_auto_ocr(source, _fast, request, task)
 
 
 def _kv_bare(text: str) -> str:
@@ -422,7 +452,14 @@ class PoolReader:
             else:
                 size, result = await self.run("full", jobs.read_page, (source, job["task"]), tenant=tenant)
         elif job["lane"] == "fast":
-            if job["model"] == "pp-ocr" and job["task"] != "text":
+            if job["model"] == "auto-ocr" and job["task"] == "text":
+                size, result = await _route_auto_ocr(
+                    source,
+                    lambda: self.run("fast", jobs.pp_ocr, source, tenant=tenant),
+                    None,
+                    "text",
+                )
+            elif job["model"] == "pp-ocr" and job["task"] != "text":
                 size, result = await self.run(
                     "fast", jobs.pp_ocr_described, (source, ReadOptions(), job["task"], ()), tenant=tenant
                 )

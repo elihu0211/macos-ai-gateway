@@ -6,7 +6,7 @@ import numpy as np
 
 from config import Preprocess
 from pipeline.preprocess.context import PageContext
-from pipeline.preprocess.native import apply_illumination_native
+from pipeline.preprocess.native import apply_illumination_into, apply_illumination_native
 from pipeline.preprocess.registry import register
 from pipeline.preprocess.stages.geometry import _scale
 from pipeline.quality import ENDS, noise, stands_out
@@ -32,7 +32,12 @@ def full_range(image: np.ndarray) -> np.ndarray:
     return cv2.LUT(image, table)
 
 
-def normalize_illumination(image: np.ndarray, *, force: bool = False) -> np.ndarray:
+def normalize_illumination(
+    image: np.ndarray,
+    *,
+    force: bool = False,
+    scratch: np.ndarray | None = None,
+) -> np.ndarray:
     """Flatten uneven lighting, mobile camera shadows, or spine shading with pure OpenCV."""
     height, width = image.shape[:2]
     if min(height, width) < 64:
@@ -48,6 +53,10 @@ def normalize_illumination(image: np.ndarray, *, force: bool = False) -> np.ndar
     if not force and (bg_median < 80.0 or bg_range < 35.0 or bg_std < 12.0):
         return image
     target = float(np.clip(np.percentile(bg_small, 95), 220.0, 250.0))
+    if scratch is not None and scratch.nbytes >= image.nbytes and image.dtype == np.uint8:
+        out_view = scratch[: image.nbytes].reshape(image.shape)
+        if apply_illumination_into(image, bg_small, target, out_view):
+            return out_view
     native_out = apply_illumination_native(image, bg_small, target)
     if native_out is not None:
         return native_out
@@ -94,7 +103,11 @@ class IlluminationStage:
             return ctx
         if options.illumination not in ("auto", "force"):
             raise ValueError(f"unknown illumination method {options.illumination}")
-        lit = normalize_illumination(ctx.image, force=(options.illumination == "force"))
+        lit = normalize_illumination(
+            ctx.image,
+            force=(options.illumination == "force"),
+            scratch=ctx.scratch,
+        )
         if lit is ctx.image:
             return ctx
         return ctx.updated(lit, stage=self.name)

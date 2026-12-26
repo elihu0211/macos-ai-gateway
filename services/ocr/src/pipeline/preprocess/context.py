@@ -1,7 +1,7 @@
 """Data contracts shared across all pluggable preprocessing stages."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -14,6 +14,7 @@ class PreparedPage:
     angle: float  # degrees of skew that were removed
     applied: tuple[str, ...] = ()  # stage names that modified the page
     timings_ms: tuple[tuple[str, float], ...] = ()  # (stage_name, elapsed_ms)
+    base: PageContext | None = field(default=None, repr=False, compare=False)  # pre-scale/deskew context for pass 2
 
     def original_points(self, points: np.ndarray) -> np.ndarray:
         """(N, 2) points on the prepared page -> the same points on the original image."""
@@ -32,6 +33,7 @@ class PageContext:
     applied: tuple[str, ...] = ()
     timings_ms: tuple[tuple[str, float], ...] = ()
     requested_angle: float | None = None
+    scratch: np.ndarray | None = field(default=None, repr=False, compare=False)
 
     def updated(
         self,
@@ -51,6 +53,7 @@ class PageContext:
             applied=(*self.applied, stage),
             timings_ms=self.timings_ms,
             requested_angle=self.requested_angle,
+            scratch=self.scratch,
         )
 
     def with_timing(self, stage: str, ms: float) -> PageContext:
@@ -62,4 +65,5 @@ class PageContext:
             applied=self.applied,
             timings_ms=(*self.timings_ms, (stage, round(ms, 3))),
             requested_angle=self.requested_angle,
+            scratch=self.scratch,
         )

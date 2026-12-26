@@ -22,13 +22,13 @@ cpu:
 
 # PP-OCRv6 (the detector and reader A) and SikaDeer-Flash (reader B, PyTorch MPS BF16) can run on the GPU of Apple
 # silicon: PP-OCRv6 through ONNX Runtime's CoreML provider and Flash by reusing encoder.*/ctc.* from
-# models/sikadeer-flash-ocr/model.safetensors (or models/sikadeer-ocr/model.safetensors). Off by default. A CoreML
-# session is built for each width below, for rec_batch lines, and for each page size; lines and pages are padded up to
-# one of them, and what fits none stays on the CPU. One inference process holds the GPU models, and every fast and
-# dual process sends it what it has prepared. Core ML keeps GPU buffers for every shape, so keep the lists short and
-# measure with `footprint` after a change (the resident size leaves GPU memory out). The first start with it on
-# compiles the shapes; the result is in cache_dir. OCR_COREML=true turns it on without editing this file.
-# On a 48 GB Mac Studio M5 Max, turning OCR_COREML=true in settings.env fits comfortably alongside the full model.
+# models/sikadeer-flash-ocr/model.safetensors (or models/sikadeer-ocr/model.safetensors). On by default (set
+# OCR_COREML=false to force CPU). A CoreML session is built for each width below, for rec_batch lines, and for each page
+# size; lines and pages are padded up to one of them, and what fits none stays on the CPU. One inference process holds
+# the GPU models, and every fast and dual process sends it what it has prepared. Core ML keeps GPU buffers for every
+# shape, so keep the lists short and measure with `footprint` after a change (the resident size leaves GPU memory out).
+# The first start with it on compiles the shapes; the result is in cache_dir.
+# On a 48 GB Mac Studio M5 Max, CoreML + Flash MPS fits comfortably alongside the full model.
 coreml:
   enabled: true
   cache_dir: var/coreml          # from the repository root; deleting it only costs the rebuild
@@ -60,7 +60,7 @@ preprocess:
   perspective: none      # none | auto: 4-corner document dewarp for angled phone photos (off by default for flat scans)
   border_trim: auto      # none | auto: crop thick dark scanner borders while keeping exact coordinate mapping
   contrast_boost: auto   # none | auto | force: gentle LAB CLAHE only on faint low-contrast pages (no-op on crisp scans)
-  preset: default        # default | scan_clean | mobile_photo | accounting_voucher
+  preset: default        # default | scan_clean | mobile_photo | accounting_voucher | hard_scan
   stages: null           # optional ordered list of stage names; overrides preset when set
 
 detector:

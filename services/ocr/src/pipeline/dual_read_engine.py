@@ -1,8 +1,8 @@
 """Stage 3 and the main line: prepare, detect, read every line twice in parallel, arbitrate, and send
 only the disputed lines to a third reader.
 
-One engine lives in each worker process. The two CTC readers run on the CPU. With `coreml` enabled (off by default)
-detection and reader A run on the GPU for its shapes, in the service's inference process.
+One engine lives in each worker process. The two CTC readers run on the CPU. With `coreml` enabled (on by default)
+detection, reader A and reader B (MPS BF16) run on the GPU for its shapes, in the service's inference process.
 """
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ from pipeline.detector import TextDetector, crop_line, is_blank, is_vertical, re
 from pipeline.direction import set_right
 from pipeline.layout import page_order
 from pipeline.orientation import Orientation
-from pipeline.preprocess import PreparedPage, prepare
-from pipeline.preprocess.stages.geometry import closer, line_height, straighter
+from pipeline.preprocess import PageContext, PreparedPage, prepare
+from pipeline.preprocess.stages.geometry import closer, line_height, quarter_turn, straighter
 from pipeline.regions import Regions
 from pipeline.reread import reread
 from recognizers.base import LineRead, ReadOptions
@@ -113,7 +113,44 @@ class DualReadEngine:
             found["orientation"] = self.orientation.version
         return found
 
-    def prepared(self, image: np.ndarray, turn: int) -> tuple[PreparedPage, Regions, Detect, list[np.ndarray]]:
+    @staticmethod
+    def _rotate_prepared(page: PreparedPage, turn: int) -> PreparedPage:
+        """Rotate an already-prepared page by a quarter turn while preserving exact inverse mapping."""
+        if not turn:
+            return page
+        k = turn // 90
+        height, width = page.image.shape[:2]
+        q = quarter_turn(turn, width, height)
+        rotated = np.ascontiguousarray(np.rot90(page.image, k))
+        to_original = page.to_original @ np.linalg.inv(q)
+        base = page.base
+        if base is not None:
+            bh, bw = base.image.shape[:2]
+            qb = quarter_turn(turn, bw, bh)
+            base = PageContext(
+                image=np.ascontiguousarray(np.rot90(base.image, k)),
+                matrix=qb @ base.matrix,
+                angle=base.angle,
+                applied=base.applied,
+                timings_ms=(),
+                requested_angle=None,
+            )
+        return PreparedPage(
+            image=rotated,
+            to_original=to_original,
+            angle=page.angle,
+            applied=page.applied,
+            timings_ms=page.timings_ms,
+            base=base,
+        )
+
+    def prepared(
+        self,
+        image: np.ndarray,
+        turn: int,
+        *,
+        _page: PreparedPage | None = None,
+    ) -> tuple[PreparedPage, Regions, Detect, list[np.ndarray]]:
         """The page as it is read, the sheets and notes that lie on it, how lines are looked for on it, and the lines
         that were found.
 
@@ -121,7 +158,7 @@ class DualReadEngine:
         the detector saw them too small to be read well, it is to look closer, and a page it already saw in full is
         enlarged. Only such a page is looked at a second time."""
         options = self.config.preprocess
-        page = prepare(image, options, turn)
+        page = _page if _page is not None else prepare(image, options, turn)
         regions, detector = Regions.of(page.image), self.detector
         lines = regions.detect(page.image, detector)
         if options.enlarge_below or options.deskew:
@@ -129,7 +166,7 @@ class DualReadEngine:
             larger, look = closer(line_height(lines), seen, max(page.image.shape[:2]), options)
             angle = straighter(lines, page.angle, options)
             if larger > 1 or angle is not None:
-                page = prepare(image, options, turn, larger, angle)
+                page = prepare(image, options, turn, larger, angle, _base=page.base)
                 regions = Regions.of(page.image)
             if look is not None:
                 detector = partial(self.detector, look=look)
@@ -140,8 +177,14 @@ class DualReadEngine:
     def segment(self, image: np.ndarray) -> Segmented:
         """RGB page -> straightened line crops; boxes with nothing written in them are dropped. The lines under a
         stamp are cut from the page without its ink, and a line that lies on its side is turned upright here."""
-        turn = self.orientation.page_turn(image) if self.orientation else 0
-        page, regions, detect, lines = self.prepared(image, turn)
+        if self.orientation:
+            base_page = prepare(image, self.config.preprocess, 0)
+            turn = self.orientation.page_turn(base_page.image)
+            oriented_page = self._rotate_prepared(base_page, turn)
+            page, regions, detect, lines = self.prepared(image, turn, _page=oriented_page)
+        else:
+            turn = 0
+            page, regions, detect, lines = self.prepared(image, 0)
         lifted, *found = stamps.separate(page.image, lines, detect, roi=not regions)
         segmented = Segmented(page, turn, regions, (page.image, regions.lowest(page.image)), (lifted, regions.lowest(lifted)))
         for polygon, part in zip(*found):

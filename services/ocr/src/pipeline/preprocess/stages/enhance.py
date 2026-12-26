@@ -18,25 +18,29 @@ BLUR_LAP_THRESHOLD = 250.0
 BLUR_MIN_SPREAD = 40.0
 
 
-def _watermark_mask(image: np.ndarray) -> np.ndarray:
-    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-    sat = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)[:, :, 1]
-    return (gray >= WATERMARK_LOW_GRAY) & (gray <= WATERMARK_HIGH_GRAY) & (sat < WATERMARK_MAX_SAT)
-
-
 def suppress_watermark(image: np.ndarray, *, force: bool = False) -> np.ndarray:
-    """Lift light-gray low-saturation diagonal watermarks toward white while preserving dark ink and stamps."""
+    """Lift broad light-gray low-saturation watermarks toward estimated paper white while preserving
+    dark ink, anti-aliased stroke edges, and thin gray table rules."""
     if min(image.shape[:2]) < 64:
         return image
-    mask = _watermark_mask(image)
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    sat = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)[:, :, 1]
+    raw_mask = (gray >= WATERMARK_LOW_GRAY) & (gray <= WATERMARK_HIGH_GRAY) & (sat < WATERMARK_MAX_SAT)
     if not force:
-        gray = cv2.cvtColor(image[::2, ::2], cv2.COLOR_RGB2GRAY)
-        wm_ratio = float(mask[::2, ::2].mean())
-        ink_ratio = float((gray < DARK_INK_GRAY).mean())
+        wm_ratio = float(raw_mask[::2, ::2].mean())
+        ink_ratio = float((gray[::2, ::2] < DARK_INK_GRAY).mean())
         if wm_ratio < WATERMARK_MIN_RATIO or ink_ratio < DARK_INK_MIN_RATIO:
             return image
+    # Preserve 1px anti-aliased halos around dark ink and thin 1-2px table rules/borders.
+    kernel = np.ones((3, 3), np.uint8)
+    near_ink = cv2.dilate((gray < DARK_INK_GRAY).astype(np.uint8), kernel) > 0
+    broad_wm = cv2.morphologyEx(raw_mask.astype(np.uint8), cv2.MORPH_OPEN, kernel) > 0
+    mask = broad_wm & ~near_ink
+    if not mask.any():
+        return image
+    paper = int(np.clip(round(float(np.percentile(gray[::2, ::2], 95))), 235, 255))
     out = image.copy()
-    out[mask] = 250
+    out[mask] = paper
     return out
 
 
