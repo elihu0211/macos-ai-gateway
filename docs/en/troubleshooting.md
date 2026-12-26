@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/troubleshooting.md)
 
-Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.log`, `gateway.log`, `proxy.log`, `backup.log`.
+Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.log`, `redact.log`, `mlx-ocr.log`, `gateway.log`, `backup.log`.
 
 ## Install and start
 
@@ -44,9 +44,9 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | A URL was sent | Send a base64 data URI |
-| 400 `cannot decode image` | Not PNG, JPEG, TIFF, WebP or BMP (HEIC, for example), or a broken file | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | A broken file, or a format that path does not take. Chat Completions and a single-image `/v1/ocr` on the OCR service take PNG, JPEG, TIFF, WebP, BMP and HEIC. De-identification, MLX OCR and page rendering of the Documents API take the first five; HEIC fails on those three paths, and the error text may still say `or HEIC` | For HEIC on those three paths: `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
-| 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
+| 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr`, `auto-ocr`, `paddleocr-vl`, `uzhi-ocr`, `redact` |
 | 400 `Invalid model name passed in` | Misspelled `model` with a key that is not limited to certain models, the master key included | Fix the name |
 | `task`, `dpi` or `char_boxes` of `/v1/ocr` has no effect and gives no error | It is at the top level of the request, where the gateway drops it | Put it inside [`extra_body`](api.md#what-to-send) |
 | `/v1/ocr` read the page after the one you wanted | `pages` counts from 0 through the gateway | Subtract 1; only the [Documents API](documents-api.md) counts from 1 |
@@ -59,7 +59,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | A failed request has no error text on the **Logs** page | It is not stored in the database, on purpose | Search `gateway.log` for the time of the request |
 | 429 `queue full` | More load than it can handle | Back off and retry, or lower concurrency; if it persists see [Tune concurrency](operations.md#tune-concurrency) |
 | 503 `Worker at capacity` | The gateway holds `GATEWAY_MAX_REQUESTS` requests; a client that was still uploading may see a broken connection instead | Lower the callers' concurrency; if memory allows, raise [the setting](configuration.md#gateway-and-access) |
-| 503 `model files missing in …` | The folder in the message has no weights | Run `services/ocr/fetch.sh`, then restart |
+| 503 `model files missing in …` or `model weights missing at …` | The folder in the message has no weights | For the OCR service run `services/ocr/fetch.sh`; for MLX OCR run `services/mlx-ocr/fetch.sh`; then restart |
 | 503 `worker process exited and was restarted` | Usually out of memory | Retry; if it repeats lower `OCR_DUAL_WORKERS` and `OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | A job ran past `OCR_JOB_TIMEOUT` | Look for the page that caused it in your client; raise the timeout if it is legitimate |
 | 503 `worker process took too much memory and was restarted` | The page needed more than [one process may take](configuration.md#ocr-service); a small file can be made to unfold into gigabytes | Look for the page that caused it in your client. `worker process takes … MB` in the log has the amount: raise the limit if the page is legitimate, or if every page fails, because the models count too |

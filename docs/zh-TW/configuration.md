@@ -25,7 +25,7 @@
 | `GATEWAY_LOCAL_HOST` | `127.0.0.1`；`GATEWAY_HOST` 是單一位址時跟著它 | 這台 Mac 自己連閘道用的位址 |
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
 | `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
-| `GATEWAY_MAX_REQUESTS` | 64 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
+| `GATEWAY_MAX_REQUESTS` | 128 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
 | `KEY_MAX_PARALLEL_REQUESTS` | 16 | 新金鑰沒有自訂上限時，同時能有幾件請求，超過回 429。0 為不限。既有金鑰不變 |
 | `KEY_RPM_LIMIT` | 600 | 同上，每分鐘的請求數 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
@@ -95,13 +95,13 @@ OCR 服務與去識別化的每一份 PDF，都在[自己的沙箱行程](securi
 
 ### MLX OCR 服務
 
-Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl`）。
+Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl` 與 `uzhi-ocr`）。
 
 | 名稱 | 預設值 | 作用 |
 | :--- | :--- | :--- |
 | `MLX_OCR_PORT` | 8004 | 服務的本機埠 |
 | `MLX_OCR_QUEUE` | 16 | 可等待的請求數 |
-| `MLX_OCR_JOB_TIMEOUT` | 300 | 閘道等待單次推論的秒數 |
+| `MLX_OCR_JOB_TIMEOUT` | 300 | 卡住的推論幾秒後結束。閘道等待時間是這個值與 600 的較大者 |
 | `MLX_OCR_MAX_BODY_MB` | 32 | 單一請求內文上限 |
 | `MLX_OCR_BODY_BUDGET_MB` | 1024 | 服務同時握著的請求內文總量；0 為不限 |
 | `MLX_OCR_MAX_MEGAPIXELS` | 50 | 影像像素上限 |
@@ -117,7 +117,7 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl`�
 | :--- | :--- | :--- |
 | `DOCUMENTS_MAX_MB` | 50 | 單一檔案上限 |
 | `DOCUMENTS_MAX_PAGES` | 200 | 單一工作頁數上限 |
-| `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | 每個呼叫者未完成的工作數 |
+| `DOCUMENTS_MAX_ACTIVE_JOBS` | 20 | 每個呼叫者未完成的工作數 |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | 全部未完成的工作數 |
 | `DOCUMENTS_TTL_HOURS` | 24 | 完成後保存幾小時 |
 | `DOCUMENTS_RECORD_DAYS` | 1825 | [刪除紀錄](documents-api.md#刪除紀錄)保存幾天 |
@@ -154,6 +154,7 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl`�
 | `services/<name>/smoke.py <埠>` | 每個引擎實際推論一次 |
 | `services/redact/evaluate.py` | 量去識別化的[召回率](redact-spec.md#召回率)：`generate` 產生虛構個資的頁面，`score` 逐類計分 |
 | `services/ocr/fetch.sh` | 下載固定版本的 PP-OCRv6、方向、版面、表格、SikaDeer-Flash 與 SikaDeer-OCR 模型並核對雜湊，少一個就失敗；`setup.sh` 會呼叫 |
+| `services/mlx-ocr/fetch.sh` | 下載 PaddleOCR-VL 與 Uzhi-OCR 模型（未固定版本，也不核對雜湊）；`setup.sh` 會呼叫 |
 | `services/ocr/bench.py` | 壓測：`bench.py <模型> <影像>... -c 併發 -n 請求數` |
 | `services/ocr/client.py` | 呼叫範例：`client.py <模型> <影像或 PDF> [task]` |
 
@@ -166,7 +167,7 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl`�
 | 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
-| 8004 | MLX OCR 服務（`paddleocr-vl`） | 固定 `127.0.0.1` |
+| 8004 | MLX OCR 服務（`paddleocr-vl`、`uzhi-ocr`） | 固定 `127.0.0.1` |
 | 5432 | PostgreSQL | 依 PostgreSQL 設定 |
 | 每次啟動挑一個沒人用的 | WireGuard 通道的狀態，給 `scripts/wireguard_watch.py` 讀 | 固定 `127.0.0.1` |
 

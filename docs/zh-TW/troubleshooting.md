@@ -2,7 +2,7 @@
 
 [English](../en/troubleshooting.md) · **繁體中文**
 
-從看到的症狀找原因。日誌在 `~/Library/Logs/macos-ai-gateway/`：`ocr.log`、`gateway.log`、`proxy.log`、`backup.log`。
+從看到的症狀找原因。日誌在 `~/Library/Logs/macos-ai-gateway/`：`ocr.log`、`redact.log`、`mlx-ocr.log`、`gateway.log`、`backup.log`。
 
 ## 安裝與啟動
 
@@ -44,9 +44,9 @@
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | 給了網址 | 改傳 base64 data URI |
-| 400 `cannot decode image` | 不是 PNG、JPEG、TIFF、WebP、BMP（例如 HEIC），或檔案損壞 | `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | 檔案損壞；或格式不在該路徑接受的清單裡。OCR 服務的 Chat Completions 與單張影像 `/v1/ocr` 接受 PNG、JPEG、TIFF、WebP、BMP、HEIC。去識別化、MLX OCR 與文件 API 的頁面渲染只接受前五種；HEIC 走這三條路徑會失敗，錯誤文字仍可能寫 `or HEIC` | HEIC 走這三條路徑時：`sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | 金鑰錯或過期 | 在管理介面查虛擬金鑰 |
-| 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱只有 `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` |
+| 403 `not available for this API key` | 金鑰沒有該模型權限，或 `model` 拼錯 | 改金鑰的模型清單；名稱是 `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr`、`auto-ocr`、`paddleocr-vl`、`uzhi-ocr`、`redact` |
 | 400 `Invalid model name passed in` | `model` 拼錯，而金鑰沒有限定模型（含 master key） | 修正名稱 |
 | `/v1/ocr` 的 `task`、`dpi`、`char_boxes` 沒有作用，也沒有報錯 | 放在請求最外層，被閘道丟掉 | 放進 [`extra_body`](api.md#送什麼) |
 | `/v1/ocr` 讀到的是下一頁 | 經閘道的 `pages` 從 0 起算 | 頁碼減 1；[文件 API](documents-api.md) 才從 1 起算 |
@@ -59,7 +59,7 @@
 | 管理介面 **Logs** 頁看不到失敗請求的錯誤文字 | 刻意不存進資料庫 | 用請求的時間在 `gateway.log` 裡找 |
 | 429 `queue full` | 超過處理能力 | 呼叫端退避重送或降併發；長期不足見[調整併發](operations.md#調整併發) |
 | 503 `Worker at capacity` | 閘道手上已有 `GATEWAY_MAX_REQUESTS` 件請求；還在上傳的呼叫端看到的可能是斷線 | 呼叫端降併發；記憶體夠就調高[這個設定](configuration.md#閘道與存取) |
-| 503 `model files missing in …` | 訊息裡那個資料夾沒有權重 | 跑 `services/ocr/fetch.sh`，再重啟 |
+| 503 `model files missing in …` 或 `model weights missing at …` | 訊息裡那個資料夾沒有權重 | OCR 服務跑 `services/ocr/fetch.sh`，MLX OCR 跑 `services/mlx-ocr/fetch.sh`，再重啟 |
 | 503 `worker process exited and was restarted` | 多半是記憶體不足 | 重送；一再發生就降低 `OCR_DUAL_WORKERS`、`OCR_FAST_WORKERS` |
 | 503 `worker process timed out and was restarted` | 工作超過 `OCR_JOB_TIMEOUT` | 找出呼叫端是哪一頁造成；確屬正常就調高逾時 |
 | 503 `worker process took too much memory and was restarted` | 那一頁需要的記憶體超過[每個程序的上限](configuration.md#ocr-服務)；很小的檔案也能做成展開後有好幾 GB | 找出呼叫端是哪一頁造成。日誌的 `worker process takes … MB` 有用量：確屬正常就調高上限；每一頁都失敗也要調高，因為模型也算在內 |

@@ -16,7 +16,7 @@ For security teams, legal and audit staff, and architects. Each question gets it
 | [8. Recorded content](#8-does-litellm-record-files-or-results) | Mostly | Images and results reach neither the database nor the logs; error messages do |
 | [9. Network boundary](#9-how-is-inference-kept-apart-from-the-network) | Partly | The inference services listen on this machine only; the public entry has no rate limit; a WireGuard peer reaches the admin UI |
 | [10. Memory](#10-does-memory-run-out-when-many-people-upload-large-files) | Partly | Not with ordinary scans; it may when every limit is reached at once |
-| [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes | Small CTC models do the work, Vision is the fallback, a language model sees only the doubtful lines |
+| [11. Engine](#11-which-engine-for-scans-tables-and-traditional-chinese) | Yes | Small CTC models do the default work, Vision is the fallback, and the language model of `hybrid-ocr` sees only the doubtful lines. An escalated `auto-ocr` page and the MLX models generate the page |
 | [12. Hostile PDFs](#12-what-protects-against-a-hostile-pdf) | Yes | Scripts never run; a PDF is parsed in a sandboxed process, and too much time or memory costs one job |
 
 ## Transport
@@ -169,12 +169,14 @@ Masking logs is not a defence: the filter built into LiteLLM knows the pattern o
 | Handwriting, filled-in forms, mixed pages | `hybrid-ocr`: two readings check each other, and only doubtful lines go to the full model |
 | Tables with lines | Either of the two, with `markdown` or `json` |
 | No model downloaded, print only | `apple-vision`; it cannot read vertical text |
+| Mixed difficulty, and a rewritten page is acceptable | `auto-ocr`: `pp-ocr` first, then `paddleocr-vl` for a hard page |
+| A vision language model on purpose | `paddleocr-vl` or `uzhi-ocr`: they generate the page text |
 
 Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which model runs on the CPU or the GPU is in the [architecture](architecture.md).
 
 - The `text` of a page set in columns is read column by column; the [API reference](api.md#reading-order) says how that is told and where it fails. `markdown` and `json` follow the layout blocks, but pages in columns have not been measured.
 - The error rates come from generated pages and public documents. **No real scans have been measured.**
-- This project does not use a vision language model on MLX. The small ones are about as large as the full model used here, and no public scores for Traditional Chinese were found.
+- `paddleocr-vl` and `uzhi-ocr` are vision language models on MLX and generate the page text. This repository has no Traditional Chinese error rates for them.
 
 ### 12. What protects against a hostile PDF
 
@@ -184,14 +186,14 @@ Error rates by layout are in the [OCR evaluation](ocr-evaluation.md); which mode
 | :--- | :--- |
 | JavaScript and XFA forms | Never run: the PDFium in use is built without them |
 | Fetching outside addresses | Never: only what is in the request is read |
-| Image formats | PNG, JPEG, TIFF, WebP and BMP only |
+| Image formats | The Documents API, de-identification and MLX OCR take PNG, JPEG, TIFF, WebP and BMP. Chat Completions and a single-image `/v1/ocr` on the OCR service also decode HEIC with macOS ImageIO |
 | Number and size of pages | Checked before a page is rendered |
 | Sandbox | Each PDF has its own parser process in a macOS sandbox that denies everything by default: it reads system files, fonts, its own Python and that one upload, writes nothing, has no network, starts no program, reaches no other process and gets none of the environment of the service |
 | Time and memory | A page that takes more than 30 s, or a parser over 1.5 GB (looked at every 0.05 s), ends the parser and gives a 503; `PDF_TIMEOUT`, `PDF_MAX_MEMORY_MB` |
 | Bad pages in a row | After two pages in a row that break the parser or the worker, the rest of the document is not read |
 | Output of de-identification | The PDF is rebuilt from pixels, without scripts, attachments or text of the original |
 
-- **Images have no sandbox.** Pillow decodes PNG, JPEG and the rest in the worker process; the list of formats, the pixel limit and the memory limit of the worker are what holds there.
+- **Images have no sandbox.** Pillow decodes PNG, JPEG and the rest in the worker process; the list of formats, the pixel limit and the memory limit of the worker are what holds there. HEIC on the OCR service is decoded by macOS ImageIO in the worker process.
 - The sandbox is entered with `sandbox_init`. Apple calls it deprecated, and offers a program no other way to close itself in; where it fails, no PDF is parsed.
 - The cost: about 0.06 s more for each page of an OCR document (measured here in 2026-12: an A4 page at 200 dpi took 70 ms to render instead of 10).
 - A heavy file that stays within the limits still occupies a worker. Checking the structure does not catch every decompression bomb; limiting resources does. Only holders of a valid key can send files, so issue keys per person and set rate limits.

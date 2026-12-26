@@ -17,6 +17,10 @@ services/redact/run.sh
 ```
 
 ```bash
+services/mlx-ocr/run.sh
+```
+
+```bash
 gateway/run.sh
 ```
 
@@ -79,7 +83,7 @@ SIKADEER_FULL_MODEL_DIR=/tmp/sikadeer-tiny OCR_QUEUE_FULL=2 services/ocr/run.sh
 | 工作 | 內容 |
 | :--- | :--- |
 | `lint` | 每種觸發都跑：shellcheck、ruff（語法與 pyflakes）、actionlint |
-| `test` | PR 不跑，在 macOS 上：`scripts/test.sh`，三組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化 |
+| `test` | PR 不跑，在 macOS 上：`scripts/test.sh`，四組 `unittest`：排隊、仲裁、部署腳本；走 HTTP 的文件 API；去識別化；MLX OCR |
 | `install` | PR 不跑，在 macOS 上：在乾淨的 Mac 上照部署步驟安裝、裝成 launchd 服務、冒煙測試、讓 `update` 工作部署一個測試用的已簽署版本、用虛擬金鑰呼叫聊天與文件 API、備份、移除 |
 | `ci` | 該跑的工作都成功才成功：三項都要，PR 上則是只有 `lint`。`update.sh` 只認這一項，而且是看 `main` 上的提交，那裡三項都跑過 |
 
@@ -91,15 +95,16 @@ macOS runner 要等很久，每分鐘的費用又是 Linux 的好幾倍，所以
 scripts/test.sh
 ```
 
-它用鎖定的相依跑那三組測試，接著對整個 repo 的 Python 做型別檢查（`scripts/typecheck.sh`，也可以單獨跑），和 `test` 工作跑的是同一支腳本。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。
+它用鎖定的相依跑那四組測試，接著對整個 repo 的 Python 做型別檢查（`scripts/typecheck.sh`，也可以單獨跑），和 `test` 工作跑的是同一支腳本。服務已啟動時（`scripts/service.sh install`），`scripts/test.sh --live` 還會經 `scripts/healthcheck.sh` 跑每個服務的冒煙測試。
 
 ### 編輯器的警告，與提交前的檢查
 
-檢查器是 pyright。它的設定只有一份：repo 根目錄的 [`pyrightconfig.json`](../../pyrightconfig.json)，VS Code（Pylance）與 `scripts/typecheck.sh` 讀的是同一份：去識別化服務、共用的函式庫與客戶端用 strict，OCR 服務與所有測試用 standard。每個服務各是一個環境，指向自己虛擬環境的 `site-packages`，所以開著整個 repo 的編輯器，不管選了哪個直譯器，看到的都是服務看到的套件。import 被畫底線，就是那個虛擬環境還沒裝：
+檢查器是 pyright。它的設定只有一份：repo 根目錄的 [`pyrightconfig.json`](../../pyrightconfig.json)，VS Code（Pylance）與 `scripts/typecheck.sh` 讀的是同一份：去識別化服務、共用的函式庫與客戶端用 strict，OCR 服務、MLX OCR 服務與所有測試用 standard。每個服務各是一個環境，指向自己虛擬環境的 `site-packages`，所以開著整個 repo 的編輯器，不管選了哪個直譯器，看到的都是服務看到的套件。import 被畫底線，就是那個虛擬環境還沒裝：
 
 ```bash
 uv sync --project services/ocr --group client
 uv sync --project services/redact
+uv sync --project services/mlx-ocr
 ```
 
 沒附型別的套件（pypdfium2）所需的型別宣告檔放在 `services/redact/typings/`。PyObjC 沒辦法標型別，所以它的模組是 `Any`，載入它們的 `importlib.import_module` 就是唯一說明這件事的地方。ONNX Runtime 的輸出型別是陣列、串列、字典或稀疏張量的聯集，所以都經 `pipeline/detector.py` 的 `infer()`。
@@ -126,24 +131,25 @@ GitHub 的 macOS 機器不夠時，工作等 15 分鐘沒分到就會被取消�
 gh run rerun <執行編號> --failed
 ```
 
-CI 不放任何密鑰，因此用 `SKIP_GATED_MODELS=1` 略過需要授權下載的兩個 SikaDeer 模型（這個開關只給 CI），`hybrid-ocr` 與 `sikadeer-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
+CI 不放任何密鑰，因此用 `SKIP_GATED_MODELS=1` 略過需要授權下載的兩個 SikaDeer 模型，以及 MLX OCR 的權重（這個開關只給 CI），`hybrid-ocr`、`sikadeer-ocr`、`paddleocr-vl`、`uzhi-ocr` 與會呼叫它們的 `auto-ocr` 要在自己的機器上驗。另有 CodeQL 掃描程式與工作流，Dependabot 每週為相依與 Actions 開 PR（新版要滿一週才提議）。
 
 不在伺服器上安裝 self-hosted runner：公開倉庫的 PR 能讓它執行任意程式（[GitHub 安全指引](https://docs.github.com/en/actions/reference/security/secure-use)）。部署因此是伺服器自己拉取。
 
 ## 改完要驗什麼
 
-自動化測試涵蓋排隊、仲裁、文件 API、去識別化、部署與服務腳本，其餘依改動範圍手動驗：
+自動化測試涵蓋排隊、仲裁、文件 API、去識別化、MLX OCR、部署與服務腳本，其餘依改動範圍手動驗：
 
 | 改了什麼 | 驗什麼 |
 | :--- | :--- |
 | 任何改動 | `scripts/test.sh`，服務已啟動時再跑 `scripts/test.sh --live` |
 | `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
 | `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`，再在 OCR 服務執行中跑 `services/redact/smoke.py 8002` |
+| `services/mlx-ocr/` | `uv run --project services/mlx-ocr python -m unittest discover -s services/mlx-ocr/tests`，服務已啟動時再跑 `services/mlx-ocr/smoke.py 8004` |
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
 | `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經 Cloudflare Tunnel 呼叫得通；改到 WireGuard 時，經它呼叫得通 |
-| `scripts/` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
+| `scripts/`、各服務的 `*.sh`、`gateway/run.sh` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
 
 ## 升級 LiteLLM
 
@@ -168,7 +174,7 @@ scripts/backup.sh && scripts/setup.sh
 
 ## 升級 OCR 模型
 
-函式庫版本是 `services/ocr/pyproject.toml` 裡兩個 `rev`；所有模型的權重版本和雜湊在 `services/ocr/fetch.sh`（完整版的 `full_rev` 與它的 `SHA256SUMS` 的雜湊）。完整版權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
+函式庫版本是 `services/ocr/pyproject.toml` 裡兩個 `rev`；OCR 服務模型的權重版本和雜湊在 `services/ocr/fetch.sh`（完整版的 `full_rev` 與它的 `SHA256SUMS` 的雜湊）。`services/mlx-ocr/fetch.sh` 下載 PaddleOCR-VL 與 Uzhi-OCR，沒有固定 revision，也不核對雜湊。完整版權重 repo 的 `barbet/` 含載入時會執行的程式，換版前先看差異。改完重產鎖檔：
 
 ```bash
 uv lock --project services/ocr
@@ -178,10 +184,14 @@ uv lock --project services/ocr
 
 ## 加一個 OCR 引擎
 
-1. 在 `services/ocr/worker.py` 的 `MODELS` 加名稱，寫執行函式，在 `chat_completions` 分流。
+OCR 服務的引擎：
+
+1. 在 `services/ocr/worker.py` 的 `MODELS` 加名稱，寫執行函式，在 `read_one` 分流。
 2. 回傳至少含 `text` 的 dict。工作丟進其中一個程序池，先在對應車道佔一個位置。
 3. 在 `gateway/config.yaml` 的 `model_list` 加一筆。
 4. 更新 [API](api.md) 與[模型怎麼選](ocr-models.md)。
+
+`paddleocr-vl` 與 `uzhi-ocr` 在 `services/mlx-ocr/`，照[新增服務](#新增服務)改那個資料夾，不要加進 OCR 服務的 `MODELS`。
 
 ## 新增服務
 

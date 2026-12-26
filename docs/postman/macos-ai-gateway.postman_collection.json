@@ -148,7 +148,7 @@
         }
        ],
        "cookie": [],
-       "body": "{\n  \"data\": [\n    {\n      \"id\": \"apple-vision\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"pp-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"sikadeer-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"hybrid-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"redact\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    }\n  ],\n  \"object\": \"list\"\n}"
+       "body": "{\n  \"data\": [\n    {\n      \"id\": \"apple-vision\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"pp-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"sikadeer-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"hybrid-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"auto-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"paddleocr-vl\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"uzhi-ocr\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    },\n    {\n      \"id\": \"redact\",\n      \"object\": \"model\",\n      \"created\": 1677610602,\n      \"owned_by\": \"openai\"\n    }\n  ],\n  \"object\": \"list\"\n}"
       }
      ]
     }
@@ -799,7 +799,7 @@
         "ocr"
        ]
       },
-      "description": "`pages: [0]` 是第一頁。`extra_body.task` 可以是 `text`、`markdown`、`json`、`kv`；`kv` 只限 `hybrid-ocr` 與 `sikadeer-ocr`，`apple-vision` 只有 `text`。",
+      "description": "`pages: [0]` 是第一頁。`extra_body.task` 可以是 `text`、`markdown`、`json`、`kv`；`kv` 只限 `hybrid-ocr` 與 `sikadeer-ocr`。`apple-vision` 在 macOS 26+ 且已編譯 `vision-docs-native` 時可做 `markdown` 與 `json`，否則只有 `text`。`auto-ocr` 只有 `text`。",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"model\": \"{{ocr_model}}\",\n  \"document\": {\n    \"type\": \"image_url\",\n    \"image_url\": \"{{sample_image}}\"\n  },\n  \"pages\": [\n    0\n  ],\n  \"extra_body\": {\n    \"task\": \"text\"\n  }\n}",
@@ -3254,7 +3254,7 @@
   {
    "key": "ocr_model",
    "value": "pp-ocr",
-   "description": "apple-vision、pp-ocr、hybrid-ocr 或 sikadeer-ocr"
+   "description": "apple-vision、pp-ocr、hybrid-ocr、sikadeer-ocr、auto-ocr、paddleocr-vl 或 uzhi-ocr"
   },
   {
    "key": "redact_ocr_model",

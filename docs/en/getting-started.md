@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/getting-started.md)
 
-Send your first request to the gateway on your own Apple Silicon Mac, using the OCR service and the sample image in this repository, and create an API key in the Admin UI. The example uses `apple-vision`; `setup.sh` downloads every model (about 3 GB). For an always-on machine, see [Server deployment](deploy-server.md).
+Send your first request to the gateway on your own Apple Silicon Mac, using the OCR service and the sample image in this repository, and create an API key in the Admin UI. The example uses `apple-vision`; `setup.sh` downloads every model (about 2.7 GB for the OCR service, and about 4.9 GB for the two MLX repositories) and checks the hashes of the OCR service's ones. For an always-on machine, see [Server deployment](deploy-server.md).
 
 You need [Homebrew](https://brew.sh/), a Hugging Face account and three terminal tabs.
 
@@ -28,7 +28,7 @@ git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-The script installs dependencies from the lockfiles, downloads the models and checks their hashes, stores secrets in the Keychain, creates the `litellm` database and ends with `Done.`
+The script installs dependencies from the lockfiles, downloads the models and checks the hashes of the OCR service's ones, stores secrets in the Keychain, creates the `litellm` database and ends with `Done.`
 
 ## 3. Start the OCR service (first tab)
 
@@ -44,7 +44,7 @@ It is ready when you see `Uvicorn running on http://127.0.0.1:8001`.
 cd ~/macos-ai-gateway && gateway/run.sh
 ```
 
-The log lists the four models `apple-vision`, `pp-ocr`, `sikadeer-ocr` and `hybrid-ocr`. Check it from the third tab:
+The log lists the models in `gateway/config.yaml`: `apple-vision`, `pp-ocr`, `auto-ocr`, `sikadeer-ocr`, `hybrid-ocr`, `redact`, `paddleocr-vl` and `uzhi-ocr`. Check it from the third tab:
 
 ```bash
 curl -s http://127.0.0.1:4000/health/readiness

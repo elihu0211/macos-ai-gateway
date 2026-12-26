@@ -38,7 +38,7 @@ uv run --project services/ocr python services/ocr/regression.py --mode preproces
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode burst --check
 ```
 
-6-scenario Taiwan Traditional Chinese enterprise golden benchmark (CER, accounting Field EMR, Simplified leakage):
+11-scenario Taiwan Traditional Chinese enterprise golden benchmark (CER, accounting Field EMR, Simplified leakage):
 
 ```bash
 uv run --project services/ocr python services/ocr/comparison/golden.py --models hybrid-ocr,pp-ocr,paddleocr-vl,uzhi-ocr
@@ -179,7 +179,7 @@ Do not rely on `valid-before` to expire an old key: it is compared with the date
 | What | Where |
 | :--- | :--- |
 | Concurrency, listen address and other machine settings | `~/Library/Application Support/macos-ai-gateway/settings.env`, then `scripts/service.sh restart` |
-| Model list, log retention and other shared settings | Change, commit and push from a development machine, then `scripts/update.sh` on the server (or wait for the [automatic update](#automatic-updates)) |
+| Model list, log retention and other shared settings | Change, commit and push from a development machine, then `scripts/update.sh` on the server (or [release a version](#release-a-version) for the [automatic update](#automatic-updates)) |
 | Keys, users, budgets | Admin UI |
 
 Do not edit tracked files on the server; `update.sh` will refuse to run. The variables are listed in [Configuration](configuration.md#settingsenv).
@@ -206,7 +206,7 @@ Pick the highest throughput with an acceptable p95. Wait until the models have l
 footprint $(pgrep -f spawn_main) | grep phys_footprint
 ```
 
-Every process holds its own copy of its engine, so watch the total. Requests beyond processes plus queue get a 429, counted per pool; `full` is always one process.
+Every process holds its own copy of its engine, so watch the total. Requests beyond processes plus queue get a 429, counted per pool; `full` defaults to 2 processes on Macs with 48 GB or more and 1 otherwise (`OCR_FULL_WORKERS`).
 
 ## Switch to a personal admin account
 

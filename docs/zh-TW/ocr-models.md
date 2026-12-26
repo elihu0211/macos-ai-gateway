@@ -10,8 +10,9 @@
 | `pp-ocr` | 只用 PP-OCRv6 | 大量清晰印刷頁，求快 | 只讀一次，沒有第二個讀法可比對；只有[被印章壓到](#印章壓到的字)或[被另一張紙蓋住](#疊在一起的單據與便利貼)的行，以及 `document.v1` 裡信心值低的行，會標成待覆核 |
 | `sikadeer-ocr` | 整張影像交給完整版 SikaDeer-OCR | 抽欄位、手寫便條 | 慢；純文字模式讀框線表單會漏掉大多數填寫值 |
 | `apple-vision` | Apple Vision（macOS 26+ 另附原生 Swift `RecognizeDocumentsRequest` 輔助程式 `services/ocr/vision-docs-native`，支援結構化段落、清單、表格與條碼） | 印刷頁；執行時不用下載的模型 | 直書與手寫讀得差 |
-| `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16`（Apple Silicon 原生 MLX BF16，獨立服務 `:8004`） | 複雜表格、跨欄排版、生僻繁中（M5 Max 實測僅佔 `2.70 GB`、`3.71s`/頁） | VLM 自回歸較慢；重要數字建議與 `hybrid-ocr` 交叉覆核 |
-| `uzhi-ocr` | `Uzhi-AI/Uzhi-OCR-Luma-3.1`（0.85B `qwen3_5` Apache 2.0，Apple Silicon MLX `:8004`） | 高密度表格、公式與印章干擾文件（OmniDocBench v1.6 榜首） | 須實測台灣繁中 `golden.py` 與繁簡漂移率後決定預設順序 |
+| `auto-ocr` | 先看頁面是否模糊傳真或有浮水印；否則先跑 `pp-ocr`，再依品質、直書、單行信心或中位信心決定是否改送 `paddleocr-vl` | 難度不一的頁面，想先走快路徑 | 只做 `text`；升級後整頁文字由 VLM 改寫，前檢升級時 `lines` 是空的；`:8004` 不通時退回 `pp-ocr` |
+| `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16`（Apple Silicon 原生 MLX BF16，獨立服務 `:8004`） | 複雜表格、跨欄排版 | VLM 自回歸較慢，會生成整頁文字；重要數字與 `hybrid-ocr` 交叉覆核。只收單張影像，不拆 PDF |
+| `uzhi-ocr` | `Uzhi-AI/Uzhi-OCR-Luma-3.1`（0.85B `qwen3_5`，Apache 2.0，Apple Silicon MLX `:8004`） | 高密度表格、公式與印章干擾文件 | 會生成整頁文字。預設順序要等台灣繁中 `golden.py` 實測後再定。只收單張影像，不拆 PDF |
 
 整頁文件本身有文字層時，直接取字，不要送 OCR。
 
@@ -23,7 +24,7 @@
 | `markdown`、`json` | 雙讀的行＋版面與表格 | 單讀的行＋版面與表格 | 完整版讀整頁 |
 | `kv` | 完整版讀整頁 | 回 400 | 完整版讀整頁 |
 
-`apple-vision` 預設做 `text`；macOS 26+ 且已編譯 `vision-docs-native` 時，`markdown` 與 `json` 直接走原生 `RecognizeDocumentsRequest` 輸出段落、清單、表格與條碼。
+`apple-vision` 預設做 `text`；macOS 26+ 且已編譯 `vision-docs-native` 時，Chat Completions 與 `/v1/ocr` 的 `markdown` 與 `json` 直接走原生 `RecognizeDocumentsRequest` 輸出段落、清單、表格與條碼。文件 API 仍只接受 `apple-vision` 的 `text`。`auto-ocr`、`paddleocr-vl` 與 `uzhi-ocr` 只做 `text`（MLX 服務的 `/v1/ocr` 把產出放在 `pages[].markdown`）。
 
 `sikadeer-ocr` 照[官方教學](https://github.com/OpenFormosa/sikadeer-ocr/blob/main/docs/tutorials/02-read.md)選（查證於 2026-12）：照片、筆記、單據用 `text`，印刷文件與書頁用 `markdown`。一行字的高度最好有 30 像素以上，長邊會縮到 1280 像素，所以整頁小字先裁出要讀的區域。`/v1/ocr` 不給 `task` 時是 `markdown`，讀單據要自己寫 `text`。
 
@@ -70,8 +71,11 @@
 | `hybrid-ocr` 中文為主的爭議行 | 會，但只看那一行，而且只用來確認：與 PP-OCRv6 的讀法相同才免標記，它寫的字不會進入結果 |
 | `hybrid-ocr` 編號、數字為主的爭議行 | 不會，保留標記交給人 |
 | `sikadeer-ocr`、`kv` | 會 |
+| `paddleocr-vl`、`uzhi-ocr` | 會，整頁由模型生成 |
+| `auto-ocr` 走 `pp-ocr` 的頁 | 不會 |
+| `auto-ocr` 升級到 `paddleocr-vl` 的頁 | 會，整頁由模型生成 |
 
-完全不准生成時，把 `services/ocr/config/ocr_config.yaml` 的 `full.escalate` 設為 `false`：爭議行保留標記交給人看。
+完全不准生成時，把 `services/ocr/config/ocr_config.yaml` 的 `full.escalate` 設為 `false`：爭議行保留標記交給人看。這只約束 `hybrid-ocr` 的第三讀；`sikadeer-ocr`、`kv`、`paddleocr-vl`、`uzhi-ocr` 與升級後的 `auto-ocr` 仍會生成。
 
 ## 限制
 
@@ -88,6 +92,7 @@
 | 格線極淡又斷續的表格切不出格子，改由表格模型推測，格子可能錯位；文字與核對不受影響 | 提高掃描濃度；重要欄位人工覆核 |
 | 勾選框有沒有打勾不判讀；沒有框線的表格由模型推測欄位 | 重要欄位人工覆核 |
 | Apple Vision 可能輸出簡體字，各模型都可能輸出異體字 | 繁中文件用 `pp-ocr` 或 `hybrid-ocr`（依 [`OCR_LANGUAGES`](configuration.md) 不輸出簡體字）；比對前做字形正規化 |
-| 不支援注音（HEIC 已透過 macOS 原生 ImageIO 支援直讀） | 無 |
+| 不支援注音 | 無 |
+| OCR 服務的 Chat Completions 與單張影像 `/v1/ocr` 可用 HEIC（macOS ImageIO）；文件 API、去識別化與 MLX OCR 不解 HEIC | 轉成 JPEG 或 PNG 再送 |
 
 沒有覆核標記不代表讀對。寫進正式紀錄前，要有自己的校驗規則或人工覆核。

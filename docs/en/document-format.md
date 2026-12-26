@@ -16,6 +16,7 @@ For whoever decides on or builds the response format: one result structure for O
 | :--- | :--- | :--- |
 | `POST /v1/ocr` | The gateway, `:4000`, with a key; see the [API](api.md#the-ocr-endpoint) | Built |
 | `POST /v1/ocr` | The OCR service directly, `127.0.0.1:8001` | Built |
+| `POST /v1/ocr` | The MLX OCR service directly, `127.0.0.1:8004` (`paddleocr-vl`, `uzhi-ocr`) | Built, but the answer is `{pages:[{index, markdown}], model, seconds}`, not `document.v1` |
 | `POST /v1/redact` | The redact service directly, `127.0.0.1:8002` | Built; through the gateway use the [`redact` model](redact-api.md) |
 | `GET /v1/documents/{id}/result?format=document.v1` | [Documents API](documents-api.md), through the gateway | Built |
 

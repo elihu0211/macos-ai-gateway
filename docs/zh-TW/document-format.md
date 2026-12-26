@@ -16,6 +16,7 @@
 | :--- | :--- | :--- |
 | `POST /v1/ocr` | 閘道 `:4000`，要金鑰；用法見 [API](api.md#ocr-端點) | 已實作 |
 | `POST /v1/ocr` | 直連 OCR 服務 `127.0.0.1:8001` | 已實作 |
+| `POST /v1/ocr` | 直連 MLX OCR 服務 `127.0.0.1:8004`（`paddleocr-vl`、`uzhi-ocr`） | 已實作，但回應是 `{pages:[{index, markdown}], model, seconds}`，不是 `document.v1` |
 | `POST /v1/redact` | 直連去識別化服務 `127.0.0.1:8002` | 已實作；經閘道用 [`redact` 模型](redact-api.md) |
 | `GET /v1/documents/{id}/result?format=document.v1` | [文件 API](documents-api.md)，經閘道 | 已實作 |
 

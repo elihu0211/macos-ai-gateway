@@ -103,8 +103,8 @@ curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KE
 | Field | Value | Default |
 | :--- | :--- | :--- |
 | `file` | PDF (without password), PNG, JPEG, TIFF (multi-page), WebP, BMP | required |
-| `model` | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision` ([how to choose](ocr-models.md)) | `hybrid-ocr` |
-| `task` | `text`, `markdown`, `json`, `kv`; `apple-vision` reads `text` only and `pp-ocr` has no `kv`. For `pp-ocr` and `hybrid-ocr`, `markdown` and `json` assemble the recognised lines with the layout and table models | `text` |
+| `model` | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision`, `auto-ocr` ([how to choose](ocr-models.md)) | `hybrid-ocr` |
+| `task` | `text`, `markdown`, `json`, `kv`; `apple-vision` and `auto-ocr` read `text` only and `pp-ocr` has no `kv`. For `pp-ocr` and `hybrid-ocr`, `markdown` and `json` assemble the recognised lines with the layout and table models | `text` |
 | `dpi` | Resolution PDF pages are rendered at, 72 to 300 | 200 |
 | `pages` | Read only these pages, for example `1-3,5`; they keep their numbers in the file. A page the file does not have makes the job `failed` | all |
 
