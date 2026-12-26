@@ -119,9 +119,19 @@ def count_pages(upload):
     return pages_in(path, media_type)
 
 
+def _blank(pixels):
+    """Fast (< 2 ms) blank-page check with lazy cv2 import (keeps HTTP process OpenCV-free)."""
+    from pipeline.preprocess.stages.quality_gate import is_blank_page
+
+    return is_blank_page(pixels)
+
+
 def apple_vision(source):
     """apple-vision: (size, result)."""
     size, came, pixels = page(source)
+    if _blank(came):
+        return size, {"text": "", "lines": [], "model_versions": {"apple_vision": vision.version()},
+                      "quality": None, "blank": True}
     lines = vision.vision_lines(Image.fromarray(pixels))
     return size, graded(came, {"text": "\n".join(line["text"] for line in lines), "lines": lines,
                                "model_versions": {"apple_vision": vision.version()}}, "apple-vision")
@@ -146,6 +156,9 @@ def apple_vision_document(source):
 def pp_ocr(job):
     source, options = unpack(job)
     size, came, pixels = page(source)
+    if _blank(came):
+        return size, {"text": "", "lines": [], "review": 0, "skew_degrees": 0.0, "rotation": 0,
+                      "model_versions": engine().versions(), "quality": None, "blank": True}
     return size, graded(came, engine().read_single(pixels, options))
 
 
@@ -153,6 +166,10 @@ def pp_ocr_described(job):
     """Single-pass pp-ocr + layout/tables: decodes and renders the page once instead of twice."""
     source, options, task, stamp_fields = job
     size, came, pixels = page(source)
+    if _blank(came):
+        return size, {"text": "[]" if task == "json" else "", "markdown": "", "regions": [],
+                      "lines": [], "review": 0, "skew_degrees": 0.0, "rotation": 0,
+                      "model_versions": engine().versions(), "quality": None, "blank": True}
     result = graded(came, engine().read_single(pixels, options))
     models = structure()
     document = models.describe(pixels, result, stamp_fields)
@@ -173,6 +190,12 @@ def first_pass(job):
     """hybrid-ocr, first half: (size, result, crops of the disputed lines)."""
     source, options = unpack(job)
     size, came, pixels = page(source)
+    if _blank(came):
+        eng = engine()
+        versions = {**eng.versions(), "sikadeer_flash": eng.reader_b.version}
+        return size, {"text": "", "lines": [], "review": 0, "skew_degrees": 0.0, "rotation": 0,
+                      "model_versions": versions, "quality": None, "blank": True,
+                      "timings": {"segment": 0.0, "read": 0.0}}, []
     result, crops = engine().first_pass(pixels, options)
     return size, graded(came, result), crops
 

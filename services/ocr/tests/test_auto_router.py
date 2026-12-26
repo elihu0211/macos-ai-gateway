@@ -116,6 +116,33 @@ class AutoRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["route_reason"], "fast_ok")
         vlm_mock.assert_not_called()
 
+    async def test_pre_pass_vlm_failure_does_not_retry_vlm_in_post_pass(self) -> None:
+        arr = np.asarray(_clean_page()).copy()
+        arr[140:210, 60:340] = 190
+        wm_img = Image.fromarray(arr)
+        fast_result: dict[str, Any] = {
+            "text": "FAST_FALLBACK_WM",
+            "lines": [{"bbox": [40, 40, 360, 60], "confidence": 0.90}],
+        }
+        vlm_mock = mock.Mock(return_value=None)
+        with (
+            mock.patch.object(jobs, "load", return_value=wm_img),
+            mock.patch.object(jobs, "present", return_value=True),
+            mock.patch.object(worker, "run_fast", mock.AsyncMock(return_value=(wm_img.size, fast_result))),
+            mock.patch.object(worker, "_call_mlx_vlm", vlm_mock),
+        ):
+            _, result = await worker.run_auto_ocr("src", ReadOptions(), _fake_request())
+        self.assertEqual(vlm_mock.call_count, 1)
+        self.assertEqual(result["text"], "FAST_FALLBACK_WM")
+        self.assertEqual(result["routed_to"], "pp-ocr")
+        self.assertEqual(result["route_reason"], "fallback:watermark")
+
+    def test_is_heic_data_uri_detection(self) -> None:
+        self.assertTrue(worker._is_heic_data_uri("data:image/heic;base64,AAAA"))
+        self.assertTrue(worker._is_heic_data_uri("data:image/HEIF;base64,AAAA"))
+        self.assertFalse(worker._is_heic_data_uri("data:image/png;base64,AAAA"))
+        self.assertFalse(worker._is_heic_data_uri(b"rawbytes"))
+
 
 if __name__ == "__main__":
     unittest.main()

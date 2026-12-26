@@ -136,8 +136,8 @@ Flash 的權重就是完整版的 `encoder.*` 與 `ctc.*`，沒有投影層與 B
 
 | 模型 | 角色 | 參數 | 檔案 | 執行環境 |
 | --- | --- | ---: | --- | --- |
-| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
-| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CPU（`OCR_COREML=true` 用 GPU，預設關閉） |
+| PP-OCRv6 medium det | 偵測 | 1,550 萬 | ONNX 62 MB | ONNX Runtime CoreML GPU（預設開啟，`OCR_COREML=false` 改用 CPU） |
+| PP-OCRv6 medium rec | Reader A | 1,900 萬 | ONNX 77 MB | ONNX Runtime CoreML GPU（預設開啟，`OCR_COREML=false` 改用 CPU） |
 | SikaDeer-Flash-OCR | Reader B | 9,500 萬 | int8 ONNX 130 MB（或 safetensors / FP32 380 MB） | ONNX Runtime CPU（`OCR_COREML=true` 可走單一推論行程的 PyTorch MPS BF16） |
 | SikaDeer-OCR | 第三讀、欄位抽取 | 12.2 億 | 2.3 GB | PyTorch GPU（`mps`），沒有時用 CPU |
 | PP-LCNet_x1_0_doc_ori | 整頁方向 | — | ONNX 7 MB | ONNX Runtime CPU |
@@ -340,7 +340,7 @@ session = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionPr
 | dual | 各 2.4 GB；允許的最大頁面 2.9 GB |
 | fast（含 `markdown`） | 各 2.1 GB；允許的最大頁面 2.7 GB |
 
-開啟 Core ML（預設關閉）時，推論行程峰值 8.9 GB，每個 `fast` 行程 1.5 GB（關閉時 1.9 GB）；用 `footprint` 量，RSS 看不到 GPU 記憶體。速度與四種設定的比較見[架構](../../../docs/zh-TW/architecture.md#推論完整版用-gpu其餘用-cpu)。表中是關閉時的數字：`dual` 與 `fast` 量測於 48 GB 的 M5 Max，讀 152 張手機翻拍與掃描；`full` 與本段其餘數字量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心）。記憶體花在哪裡、全部加起來多少，見[架構](../../../docs/zh-TW/architecture.md#記憶體按峰值配)。
+開啟 Core ML（預設開啟，`OCR_COREML=false` 可關閉）時，推論行程峰值 8.9 GB，每個 `fast` 行程 1.5 GB（關閉時 1.9 GB）；用 `footprint` 量，RSS 看不到 GPU 記憶體。速度與四種設定的比較見[架構](../../../docs/zh-TW/architecture.md#推論完整版用-gpu其餘用-cpu)。表中是關閉時的數字：`dual` 與 `fast` 量測於 48 GB 的 M5 Max，讀 152 張手機翻拍與掃描；`full` 與本段其餘數字量測於 24 GB 的 M4 Pro（8 效能＋4 節能核心）。記憶體花在哪裡、全部加起來多少，見[架構](../../../docs/zh-TW/architecture.md#記憶體按峰值配)。
 
 | 工作 | 耗時 |
 | --- | --- |

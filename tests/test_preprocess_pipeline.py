@@ -275,6 +275,16 @@ class PluggablePipelineTests(unittest.TestCase):
         esc_tbl, reason_tbl = should_escalate_to_vlm(clean, lines=table_lines)
         self.assertEqual((esc_tbl, reason_tbl), (False, "fast_ok"))
 
+    def test_prepare_with_base_skips_non_deskew_stages(self) -> None:
+        page = np.full((300, 400, 3), 248, dtype=np.uint8)
+        deskew_opts = replace(OPTIONS, deskew=True)
+        first = prepare(page, deskew_opts)
+        self.assertIsNotNone(first.base)
+        second = prepare(page, deskew_opts, enlarge=2.0, angle=5.0, _base=first.base)
+        self.assertEqual([name for name, _ in second.timings_ms], ["deskew"])
+        self.assertAlmostEqual(second.angle, 5.0, places=4)
+        self.assertGreater(second.image.shape[0], 600)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,9 +47,9 @@ class Cpu:
 class Coreml:
     """The text detector and PP-OCRv6 on the GPU of Apple silicon, through ONNX Runtime's CoreML provider.
 
-    Off by default. Core ML keeps GPU buffers for every shape, so the defaults are few: six widths with two lines a call
-    and three page sizes. With eight lines and twelve page sizes a process took 21 GB. A service builds them in one
-    inference process (pipeline/inference.py); a script that has none builds its own.
+    On by default (`OCR_COREML=false` forces CPU). Core ML keeps GPU buffers for every shape, so the defaults are few:
+    six widths with four lines a call and three page sizes. With eight lines and twelve page sizes a process took 21 GB.
+    A service builds them in one inference process (pipeline/inference.py); a script that has none builds its own.
 
     One session is built for each shape below, and an input is padded up to the smallest shape that holds it. The CPU
     reads what fits none of them and everything when this is off or the provider is missing."""
@@ -79,7 +79,7 @@ class Preprocess:
     perspective: str = "none"  # none | auto
     border_trim: str = "none"  # none | auto
     contrast_boost: str = "none"  # none | auto | force
-    preset: str = "default"  # default | scan_clean | mobile_photo | accounting_voucher
+    preset: str = "default"  # default | scan_clean | mobile_photo | accounting_voucher | hard_scan
     stages: list[str] | tuple[str, ...] | None = None  # overrides preset when set
 
 

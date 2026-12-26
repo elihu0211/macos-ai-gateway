@@ -458,4 +458,4 @@ For mixed workloads, `auto-ocr` uses a two-stage router (`services/ocr/src/pipel
 | Input | Uploaded files and data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Outbound | The gateway fetches no price lists, announcements or templates and sends no telemetry (`gateway/run.sh`) |
 | Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |
-| Supply chain | Versions and hashes are locked. The OCR service weights are pinned to a revision and checked against a hash, because the full model includes code that runs on load. Weights downloaded by `services/mlx-ocr/fetch.sh` have no pinned revision and no hash check |
+| Supply chain | Versions and hashes are locked. Both the OCR service and MLX OCR service weights are pinned to a revision and checked against SHA-256 |

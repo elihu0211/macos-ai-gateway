@@ -51,7 +51,7 @@ scripts/test.sh
 - **新增服務或 OCR 引擎**照[開發](docs/zh-TW/development.md#新增服務)的步驟。`paddleocr-vl` 與 `uzhi-ocr` 在 `services/mlx-ocr/`，不是 `services/ocr/worker.py` 的 `MODELS`。
 - **`auto-ocr` 會呼叫 `:8004` 的 `paddleocr-vl`**；該服務沒起來時退回 `pp-ocr`。升級後整頁文字由 VLM 改寫。
 - **HEIC**：OCR 服務的 Chat Completions 與單張影像的 `/v1/ocr` 用 macOS ImageIO 解碼。文件 API、去識別化與 MLX OCR 用 Pillow 白名單，不解 HEIC。
-- **`services/ocr/fetch.sh` 固定 revision 並核對雜湊**；`services/mlx-ocr/fetch.sh` 沒有固定版本，也不核對雜湊。
+- **`services/ocr/fetch.sh` 與 `services/mlx-ocr/fetch.sh` 皆固定 revision 並核對雜湊**。
 - **shellcheck 涵蓋** `scripts/*.sh`、`services/ocr/*.sh`、`services/ocr/examples/*.sh`、`services/redact/*.sh`、`services/mlx-ocr/*.sh`、`gateway/run.sh`。
 
 ## 提交與發布
