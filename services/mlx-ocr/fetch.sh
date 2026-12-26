@@ -47,5 +47,7 @@ uzhi_dir="${MLX_OCR_UZHI_MODEL_DIR:-$ROOT/models/uzhi-ocr-luma-3.1}"
 get "$uzhi" "$uzhi_rev" SHA256SUMS.txt 39dae99c3c6a37817349d3dc18033d6542dff4b6b461035f81ce8a9db2dcd763 "$uzhi_dir/SHA256SUMS.txt"
 while read -r sum file; do
   [ -n "$sum" ] && [ -n "$file" ] || continue
+  # the list has a stale checksum for the README at this revision, and nothing reads it
+  [ "$file" != README.md ] || continue
   get "$uzhi" "$uzhi_rev" "$file" "$sum" "$uzhi_dir/$file" </dev/null
 done <"$uzhi_dir/SHA256SUMS.txt"

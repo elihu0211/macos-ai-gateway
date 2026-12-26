@@ -129,6 +129,8 @@ class _PdfCache:
 
 
 _pdf_cache = _PdfCache()
+# One parser answers one question at a time, and the answering process renders from several threads.
+_pdf_turn = threading.Lock()
 atexit.register(_pdf_cache.close)
 
 
@@ -137,19 +139,20 @@ def close_pdf_cache() -> None:
 
 
 def _render_pdf(page: PageRef, max_pixels: int) -> Image.Image:
-    try:
-        document = _pdf_cache.get(page.path, max_pixels)
-        width, height = document.size(page.number - 1)  # in points, 72 to the inch
-        # a very large sheet is rendered smaller rather than refused
-        scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
-        # lib/ is type-checked against the Pillow of another environment
-        return cast("Image.Image", document.render(page.number - 1, scale))
-    except pdf.Unreadable as error:
-        _pdf_cache.discard()
-        raise Rejected(400, f"cannot render page {page.number} of the PDF") from error
-    except OSError as error:
-        _pdf_cache.discard()
-        raise Rejected(400, "cannot open the PDF: it is damaged or needs a password") from error
-    except BaseException:
-        _pdf_cache.discard()
-        raise
+    with _pdf_turn:
+        try:
+            document = _pdf_cache.get(page.path, max_pixels)
+            width, height = document.size(page.number - 1)  # in points, 72 to the inch
+            # a very large sheet is rendered smaller rather than refused
+            scale = min(page.dpi / 72, math.sqrt(max_pixels / (width * height)))
+            # lib/ is type-checked against the Pillow of another environment
+            return cast("Image.Image", document.render(page.number - 1, scale))
+        except pdf.Unreadable as error:
+            _pdf_cache.discard()
+            raise Rejected(400, f"cannot render page {page.number} of the PDF") from error
+        except OSError as error:
+            _pdf_cache.discard()
+            raise Rejected(400, "cannot open the PDF: it is damaged or needs a password") from error
+        except BaseException:
+            _pdf_cache.discard()
+            raise
