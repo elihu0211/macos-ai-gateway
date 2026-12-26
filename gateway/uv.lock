@@ -35,7 +35,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "litellm", extras = ["proxy", "extra-proxy"], specifier = "==1.113.7" }]
+requires-dist = [{ name = "litellm", extras = ["proxy", "extra-proxy"], specifier = "==1.114.2" }]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -271,6 +271,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/4c/41/c01feb7c777af8a49f7ac7ec9b85a9c8177122b054079cf2030578f80f46/botocore-1.45.3.tar.gz", hash = "sha256:c3f8104ab99e0037c8eccd74292c9c1f98ebb466e0f7614055a0bfbcbfcd6dab", size = 18009136, upload-time = "2026-12-17T20:29:19.132Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ff/02/bed074e76f64497ddc3f83399b40fd765e154b9c66610981b1083d341760/botocore-1.45.3-py3-none-any.whl", hash = "sha256:b79df35b609a8452267bacc640665f7a6cfe70a40676320cdbad727ec8a0efda", size = 17702032, upload-time = "2026-12-17T20:29:16.26Z" },
+]
+
+[[package]]
+name = "cachetools"
+version = "7.3.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/12/a6bf1b67246d4f4b6350a357be9516b48edbd6d566387b1ae86f0a563a20/cachetools-7.3.6.tar.gz", hash = "sha256:19ffdb620f3bca019c2d504537644053200307889a2da225ce7bc1ab769ab309", size = 54163, upload-time = "2026-12-01T12:37:02.951Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/36/4b/7d68cdacd9a19501d2adf5d3a1f67e8cc841b807492a85dc56fd3a75d104/cachetools-7.3.6-py3-none-any.whl", hash = "sha256:93d62f8014df81de88139ebf3dff42534e0d448f69369d1817d9f4eca11f0162", size = 20718, upload-time = "2026-12-01T12:37:01.367Z" },
 ]
 
 [[package]]
@@ -888,12 +897,13 @@ wheels = [
 
 [[package]]
 name = "litellm"
-version = "1.113.7"
+version = "1.114.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "anyio" },
     { name = "boto3" },
+    { name = "cachetools" },
     { name = "certifi" },
     { name = "click" },
     { name = "fastuuid" },
@@ -913,9 +923,9 @@ dependencies = [
     { name = "tokenizers" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/64/47616159c87082b85b150099e66738dfae41ebfddcd4f708a725e96c7fb7/litellm-1.113.7.tar.gz", hash = "sha256:eaa7e6078e94b9ebfd34c0d865b4b4dada24f7c9668d3bfe130e99f59f947474", size = 32416035, upload-time = "2026-12-18T04:54:57.461Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/0c/61f94f47865eb0dc14706030c080f8621497b834f53c9335e4ae82b54e4d/litellm-1.114.2.tar.gz", hash = "sha256:764a5fede67e2a75407ca56e3fb4a53d632a60d43724c927274421c59f885a1c", size = 25063140, upload-time = "2026-12-19T02:36:39.285Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/4d/21bbfddcfd1a16a737160a1b32ee63a9b04eb3e5f73d362de3c162d032d8/litellm-1.113.7-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:cf5ca6c617f05482c40cfa14b5ea4b615fa2acc4a6d1d5253b180f2b53f8a7f2", size = 53662680, upload-time = "2026-12-18T04:54:25.053Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/25/8c9dc263fdbeffa167b0b87bc1d811c8cb5fd7343e8bde30053ec4aba987/litellm-1.114.2-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:0b500f31a8427e2581d95be5d0ca5b0a824ae14f349877dc9b26fb75984bd36e", size = 45674209, upload-time = "2026-12-19T02:36:04.757Z" },
 ]
 
 [package.optional-dependencies]
@@ -985,32 +995,32 @@ proxy = [
 
 [[package]]
 name = "litellm-enterprise"
-version = "0.1.92.post1"
+version = "0.1.94.post1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/88/62/fc704abd37cd5dd3bd34fe4ffbd2e0b55e6b70fa1c8f15a7e0678fb66850/litellm_enterprise-0.1.92.post1.tar.gz", hash = "sha256:fdf479ece0a0b0658a720bba9d98ce15d5e43d123d485d3a1e7c302e377020da", size = 122485, upload-time = "2026-12-17T04:32:22.715Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/a0/c1eb210fde0f1f832d84b02a5cf866b194e1a1b60005c76ef15e47c70da5/litellm_enterprise-0.1.94.post1.tar.gz", hash = "sha256:10714dcfe30665ffa3fb2cd071bffcf0288443ef91940f3317c2886951eafd08", size = 126048, upload-time = "2026-12-16T19:30:40.151Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/37/e6/5f7d7ad54429f5d27a3b516b07e29c4d19aa3ac41b546b7f5391a95fa967/litellm_enterprise-0.1.92.post1-py3-none-any.whl", hash = "sha256:e33aba3edb0e264b0d055f70f98cad2cdc0b2edcc85c9139213b4fcfe69f161f", size = 192859, upload-time = "2026-12-17T04:31:48.471Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/9c/0cf9f7c783d5a001aa56317da728c55752b5970668fb1c1fe4a8135acc8d/litellm_enterprise-0.1.94.post1-py3-none-any.whl", hash = "sha256:02c710185d5d102ba5b08372c45eb53047bd0ec0163dc1079b8f494d861900cc", size = 196432, upload-time = "2026-12-16T19:30:14.973Z" },
 ]
 
 [[package]]
 name = "litellm-proxy"
-version = "1.113.7"
+version = "1.114.2"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/4c/22f664dac460d00ffdeff6a9d3d03a1a97ddd1df8395a15ff9e38363fc25/litellm_proxy-1.113.7-py3-none-macosx_11_0_arm64.whl", hash = "sha256:5fd47a80394a9302cca5e1111debd73de541af8b6d9c15a97267589c84dfa5ba", size = 23738376, upload-time = "2026-12-18T04:53:31.844Z" },
+    { url = "https://files.pythonhosted.org/packages/da/6e/874554d99af0e9723bc1d2ab781671261202b844d545c8eea9c0b7883538/litellm_proxy-1.114.2-py3-none-macosx_11_0_arm64.whl", hash = "sha256:34aba5bc281efd51e16884b3d989c79a5869d298b7f89286c1d2e7720d3ccfcc", size = 23878763, upload-time = "2026-12-19T02:35:14.733Z" },
 ]
 
 [[package]]
 name = "litellm-proxy-extras"
-version = "0.4.123.post2"
+version = "0.4.126.post2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "psycopg" },
     { name = "psycopg-binary" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/66/f4e70b8d808a2037ad2a7502e162045c160abf9c7a8f52751d7bfbd527c0/litellm_proxy_extras-0.4.123.post2.tar.gz", hash = "sha256:abd43da0ee606ee43ea8f22f39fcf18418ac30860c5007e07b3365ec71217961", size = 114587, upload-time = "2026-12-13T04:21:33.465Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/8d/dba8bbe5a7d9b2397dc069ca8f01b03eb287becfaf11b96e872c14bccd68/litellm_proxy_extras-0.4.126.post2.tar.gz", hash = "sha256:6d1342353c38d4cfa252cd720d6f995b7d7ac771ba942743e495b32160cdb251", size = 118720, upload-time = "2026-12-16T19:30:41.132Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a4/c8/5bea80223386acf99f9d75ae287f1890cb37db747682fcfe41a07017af6c/litellm_proxy_extras-0.4.123.post2-py3-none-any.whl", hash = "sha256:feaf5c80f9ade7a92916a1b7a6e9a823c7c6b4965f5cea1bcfacbc7b6d99da48", size = 278122, upload-time = "2026-12-13T04:21:31.929Z" },
+    { url = "https://files.pythonhosted.org/packages/92/d7/e35a8bd856ae05c4ca0196fb7d6295df23063c89837786f1aa9fb900fc80/litellm_proxy_extras-0.4.126.post2-py3-none-any.whl", hash = "sha256:3d837555e2dc7709f6c67ec22f32a02fc206431a140e9ec589b318546e52747d", size = 288896, upload-time = "2026-12-16T19:30:38.381Z" },
 ]
 
 [[package]]
