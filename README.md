@@ -49,7 +49,7 @@
 | :--- | :--- | :--- | :--- |
 | OCR | `hybrid-ocr`, `pp-ocr`, `sikadeer-ocr`, `apple-vision`, `auto-ocr` | Reads text from images and PDF pages: print, screenshots, forms, and Traditional Chinese handwriting; returns ruled tables as Markdown, turns sideways pages upright and reports the image quality of each page. `auto-ocr` starts with `pp-ocr` and may send a hard page to `paddleocr-vl` | [Dual-read architecture](services/ocr/docs/ARCHITECTURE.md) · [Choosing a model](docs/en/ocr-models.md) · [Evaluation](docs/en/ocr-evaluation.md) |
 | MLX OCR | `paddleocr-vl`, `uzhi-ocr` | Vision-language models on Apple Silicon MLX. They generate the page text; `auto-ocr` uses `paddleocr-vl` when a page looks hard to read | [Choosing a model](docs/en/ocr-models.md) |
-| Redact | `redact` | Erases personal data from an image or a PDF, in black or as blank paper: Taiwan ID, resident certificate, passport, health card, phone, e-mail, card, address and labelled values in the text, form cells included; seals, pictures, faces and barcodes besides. Returns the new image and where it erased, never what it said | [De-identification API](docs/en/redact-api.md) |
+| Redact | `redact` | Erases personal data from an image or a PDF, in black or as blank paper: Taiwan ID, resident certificate, passport, health card, phone, e-mail, card, address and labelled values in the text, form cells included, and names with no label (Apple's on-device model); seals, pictures, faces and barcodes besides. Returns the new image and where it erased, never what it said | [De-identification API](docs/en/redact-api.md) |
 
 Each service is one folder under `services/`; see [Add a service](docs/en/development.md#add-a-service).
 

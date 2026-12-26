@@ -143,6 +143,7 @@ class Redact:
     redact_max_pages: Positive
     redact_pdf_dpi: Annotated[int, Between(72, 300)]
     redact_rules_file: Path | None  # read by services/redact/src/redaction/detect.py, which has no use for the rest
+    redact_name_model: bool
 
 
 @dataclass(frozen=True)

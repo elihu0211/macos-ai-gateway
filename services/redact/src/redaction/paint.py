@@ -1,6 +1,7 @@
 """Paint the boxes out of an image."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -57,17 +58,17 @@ def _checked(image: Image.Image, reading: Reading) -> Image.Image:
 
 
 def analyze(image: Image.Image, reading: Reading, options: Options = Options(),
-            detect: Detector = vision_boxes) -> list[Finding]:
+            detect: Detector = vision_boxes, names: Sequence[str] = ()) -> list[Finding]:
     """(image, reading of the same image) -> what would be painted, without painting it."""
-    return plan(_checked(image, reading), reading, options, detect)
+    return plan(_checked(image, reading), reading, options, detect, names=names)
 
 
 def redact(image: Image.Image, reading: Reading, options: Options = Options(),
-           detect: Detector = vision_boxes) -> tuple[Image.Image, list[Finding]]:
+           detect: Detector = vision_boxes, names: Sequence[str] = ()) -> tuple[Image.Image, list[Finding]]:
     """(image, reading of the same image) -> (the image with the data painted over, what was found)."""
     image = _checked(image, reading)
     lines = rulings(image)
-    findings = plan(image, reading, options, detect, lines)
+    findings = plan(image, reading, options, detect, lines, names)
     # a table line that crosses a box of text is the table's, and stays; it is never kept inside a seal, a picture,
     # a face or a barcode, whose strokes it could be made of
     keep = protected(lines, [finding.box for finding in findings if finding.source in ("text", "review")])
