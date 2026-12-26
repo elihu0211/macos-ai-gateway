@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-client = ["openai>=2"]
+client = ["openai>=3.74.1"]
 
 [tool.uv]
 environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
