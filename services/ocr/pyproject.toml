@@ -14,7 +14,7 @@ dependencies = [
     "pyobjc-framework-quartz>=13.1",
     "pyobjc-framework-vision>=13.1",
     "pypdfium2>=5",
-    "python-multipart>=0.0.20",
+    "python-multipart>=0.0.37",
     "pyyaml>=6",
     "safetensors>=0.5",
     "sikadeer-flash-ocr",
