@@ -53,6 +53,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `OCR_QUEUE_FAST`, `OCR_QUEUE_DUAL`, `OCR_QUEUE_FULL` | 128, 64, 32 | Jobs that may wait for each pool |
 | `OCR_BATCH_LINES` | 64 | Disputed lines merged into one decoder call; 0 turns merging off |
 | `OCR_JOB_TIMEOUT` | 300 | Seconds before a hung worker is replaced |
+| `OCR_QUEUE_MAX_WAIT` | 100 | Seconds a request whose caller is waiting for the answer may wait in a queue before it gets a 429. The default stays under the 125 seconds Cloudflare waits. Pages of stored documents are not limited. 0 is no limit |
 | `OCR_MAX_BODY_MB` | 32 | Largest request |
 | `OCR_SYNC_MAX_PAGES` | 5 | Most pages of a PDF or TIFF that `POST /v1/ocr` reads while the caller waits; longer files go to the Documents API |
 | `OCR_BODY_BUDGET_MB` | 4096 | Request bodies the service holds at one time, added up; the next one gets a 429. While it waits, a request takes about twice its size in memory. 0 is no limit |
@@ -74,6 +75,7 @@ See the [De-identification API](redact-api.md). It reads pages through the OCR s
 | `REDACT_WORKERS` | One per 2 cores, efficiency cores not counted, 1 to 4 | Worker processes; each holds a page while the OCR service reads it |
 | `REDACT_QUEUE` | 32 | Jobs that may wait |
 | `REDACT_JOB_TIMEOUT` | 900 | Seconds before a hung worker is replaced |
+| `REDACT_QUEUE_MAX_WAIT` | 100 | As `OCR_QUEUE_MAX_WAIT`, for de-identification |
 | `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | The OCR service that reads the pages |
 | `REDACT_OCR_TIMEOUT` | 300 | Seconds to wait for one reading |
 | `REDACT_MAX_BODY_MB` | 32 | Largest request |
@@ -103,6 +105,7 @@ Native Apple Silicon MLX BF16 VLM service (`services/mlx-ocr/`, `paddleocr-vl` a
 | `MLX_OCR_PORT` | 8004 | Loopback port of the service |
 | `MLX_OCR_QUEUE` | 16 | Requests that may wait |
 | `MLX_OCR_JOB_TIMEOUT` | 300 | Seconds before a hung inference is ended. The gateway waits for the larger of this value and 600 |
+| `MLX_OCR_QUEUE_MAX_WAIT` | 100 | As `OCR_QUEUE_MAX_WAIT`, for the MLX models |
 | `MLX_OCR_MAX_BODY_MB` | 32 | Largest request body |
 | `MLX_OCR_BODY_BUDGET_MB` | 1024 | Request bodies held at once; 0 is no limit |
 | `MLX_OCR_MAX_MEGAPIXELS` | 50 | Largest image |

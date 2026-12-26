@@ -153,7 +153,8 @@ async def submit(pool, function, payload, request, batch=False):
 
     tenant = tenant_from_headers(request.headers)
     priority = priority_from_headers(request.headers)
-    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted, tenant=tenant, priority=priority)
+    return await state["pools"][pool].run(function, payload, batch=batch, wanted=wanted, tenant=tenant, priority=priority,
+                                          max_wait=settings.ocr_queue_max_wait)
 
 
 def require(*models):

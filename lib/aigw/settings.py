@@ -102,6 +102,7 @@ class Ocr:
     ocr_queue_full: Count
     ocr_batch_lines: Count
     ocr_job_timeout: Positive
+    ocr_queue_max_wait: Count
     ocr_fast_max_memory_mb: Count | None  # None: services/ocr/worker.py decides, it depends on the GPU
     ocr_dual_max_memory_mb: Count | None
     ocr_full_max_memory_mb: Count
@@ -134,6 +135,7 @@ class Redact:
     redact_workers: Count | None
     redact_queue: Count
     redact_job_timeout: Positive
+    redact_queue_max_wait: Count
     redact_ocr_url: Url
     redact_ocr_timeout: Positive
     redact_max_memory_mb: Count
@@ -153,6 +155,7 @@ class MlxOcr:
     mlx_ocr_port: Port
     mlx_ocr_queue: Count
     mlx_ocr_job_timeout: Positive
+    mlx_ocr_queue_max_wait: Count
     mlx_ocr_max_body_mb: Positive
     mlx_ocr_body_budget_mb: Count
     mlx_ocr_max_megapixels: Positive

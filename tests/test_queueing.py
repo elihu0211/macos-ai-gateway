@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 from aigw import queueing  # noqa: E402
 from aigw.memory import MB, footprint  # noqa: E402
 from aigw.queueing import (  # noqa: E402
-    Abandoned, Bodies, Cores, JobFailed, Lane, Overloaded, Rejected, WorkerFailed, WorkerPool)
+    Abandoned, Bodies, Cores, JobFailed, Lane, FairLock, Overloaded, Rejected, WorkerFailed, WorkerPool)
 
 kept = []  # what the jobs below leave in memory
 
@@ -99,6 +99,31 @@ class LaneTest(unittest.IsolatedAsyncioTestCase):
                     pass
             self.assertGreaterEqual(caught.exception.retry_after, 1)
         self.assertEqual((lane.pending, lane.rejected), (0, 1))
+
+
+class MaxWaitTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_job_that_no_process_takes_in_time_is_refused_and_never_run(self):
+        pool = WorkerPool(1)
+        try:
+            running = asyncio.create_task(pool.run(time.sleep, 1.0, max_wait=0.2))
+            await asyncio.sleep(0.05)
+            started = time.perf_counter()
+            with self.assertRaises(Overloaded):
+                await pool.run(time.sleep, 30.0, max_wait=0.2)
+            self.assertLess(time.perf_counter() - started, 0.8)
+            await running  # a job that has begun is not cut off by the limit on waiting
+            await asyncio.wait_for(pool.run(time.sleep, 0), 5)  # the refused one does not hold up the next
+        finally:
+            await pool.close()
+
+    async def test_the_lock_is_given_up_after_waiting_and_stays_usable(self):
+        lock = FairLock()
+        async with lock.hold():
+            with self.assertRaises(Overloaded):
+                async with lock.hold(max_wait=0.05):
+                    pass
+        async with lock.hold(max_wait=0.05):
+            pass
 
 
 class Upload:

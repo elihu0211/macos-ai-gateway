@@ -122,7 +122,9 @@ class FairLock:
         self._busy = False
 
     @contextlib.asynccontextmanager
-    async def hold(self, tenant: str = "default", priority: int = PRIORITY_NORMAL) -> AsyncGenerator[None]:
+    async def hold(self, tenant: str = "default", priority: int = PRIORITY_NORMAL,
+                   max_wait: float = 0) -> AsyncGenerator[None]:
+        """Raises Overloaded when the lock is not free within `max_wait` seconds; 0 waits as long as it takes."""
         band = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
         if not self._busy:
             self._busy = True
@@ -140,6 +142,9 @@ class FairLock:
             self._bands[band].append(tenant)
         queue.append(fut)
         try:
+            if max_wait and not (await asyncio.wait([fut], timeout=max_wait))[0]:
+                fut.cancel()  # _wake_next passes over it
+                raise _waited_too_long(max_wait)
             await fut
         except BaseException:
             if fut.done() and not fut.cancelled():
@@ -149,6 +154,10 @@ class FairLock:
             yield
         finally:
             self._wake_next()
+
+
+def _waited_too_long(max_wait: float) -> Overloaded:
+    return Overloaded(f"waited more than {max_wait:g} seconds in the queue, retry later", 10)
 
 
 def priority_from_headers(headers: Mapping[str, str]) -> int:
@@ -427,6 +436,7 @@ class _Job:
         self.tenant = tenant
         self.priority = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
         self.future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self.taken = False  # a process has it: it can no longer wait too long
 
 
 class WorkerPool:
@@ -471,22 +481,24 @@ class WorkerPool:
     @overload
     async def run[T, R](self, function: Callable[[list[T]], list[R]], payload: list[T], batch: Literal[True],
                         wanted: Callable[[], Awaitable[bool]] | None = None,
-                        tenant: str = "default", priority: int = PRIORITY_NORMAL) -> list[R]: ...
+                        tenant: str = "default", priority: int = PRIORITY_NORMAL, max_wait: float = 0) -> list[R]: ...
 
     @overload
     async def run[P, R](self, function: Callable[[P], R], payload: P, batch: Literal[False] = False,
                         wanted: Callable[[], Awaitable[bool]] | None = None,
-                        tenant: str = "default", priority: int = PRIORITY_NORMAL) -> R: ...
+                        tenant: str = "default", priority: int = PRIORITY_NORMAL, max_wait: float = 0) -> R: ...
 
     @overload
     async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> Any: ...
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL, max_wait: float = 0) -> Any: ...
 
     async def run(self, function: Callable[[Any], Any], payload: Any, batch: bool = False,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> Any:
-        """Queue `function(payload)` with priority bands and per-tenant round-robin fairness."""
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL, max_wait: float = 0) -> Any:
+        """Queue `function(payload)` with priority bands and per-tenant round-robin fairness.
+
+        Raises Overloaded when no process has taken it within `max_wait` seconds; 0 waits as long as it takes."""
         band = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
         job = _Job(function, payload, batch, wanted, tenant=tenant, priority=band)
         key = (band, tenant)
@@ -497,7 +509,18 @@ class WorkerPool:
             self._priority_tenants[band].append(tenant)
         queue.append(job)
         self.arrived.set()
-        return await job.future
+        if not max_wait:
+            return await job.future
+
+        def expire() -> None:
+            if not job.taken and not job.future.done():
+                job.future.set_exception(_waited_too_long(max_wait))  # _take passes over it
+
+        timer = asyncio.get_running_loop().call_later(max_wait, expire)
+        try:
+            return await job.future
+        finally:
+            timer.cancel()
 
     async def close(self) -> None:
         tasks = [*self.tasks, *self.reloads]
@@ -566,6 +589,7 @@ class WorkerPool:
         for job in batch:
             if job.future.done():
                 continue
+            job.taken = True
             if job.wanted and not await job.wanted():
                 job.future.set_exception(Abandoned())
                 continue
