@@ -14,7 +14,8 @@ from pathlib import Path
 
 from redaction.detect import is_label
 
-HELPER = Path(__file__).resolve().parents[2] / "find-names-native"
+# under var/, which every version ignores: going back to one without this file leaves the checkout clean for update.sh
+HELPER = Path(__file__).resolve().parents[4] / "var" / "find-names-native"
 PIECE = 1500  # characters of one question; the model has a context of 8192 tokens, the answer included
 TIMEOUT = 60  # seconds for one question
 LONGEST = 40  # a "name" longer than this is a sentence the model copied

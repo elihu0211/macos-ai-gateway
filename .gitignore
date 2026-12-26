@@ -13,5 +13,4 @@ models/
 var/
 lib/aigw/pdfchild-native
 services/ocr/vision-docs-native
-services/redact/find-names-native
 services/ocr/libpreprocess_native.dylib

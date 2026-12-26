@@ -21,9 +21,10 @@ if command -v swiftc >/dev/null && [ -f services/ocr/src/pipeline/vision_docs.sw
     echo "warning: could not compile services/ocr/vision-docs-native; RecognizeDocumentsRequest disabled" >&2
 fi
 if command -v swiftc >/dev/null && [ -f services/redact/src/redaction/find_names.swift ]; then
-  echo "== building native name finder (services/redact/find-names-native)"
-  swiftc -O -parse-as-library services/redact/src/redaction/find_names.swift -o services/redact/find-names-native ||
-    echo "warning: could not compile services/redact/find-names-native; names are found by their labels only" >&2
+  echo "== building native name finder (var/find-names-native)"
+  mkdir -p var
+  swiftc -O -parse-as-library services/redact/src/redaction/find_names.swift -o var/find-names-native ||
+    echo "warning: could not compile var/find-names-native; names are found by their labels only" >&2
 fi
 if command -v clang++ >/dev/null && [ -f services/ocr/src/pipeline/preprocess/native_lighting.cpp ]; then
   echo "== building native preprocessing library (services/ocr/libpreprocess_native.dylib)"
