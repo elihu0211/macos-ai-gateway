@@ -262,7 +262,7 @@ LiteLLM 內建的 `/v1/ocr` 只接 Mistral 這類供應商，Chat Completions �
 | 用 `order` 分流 | 否 | 失敗的呼叫會再送一次 |
 | 把 `/v1/ocr` 直接轉送到服務（pass-through） | 否 | 服務要自己驗金鑰，也套不到模型的速率限制與用量 |
 
-實測於 LiteLLM 1.113.7（2026-12）；升級時由 CI 的 install 工作再驗。
+實測於 LiteLLM 1.114.3（2026-12）；升級時由 CI 的 install 工作再驗。
 
 ### 用程序，不用執行緒
 
@@ -426,7 +426,7 @@ launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在�
 
 | 問題 | 原因 | 本倉庫的做法 |
 | :--- | :--- | :--- |
-| `/ui` 回 404 | LiteLLM 1.114.x 的 PyPI 套件沒帶管理介面（[BerriAI/litellm#59358](https://github.com/BerriAI/litellm/pull/59358)，查證於 2026-12） | 釘 1.113.7；`setup.sh` 會檢查介面檔案在不在 |
+| `/ui` 回 404 | LiteLLM 1.114.0–1.114.2 的 PyPI 套件沒帶管理介面（[BerriAI/litellm#59341](https://github.com/BerriAI/litellm/issues/59341)，查證於 2026-12） | 用 1.114.3 以上；`setup.sh` 會檢查介面檔案在不在 |
 | pip 裝完連不上資料庫 | `proxy` extra 不含 Prisma | 加裝 `extra-proxy` 並 `prisma generate` |
 | 報表 view 建不起來 | LiteLLM 以英文錯誤訊息判斷，非英文語系的 PostgreSQL 回自己的語言 | 只把 `litellm` 資料庫的 `lc_messages` 設為 `C` |
 
