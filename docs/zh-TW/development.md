@@ -143,7 +143,7 @@ CI 不放任何密鑰，因此用 `SKIP_GATED_MODELS=1` 略過需要授權下載
 | :--- | :--- |
 | 任何改動 | `scripts/test.sh`，服務已啟動時再跑 `scripts/test.sh --live` |
 | `lib/aigw/`、`pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
-| `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`，再在 OCR 服務執行中跑 `services/redact/smoke.py 8002` |
+| `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`，再在 OCR 服務執行中跑 `services/redact/smoke.py 8002`。改到姓名偵測另跑 `services/redact/evaluate_names.py` |
 | `services/mlx-ocr/` | `uv run --project services/mlx-ocr python -m unittest discover -s services/mlx-ocr/tests`，服務已啟動時再跑 `services/mlx-ocr/smoke.py 8004` |
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |

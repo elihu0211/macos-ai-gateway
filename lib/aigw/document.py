@@ -215,9 +215,11 @@ def redacted(result: Mapping[str, Any], uri: str) -> dict[str, Any]:
     """The answer of the de-identification service -> a document. Places only: nothing that was read is in it."""
     reports: list[Mapping[str, Any]] = result["pages"] or [{"page": 1, "width": result["width"],
                                                             "height": result["height"], "review": result["review"],
-                                                            "truncated": result["truncated"]}]
+                                                            "truncated": result["truncated"],
+                                                            "name_model": result.get("name_model")}]
     warnings = [{"page": report["page"], "code": code} for report in reports
-                for code, holds in (("truncated", report["truncated"]), ("unsettled_lines", report["review"] > 0))
+                for code, holds in (("truncated", report["truncated"]), ("unsettled_lines", report["review"] > 0),
+                                    ("names_unchecked", report.get("name_model") is False))
                 if holds]
     produced: str | None = result["image"] or result["pdf"]
     output = None

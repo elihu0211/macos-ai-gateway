@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from redaction.color import red_boxes
-from redaction.detect import ENTITIES, Hit, find, is_label, label_kinds, value_span
+from redaction.detect import ENTITIES, Hit, find, is_label, label_kinds, normalise, value_span
 from redaction.rulings import Rulings, fence, rulings
 from redaction.shapes import Box, Detector, Gray, Mask, Polygon
 
@@ -88,7 +88,24 @@ def runs_up_or_down(line: Line) -> bool:
     return abs(y1 - y0) > abs(x1 - x0)
 
 
-def text_findings(reading: Reading, options: Options, lines: Rulings | None = None) -> list[Finding]:
+def named_hits(text: str, names: Sequence[str], others: Sequence[Hit]) -> list[Hit]:
+    """Every place in `text` where one of `names` stands, except where a rule found a name already. A name in Latin
+    letters is not looked for inside a longer word: Ann is not in Annual."""
+    norm, origin = normalise(text)
+    taken = [(h.start, h.end) for h in others if h.kind == "name"]
+    out: list[Hit] = []
+    for name in sorted(names, key=len, reverse=True):  # the longest first, so 王小明 is one hit and not 小明 too
+        pattern = re.escape(normalise(name)[0])
+        for match in re.finditer(rf"(?<![A-Za-z]){pattern}(?![A-Za-z])" if name.isascii() else pattern, norm):
+            start, end = origin[match.start()], origin[match.end() - 1] + 1
+            if not any(start < b and a < end for a, b in taken):
+                taken.append((start, end))
+                out.append(Hit("name", start, end))
+    return out
+
+
+def text_findings(reading: Reading, options: Options, lines: Rulings | None = None,
+                  names: Sequence[str] = ()) -> list[Finding]:
     """The boxes of the personal data the text of the reading holds.
 
     A line with no character boxes is painted whole, because a hit somewhere in it cannot be placed closer; a
@@ -120,8 +137,11 @@ def text_findings(reading: Reading, options: Options, lines: Rulings | None = No
 
     out: list[Finding] = []
     seen: set[tuple[int, str, int, int]] = set()
+    cells = cell_values(reading, options)  # values in cells of their own, away from their labels
     for line in reading.lines:
         hits = find(line.text, options.entities) if options.entities else []
+        if names and "name" in options.entities:
+            hits += named_hits(line.text, names, [*hits, *(hit for other, hit in cells if other is line)])
         if options.mask_review and line.status == "review":
             box = held(line.bbox, grow(line.bbox, pad, width, height))
             out += [Finding(hit.kind, box, "text") for hit in hits] or [Finding("review", box, "review")]
@@ -129,7 +149,7 @@ def text_findings(reading: Reading, options: Options, lines: Rulings | None = No
         for hit in hits:
             seen.add((id(line), hit.kind, hit.start, hit.end))
             out.append(place(line, hit))
-    for line, hit in cell_values(reading, options):  # a value in a cell of its own, away from its label
+    for line, hit in cells:
         if (id(line), hit.kind, hit.start, hit.end) not in seen:
             out.append(place(line, hit))
     return out
@@ -285,13 +305,14 @@ def snap(gray: Gray, finding: Finding, lines: Mask | None = None) -> Finding:
 
 
 def plan(image: Image.Image, reading: Reading, options: Options = Options(), detect: Detector = vision_boxes,
-         lines: Rulings | None = None) -> list[Finding]:
-    """Every box to paint on this picture, from the text of the reading and from what is not text. `lines` are the
+         lines: Rulings | None = None, names: Sequence[str] = ()) -> list[Finding]:
+    """Every box to paint on this picture, from the text of the reading and from what is not text. `names` are the
+    names found in that text by other means than the rules (redaction.names). `lines` are the
     table lines of the picture, found here if they are not given."""
-    found = text_findings(reading, options)
+    found = text_findings(reading, options, names=names)
     if found:
         lines = rulings(image) if lines is None else lines
-        found = text_findings(reading, options, lines)
+        found = text_findings(reading, options, lines, names)
         gray: Gray = np.asarray(image.convert("L"), dtype=np.int16)
         found = [snap(gray, finding, lines.both) for finding in found]
     return found + visual_findings(image, reading, options, detect)

@@ -31,6 +31,7 @@ from PIL import Image  # noqa: E402
 from test_redaction import line, region  # noqa: E402
 
 SECRET = "A123456789"
+jobs.NAME_MODEL = False  # no test asks the model of this Mac; test_names.py stands in for it
 
 
 def uri_of(value: str | None) -> str:

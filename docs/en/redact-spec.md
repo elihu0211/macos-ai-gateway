@@ -172,7 +172,8 @@ sequenceDiagram
 | `phone` | libphonenumber, and a pattern for what is shaped like a Taiwan number | The numbers that exist in Taiwan's plan: mobile, landline, toll-free, in brackets or with an extension | A number split across two lines |
 | `email` | Pattern | The format | An address split across two lines |
 | `card` | Pattern | Luhn, from python-stdnum | A number that does not pass Luhn, such as one misread |
-| `account`, `name`, `passport`, `health_card`, `arc` (old kind) | The value after a label, on the same line or in the next cell | The label | A value with no label; a name longer than four characters |
+| `account`, `name`, `passport`, `health_card`, `arc` (old kind) | The value after a label, on the same line or in the next cell | The label | A value with no label; a labelled name longer than four characters |
+| `name` | Apple's on-device model, asked beside the rules | The model | A nickname or an unusual name; a name broken over two lines |
 | `arc` (new kind) | Pattern | The check digit, with 8 or 9 where a national ID has 1 or 2 | A number the reading got wrong |
 | `address` | Pattern | A road (路, 街, 大道) followed by a number ending in 號, with the county, district, village, section, lane, alley, floor and room around them when written | An address with no road or no 號, such as one that names a village only |
 | `seal`, `image` | Regions from the layout model | The model | Anything the model does not class as a seal or a picture |
@@ -207,7 +208,7 @@ Every component is open source under a licence that this project, which is MIT, 
 | Taiwan national ID check | A table in `rules.toml` | | No maintained, documented package for a person's number was found: python-stdnum's Taiwan module is the company number only, and the other PyPI projects are single-purpose. The table is data, and a test checks every letter against the official one |
 | Other fixed-format personal data | Python `re`, from `rules.toml` | Standard library | Exact for e-mail, the labelled values and the address form; a pattern is a line in a file |
 | Faces and barcodes | Apple Vision, through PyObjC | Part of macOS; PyObjC is MIT | On the device, nothing to ship; the payload of a code is never decoded |
-| Names without a label | **Not used** | | CKIP Transformers, and the CKIP models on Hugging Face, are GPL-3.0. Shipping them in an MIT project is a licensing decision for the maintainer, so it is open ([below](#open-decisions)) |
+| Names without a label | Apple's on-device model (Foundation Models) | Part of macOS | No model to bundle. CKIP Transformers and the CKIP models on Hugging Face are GPL-3.0 and are not used; Apple's `NLTagger` found 11 of 172 made-up names |
 | Photos, handwritten signatures | **Not used** | | Ultralytics YOLO is AGPL-3.0. A detector under Apache 2.0 or MIT has still to be chosen and evaluated |
 
 ## Compared with mainstream designs
@@ -219,7 +220,7 @@ Every component is open source under a licence that this project, which is MIT, 
 | The caller names the kinds to find (DLP `infoTypes`) | `entities`, `visual` | Adopted |
 | Each finding has a likelihood and a threshold can be set (DLP `minLikelihood`) | A rule either matches or not | Gap: no threshold to trade over-redaction against misses |
 | Formats, checksums and context words together (Presidio, DLP) | Patterns, checksums, field labels | Adopted |
-| Named-entity recognition for names (DLP `PERSON_NAME`, Presidio) | Only labelled names | Gap, held up by licences (see above) |
+| Named-entity recognition for names (DLP `PERSON_NAME`, Presidio) | Apple's on-device model beside the labelled rule | Adopted, where the Mac has the model |
 | Custom detectors and lists (DLP custom infoTypes, Presidio allow and deny lists) | A rules file loaded at start | Partly adopted: no per-request lists |
 | Taiwan-specific kinds (the DLP list shows national ID and passport) | Also resident certificate, health card, account, Taiwan phone numbers and addresses | Built here for local paperwork |
 | The output keeps the document's structure (Azure document PII) | A PDF is always rebuilt as pictures | Not adopted: better to lose selectable text than to keep anything hidden underneath |
@@ -262,6 +263,8 @@ Erasing took 0.14 s for twelve boxes on a full A4 page at 200 dpi, plus the read
 Not yet checked: handwriting, whether a handwritten name or a signature is read and found at all; `hybrid-ocr` (its models are gated and were not on that machine), faces in a real photograph, and a PDF of the full 20 pages. A PDF through the gateway is checked by CI's install job, which passed on `main` on 2026-12-22.
 
 ### Recall
+
+On 2026-12-26 the same pages were scored on the server with the model on: `name` went from 33.3 % to 100 % recall (72 of 72), every box still on personal data and none of the fields to keep touched. `evaluate_names.py`, text only, found 167 of 172 names and painted nothing in 35 texts without one. The table below is the earlier run with rules alone.
 
 The checks above show that features work, not how good detection is. [Presidio's evaluation](https://presidio.dataprivacystack.org/evaluation/) measures precision, recall and F-beta, holds that recall matters more than precision for personal data, and suggests β = 2. `services/redact/evaluate.py` measures that way on generated pages (`score` needs the OCR and de-identification services running):
 
@@ -307,7 +310,7 @@ The numbers show where the rules fall short, but they are **not the recall on re
 
 | Decision | What it needs |
 | :--- | :--- |
-| Names without a label | A licence call on GPL models, or a model under a permissive licence, held to the [recall](#recall) measurement |
+| Names without a label: is the model enough | Measuring Apple's model on a test set of real layouts and handwriting; a Mac without it still has the gap |
 | Names after other labels (負責人, 承辦人 and so on) | The labels added to the name rule in `rules.toml`, checking that what is not a name after them, such as a company, is not painted |
 | Addresses without a road | Address detection for township and village plus house number |
 | Handwritten signatures and photos | A detector under a permissive licence, and evaluation pages with handwriting and photographs |

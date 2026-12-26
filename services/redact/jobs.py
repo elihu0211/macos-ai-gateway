@@ -18,6 +18,7 @@ from PIL import Image, UnidentifiedImageError
 settings = load(Redact)
 OCR_URL = settings.redact_ocr_url
 OCR_TIMEOUT = settings.redact_ocr_timeout
+NAME_MODEL = settings.redact_name_model
 MAX_PIXELS = settings.redact_max_megapixels * 1_000_000
 MAX_PAGES = settings.redact_max_pages
 PDF_DPI = settings.redact_pdf_dpi
@@ -37,6 +38,7 @@ class PageReport(TypedDict):
     height: int
     review: int
     truncated: bool
+    name_model: bool | None
 
 
 class Result(TypedDict):
@@ -51,6 +53,8 @@ class Result(TypedDict):
     ocr_model: str
     review: int  # lines hybrid-ocr could not settle, and with either engine those under a red stamp
     truncated: bool  # the reading ran too long, so lines may be missing
+    # whether Apple's model looked for names in all of the text; None when names were not asked for
+    name_model: bool | None
 
 
 class Answer(Result):
@@ -157,14 +161,25 @@ def read(client: aigw_client.OcrClient, job: Job, raw: bytes, media_type: str) -
     return client.read(raw, media_type, char_boxes=job.ocr_model != "apple-vision", task="json" if layout else "text")
 
 
+def names_on(job: Job, reading: aigw_client.Reading) -> tuple[tuple[str, ...], bool | None]:
+    """(the names the model finds in the text of the reading, whether it looked at all of it)"""
+    if "name" not in job.options.entities:
+        return (), None
+    if not NAME_MODEL:
+        return (), False
+    names = redaction.find_names("\n".join(line.text for line in reading.lines))
+    return names.found, names.complete
+
+
 def run_image(job: Job, raw: bytes, media_type: str, client: aigw_client.OcrClient) -> Result:
     image = decode(raw)
     reading = read(client, job, raw, media_type)
+    names, name_model = names_on(job, reading)
     painted: Image.Image | None
     if job.dry_run:
-        painted, findings = None, redaction.analyze(image, reading, job.options)
+        painted, findings = None, redaction.analyze(image, reading, job.options, names=names)
     else:
-        painted, findings = redaction.redact(image, reading, job.options)
+        painted, findings = redaction.redact(image, reading, job.options, names=names)
     return Result(
         image=data_uri("image/png", png(painted)) if painted is not None else None,
         pdf=None,
@@ -175,6 +190,7 @@ def run_image(job: Job, raw: bytes, media_type: str, client: aigw_client.OcrClie
         ocr_model=reading.engine,
         review=reading.review,
         truncated=reading.truncated,  # the reading ran too long, so lines may be missing
+        name_model=name_model,
     )
 
 
@@ -188,15 +204,17 @@ def run_pdf(job: Job, raw: bytes, client: aigw_client.OcrClient) -> Result:
     with redaction.open_pages(raw, dpi, MAX_PAGES, MAX_PIXELS) as (_, rendered):
         for number, image in enumerate(rendered, start=1):
             reading = read(client, job, png(image), "image/png")
+            names, name_model = names_on(job, reading)
             if job.dry_run:
-                found = redaction.analyze(image, reading, job.options)
+                found = redaction.analyze(image, reading, job.options, names=names)
             else:
-                painted, found = redaction.redact(image, reading, job.options)
+                painted, found = redaction.redact(image, reading, job.options, names=names)
                 painted_pages.append(redaction.page_pdf(painted, dpi))
             engine = reading.engine
             findings += [report(f, number) for f in found]
             pages.append(PageReport(page=number, width=reading.width, height=reading.height,
-                                    review=reading.review, truncated=reading.truncated))
+                                    review=reading.review, truncated=reading.truncated,
+                                    name_model=name_model))
     return Result(
         image=None,
         pdf=data_uri("application/pdf", redaction.merge(painted_pages)) if not job.dry_run else None,
@@ -207,4 +225,5 @@ def run_pdf(job: Job, raw: bytes, client: aigw_client.OcrClient) -> Result:
         ocr_model=engine,
         review=sum(p["review"] for p in pages),
         truncated=any(p["truncated"] for p in pages),
+        name_model=None if "name" not in job.options.entities else all(p["name_model"] for p in pages),
     )

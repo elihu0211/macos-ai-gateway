@@ -172,7 +172,8 @@ sequenceDiagram
 | `phone` | libphonenumber，加上一個樣式，抓長得像臺灣號碼的 | 臺灣號碼計畫裡真的有的號碼：手機、市話、免付費，有括號或分機也行 | 分在兩行的號碼 |
 | `email` | 樣式 | 格式 | 分在兩行的地址 |
 | `card` | 樣式 | Luhn，由 python-stdnum 算 | 通不過 Luhn 的號碼，例如讀錯的 |
-| `account`、`name`、`passport`、`health_card`、`arc`（舊式） | 標籤後面的值，在同一行或在下一格 | 標籤 | 沒有標籤的值；超過四個字的姓名 |
+| `account`、`name`、`passport`、`health_card`、`arc`（舊式） | 標籤後面的值，在同一行或在下一格 | 標籤 | 沒有標籤的值；有標籤但超過四個字的姓名 |
+| `name` | 和規則並用的 Apple 裝置端模型 | 模型 | 暱稱或少見的名字；跨兩行的姓名 |
 | `arc`（新式） | 樣式 | 檢查碼，第二碼是 8 或 9（身分證是 1 或 2） | 辨識讀錯的號碼 |
 | `address` | 樣式 | 路名（路、街、大道），接著是以「號」結尾的門牌；寫出來的縣市、區、村里、段、巷、弄、樓、室也一併算入 | 沒有路名或沒有「號」的地址，例如只寫到村的 |
 | `seal`、`image` | 版面模型的區塊 | 模型 | 模型沒有歸為印章或圖片的東西 |
@@ -207,7 +208,7 @@ sequenceDiagram
 | 臺灣身分證檢查 | `rules.toml` 裡的一張表 | | 沒找到維護中又有文件的個人號碼套件：python-stdnum 的臺灣模組只有公司統編，PyPI 上其他專案都是單一用途。這張表是資料，測試會把每個字母和官方的對照 |
 | 其他固定格式個資 | Python `re`，樣式來自 `rules.toml` | 標準函式庫 | Email、有標籤的值與地址格式都能精確比對；一個樣式就是檔案裡的一段 |
 | 人臉與條碼 | Apple Vision，經 PyObjC | macOS 內建；PyObjC 為 MIT | 在裝置上執行，沒有東西要發佈；條碼內容從不解碼 |
-| 沒有標籤的姓名 | **不用** | | CKIP Transformers 與 Hugging Face 上的 CKIP 模型都是 GPL-3.0。把它放進 MIT 專案是維護者要做的授權決定，所以列為待決定（[見下](#待決定的事)） |
+| 沒有標籤的姓名 | Apple 裝置端模型（Foundation Models） | 系統內建 | 不必把模型收進專案。CKIP Transformers 與 Hugging Face 上的 CKIP 模型是 GPL-3.0，不用；Apple 的 `NLTagger` 在假資料上 172 個姓名只找到 11 個 |
 | 照片、手寫簽名 | **不用** | | Ultralytics YOLO 是 AGPL-3.0。Apache 2.0 或 MIT 授權的偵測器還沒選定與評測 |
 
 ## 和主流設計的對照
@@ -219,7 +220,7 @@ sequenceDiagram
 | 呼叫端指定要找的類型（DLP 的 `infoTypes`） | `entities`、`visual` | 採用 |
 | 每個發現有可能性分數，可設門檻（DLP 的 `minLikelihood`） | 規則只有中或不中 | 缺口：不能用門檻在多塗和漏塗之間調整 |
 | 固定格式、檢查碼、上下文詞並用（Presidio、DLP） | 樣式、檢查碼、欄位標籤 | 採用 |
-| 用具名實體辨識找姓名（DLP 的 `PERSON_NAME`、Presidio） | 只找有標籤的姓名 | 缺口，卡在授權（見上） |
+| 用具名實體辨識找姓名（DLP 的 `PERSON_NAME`、Presidio） | Apple 裝置端模型和標籤規則並用 | 採用，限有這個模型的 Mac |
 | 自訂偵測器與清單（DLP 的 custom infoTypes、Presidio 的 allow／deny list） | 啟動時載入的規則檔 | 部分採用：沒有請求層級的清單 |
 | 臺灣專屬類型（DLP 清單查到身分證字號與護照） | 另有居留證、健保卡、帳號、臺灣電話與地址 | 為本地單據自建 |
 | 輸出保留原文件結構（Azure 的文件 PII） | PDF 一律重建成圖片 | 不採用：寧可失去可選取的文字，也不留藏在底下的內容 |
@@ -262,6 +263,8 @@ python3 services/redact/smoke.py
 還沒檢查的：手寫內容（手寫的姓名與簽名到底讀不讀得出來、找不找得到）；`hybrid-ocr`（模型需授權下載，那台機器上沒有）、真實照片裡的人臉，以及整整 20 頁的 PDF。經閘道送 PDF 由 CI 的 install 工作檢查（2026-12-22 在 `main` 通過）。
 
 ### 召回率
+
+2026-12-26 在伺服器上開啟模型重量同一組頁面：`name` 的 recall 由 33.3 % 變成 100 %（72／72），框仍然全部落在個資上，該保留的欄位沒被碰到。只量文字的 `evaluate_names.py` 在 172 個姓名中找到 167 個，35 段沒有姓名的文字沒有誤塗。下表是之前只用規則的結果。
 
 上面是功能檢查，不是偵測品質的數字。[Presidio 的評估方式](https://presidio.dataprivacystack.org/evaluation/)量 precision、recall 與 F-beta，認為個資偵測的 recall 比 precision 重要，建議 β＝2。`services/redact/evaluate.py` 照這個量法，在產生的頁面上量（`score` 需要 OCR 與去識別化服務在跑）：
 
@@ -307,7 +310,7 @@ uv run --locked --project services/redact python services/redact/evaluate.py sco
 
 | 決定 | 需要什麼 |
 | :--- | :--- |
-| 沒有標籤的姓名 | 對 GPL 模型做授權判斷，或找寬鬆授權的模型；用[召回率](#召回率)的評測約束它 |
+| 沒有標籤的姓名：模型夠不夠 | 用真實版面與手寫的評測集量 Apple 模型；沒有模型的 Mac 仍是缺口 |
 | 其他標籤後的姓名（負責人、承辦人等） | 在 `rules.toml` 的姓名規則加標籤，並確認標籤後不是姓名時（例如公司名稱）不會誤塗 |
 | 沒有路名的地址 | 地址偵測支援鄉鎮、村里加門牌號 |
 | 手寫簽名與照片 | 寬鬆授權的偵測器，以及含手寫與照片的評測頁面 |

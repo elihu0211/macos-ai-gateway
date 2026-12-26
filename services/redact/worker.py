@@ -3,7 +3,7 @@
 An image or a PDF goes in; the same page comes out with personal data painted over, and a list of what was
 painted and where (never what it said). A PDF is read page by page and rebuilt from the painted pictures, so
 its text layer does not come along. The page is read by the OCR service on this machine, the data is found in
-the text by rules and checksums, and what is not text (seals, pictures, faces, barcodes) by the layout model
+the text by rules and checksums (names without a label by Apple's on-device model), and what is not text (seals, pictures, faces, barcodes) by the layout model
 and Apple Vision. Worker processes do the work, so a hung job is killed without disturbing the others.
 
 A request takes its place before any pixel is decoded, so an overloaded service answers 429 at once.

@@ -4,7 +4,7 @@
 
 The `redact` model takes an image or a PDF and returns it with the personal data painted out, plus a list of what was painted and where. It never lists what the data said. It runs on the same machine as the OCR service and sends nothing anywhere else. For client developers; settings are in [Configuration](configuration.md#redact-service).
 
-It is a set of detectors, not a guarantee. It cannot find what has no label or format, such as a bare name, and the reading can miss a line. When a page matters, a person looks at the result: [Checking the result](#checking-the-result) says how to make that quick.
+It is a set of detectors, not a guarantee. It can miss what has no label or format, and the reading can miss a line. When a page matters, a person looks at the result: [Checking the result](#checking-the-result) says how to make that quick.
 
 ## How it works
 
@@ -43,7 +43,7 @@ PNG, JPEG, TIFF, WebP or BMP. A request may be up to 32 MB, an image or a PDF pa
 | `passport` | The 6 to 12 letters and digits after a label such as 護照號碼 | The label |
 | `health_card` | The 12 digits after a label such as 健保卡號 | The label |
 | `account` | The digits after a label such as 銀行帳號, 匯款帳號 or 帳號 | The label |
-| `name` | The 2 to 4 characters after a label such as 姓名, 收件人, 收貨人, 聯絡人 or 申請人 | The label |
+| `name` | The 2 to 4 characters after a label such as 姓名, 收件人, 收貨人, 聯絡人 or 申請人; and, without a label, the names Apple's on-device model finds | The label, or the model |
 | `address` | A Taiwan street address: the road (路, 街 or 大道), the number ending in 號, and what is written around them, from the county or city down to the floor and room | The form: a road, then a number and 號 |
 
 **Rules.** What each kind looks for is in [`rules.toml`](../../services/redact/src/redaction/rules.toml), not in the code. To add a kind, a label, a name of a field or a check, write the same kind of file and set `REDACT_RULES_FILE` to it ([configuration](configuration.md#redact-service)); a new kind appears in `entities` as soon as the service starts. It cannot replace or remove a built-in rule, and a rule that cannot be used stops the service at start instead of being skipped.
@@ -51,6 +51,8 @@ PNG, JPEG, TIFF, WebP or BMP. A request may be up to 32 MB, an image or a PDF pa
 Full-width digits and letters match too. The label of a labelled value stays readable: only the value is painted. An address is painted whole, county or city and district included, and a label right before it may be taken with it when there is no punctuation between them. A district alone, or a road with no number, is not an address and stays.
 
 **Forms.** A form often keeps a label in one cell and its value in the next, which the reading has as two lines. A line that is only a label, such as `姓名：`, takes the value in the cell to its right on the same row. In a row of headings, such as 姓名 電話 地址, it takes the value under the heading. A heading is never taken for a value, and a label with an empty cell beside it takes nothing: the next field is not its value.
+
+**Names without a label.** When `name` is asked for, the text of each page also goes to Apple's on-device model (Foundation Models, macOS 26 with Apple Intelligence on), through a helper `scripts/setup.sh` compiles. It runs on this Mac, never on Private Cloud Compute, and adds about half a second to a page. Every place a found name stands on a line is painted; a name broken over two lines is missed. The answer says in `name_model` whether the model looked. Where it did not (no model, a refusal, `REDACT_NAME_MODEL=false`) the request still succeeds with the rules alone, so check that field. The text of a page is written by whoever made it and could try to talk the model out of answering: the rules do not depend on it. An update of macOS may change the model; measure again with `services/redact/evaluate_names.py`.
 
 **Left alone on purpose.** The company number (統一編號, 統編) is public business information, not personal data, so it stays, with company names, amounts, dates and the body of a contract.
 
@@ -98,8 +100,8 @@ A standard `chat.completion`. `choices[0].message.content` is a JSON string:
   ],
   "counts": {"name": 1, "tw_id": 1, "barcodes": 1},
   "width": 1000, "height": 640,
-  "ocr_model": "pp-ocr", "review": 0, "truncated": false,
-  "fill": "black", "dry_run": false, "seconds": 1.262
+  "ocr_model": "pp-ocr", "review": 0, "truncated": false, "name_model": true,
+  "fill": "black", "dry_run": false, "seconds": 1.762
 }
 ```
 
@@ -118,6 +120,7 @@ A standard `chat.completion`. `choices[0].message.content` is a JSON string:
 | `fill` | The fill that was used: `black`, `#RRGGBB` or `background` |
 | `review` | Lines `hybrid-ocr` left marked for review and, with either engine, lines [under a stamp](ocr-models.md#writing-under-a-stamp): they may be misread exactly where the data is. For a PDF, the total |
 | `truncated` | The reading ran too long, so lines may be missing. For a PDF, true when any page did |
+| `name_model` | `true`: the model looked for names in all of the text. `false`: it did not, so only labelled names were found. `null`: names were not asked for. For a PDF, `false` when any page was not looked at, and each of `pages` has its own. `/v1/redact` reports it as the warning `names_unchecked` |
 
 For a PDF the same keys come back with `image` `null`, `pdf` set and the extras above:
 
@@ -128,10 +131,10 @@ For a PDF the same keys come back with `image` `null`, `pdf` set and the extras 
   "findings": [{"page": 1, "type": "tw_id", "source": "text", "box": [187, 160, 326, 190]}],
   "counts": {"tw_id": 1},
   "width": null, "height": null,
-  "pages": [{"page": 1, "width": 1654, "height": 2339, "review": 0, "truncated": false}],
+  "pages": [{"page": 1, "width": 1654, "height": 2339, "review": 0, "truncated": false, "name_model": true}],
   "dpi": 200,
-  "ocr_model": "pp-ocr", "review": 0, "truncated": false,
-  "fill": "black", "dry_run": false, "seconds": 1.5
+  "ocr_model": "pp-ocr", "review": 0, "truncated": false, "name_model": true,
+  "fill": "black", "dry_run": false, "seconds": 2.0
 }
 ```
 
@@ -142,6 +145,7 @@ For a PDF the same keys come back with `image` `null`, `pdf` set and the extras 
 A clean answer is not proof that the page is clean. Before you trust a page:
 
 - `truncated: true`, or `review` above 0 without `mask_review`: have a person look.
+- `name_model: false`: names without a label were not looked for.
 - Send the redacted image back with `dry_run: true`. It should find nothing. It uses the same detectors, so it catches a box that missed a character, not a kind of data the detectors do not know.
 - `findings` tell a reviewer where to look, and carry no values.
 
@@ -197,7 +201,7 @@ python3 services/redact/examples/redact.py scan.png --dry-run
 
 ## What it does not do
 
-- **No bare names.** A name with no label before it needs a model that understands the text. The Traditional Chinese models of that kind that were looked at are licensed under the GPL, which this project cannot take in, and the rest are weak, so it is left out until there is an evaluation set to hold one to ([why](redact-spec.md#choice-of-components)). An address with no road and number, such as one that names only a village, is not found either.
+- **Not every name, and not every address.** Names without a label rest on a model and can be missed, above all nicknames; without the model they are not found at all (`name_model`). An address with no road and number, such as one that names only a village, is not found either.
 - **Long documents, and a PDF that stays text.** A PDF is read in the request, up to 20 pages, and comes back as pictures: there is no selectable text. Longer documents would need the asynchronous [Documents API](documents-api.md), which does not de-identify yet.
 - **No blur or mosaic.** They can often be partly reversed. Both fills, black and background, destroy the pixels they cover.
 - **No allow list, deny list or custom pattern yet.** The kinds above are the whole set.

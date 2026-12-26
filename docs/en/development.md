@@ -143,7 +143,7 @@ The automated tests cover queueing, arbitration, the Documents API, de-identific
 | :--- | :--- |
 | Anything | `scripts/test.sh`, and with the services up `scripts/test.sh --live` |
 | `lib/aigw/`, `pipeline/arbiter.py` | `python3 -m unittest discover -s tests` |
-| `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`, then `services/redact/smoke.py 8002` with the OCR service running |
+| `services/redact/` | `uv run --project services/redact python -m unittest discover -s services/redact/tests`, then `services/redact/smoke.py 8002` Changes to finding names: also `services/redact/evaluate_names.py` with the OCR service running |
 | `services/mlx-ocr/` | `uv run --project services/mlx-ocr python -m unittest discover -s services/mlx-ocr/tests`, then `services/mlx-ocr/smoke.py 8004` with the service up |
 | `documents/` | Both `unittest` sets above, then `services/ocr/examples/documents.py` through the gateway |
 | `worker.py`, `jobs.py`, `src/`, `vision.py` | One image through each model (`smoke.py 8001` covers every one that has weights); for concurrency changes also the section above |
