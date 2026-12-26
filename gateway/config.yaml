@@ -196,3 +196,8 @@ litellm_settings:
   default_key_generate_params:
     max_parallel_requests: KEY_MAX_PARALLEL_REQUESTS
     rpm_limit: KEY_RPM_LIMIT
+  # A new account may use no model until an administrator gives it one. Without this, anyone who can log in to the
+  # Admin UI can make a key outside every team that calls all models. It does not apply to proxy_admin, to keys that
+  # belong to a team, or to accounts that already exist.
+  default_internal_user_params:
+    models: [no-default-models]

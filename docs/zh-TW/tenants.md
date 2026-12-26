@@ -137,21 +137,25 @@ curl -sS -H @- -H 'Content-Type: application/json' http://127.0.0.1:4000/v1/chat
 unset MASTER_KEY TENANT_KEY
 ```
 
-## 不要隨意給租戶介面帳號
+## 租戶要介面帳號時
 
-租戶只需要金鑰。一般使用者（`internal_user`）登入介面後，**可以自己建一把不屬於任何 Team 的金鑰，呼叫全部模型**。
+租戶只需要金鑰，通常不用帳號。
 
-一定要給帳號時，建帳號時就限定 `no-default-models`，之後才發邀請：
+新帳號（`proxy_admin` 除外）預設是 `no-default-models`：建得出個人金鑰，但呼叫任何模型都回 403，只有屬於 Team 的金鑰能用。這個預設在 `gateway/config.yaml` 的 `default_internal_user_params`。**建帳號時指定了模型清單就以清單為準**，不要指定。
+
+介面用 **Internal Users** → **Invite User** 建立，或用指令：
 
 ```bash
-api /user/new -d '{"user_email": "user@example.com", "user_role": "internal_user", "models": ["no-default-models"], "auto_create_key": false}'
+api /user/new -d '{"user_email": "user@example.com", "user_role": "internal_user", "auto_create_key": false}'
 ```
 
 ```bash
 api /invitation/new -d '{"user_id": "貼上user_id"}'
 ```
 
-邀請連結是 `http://127.0.0.1:4000/ui/onboarding?invitation_id=貼上回應的id`。對方要能開 SSH 通道或 WireGuard 才連得到介面。這樣的帳號仍建得出個人金鑰，但呼叫任何模型都回 403。
+邀請連結是 `http://127.0.0.1:4000/ui/onboarding?invitation_id=貼上回應的id`。對方要能開 SSH 通道或 WireGuard 才連得到介面。
+
+**這個預設加入前建立的帳號不會改變**，要在 **Internal Users** 逐一檢查，或用 `api /user/update -d '{"user_id": "貼上user_id", "models": ["no-default-models"]}'`。
 
 ## 隔離做到哪裡
 
