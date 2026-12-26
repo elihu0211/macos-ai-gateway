@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import tempfile
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 from unittest import mock
 
@@ -21,6 +23,7 @@ for p in (str(ROOT / "lib"), str(OCR_DIR), str(OCR_DIR / "src")):
 
 import jobs  # noqa: E402
 import worker  # noqa: E402
+from documents import render  # noqa: E402
 from recognizers.base import ReadOptions  # noqa: E402
 
 
@@ -136,6 +139,32 @@ class AutoRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["text"], "FAST_FALLBACK_WM")
         self.assertEqual(result["routed_to"], "pp-ocr")
         self.assertEqual(result["route_reason"], "fallback:watermark")
+
+    def test_a_page_with_very_little_on_it_is_still_read(self) -> None:
+        arr = np.full((2000, 1400, 3), 255, dtype=np.uint8)
+        cv2.putText(arr, "A123456789", (200, 300), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (0, 0, 0), 3)
+        engine = mock.Mock()
+        engine.read_single.return_value = {"text": "A123456789", "lines": []}
+        with (
+            mock.patch.object(jobs, "load", return_value=Image.fromarray(arr)),
+            mock.patch.object(jobs, "engine", return_value=engine),
+            mock.patch.object(jobs, "graded", side_effect=lambda _, result, *__: result),
+        ):
+            _, result = jobs.pp_ocr("src")
+        self.assertEqual(result["text"], "A123456789")
+
+    def test_the_answering_process_can_render_pdf_pages_from_several_threads(self) -> None:
+        sheets = [Image.new("RGB", (600, 800), (255, 255, 255)) for _ in range(4)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(pathlib.Path(folder) / "four.pdf")
+            sheets[0].save(path, save_all=True, append_images=sheets[1:])
+            pages = [render.PageRef(path, "application/pdf", number, 72) for number in (1, 2, 3, 4) * 4]
+            try:
+                with ThreadPoolExecutor(8) as threads:
+                    read = list(threads.map(jobs.load, pages))
+            finally:
+                render.close_pdf_cache()
+        self.assertEqual(len(read), 16)
 
     def test_is_heic_data_uri_detection(self) -> None:
         self.assertTrue(worker._is_heic_data_uri("data:image/heic;base64,AAAA"))
