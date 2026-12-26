@@ -53,6 +53,7 @@
 | `OCR_QUEUE_FAST`、`OCR_QUEUE_DUAL`、`OCR_QUEUE_FULL` | 128、64、32 | 各行程池可等待的工作數 |
 | `OCR_BATCH_LINES` | 64 | 併成一次解碼呼叫的爭議行上限；0 關閉併批 |
 | `OCR_JOB_TIMEOUT` | 300 | 卡住的程序幾秒後換掉 |
+| `OCR_QUEUE_MAX_WAIT` | 100 | 呼叫端正在等回應的請求，在佇列裡最多等幾秒，超過回 429。預設值低於 Cloudflare 的 125 秒。文件的頁面不受此限。0 為不限 |
 | `OCR_MAX_BODY_MB` | 32 | 請求上限 |
 | `OCR_SYNC_MAX_PAGES` | 5 | `POST /v1/ocr` 當場讀的 PDF 或 TIFF 頁數上限；更長的用文件 API |
 | `OCR_BODY_BUDGET_MB` | 4096 | 服務同時握著的請求內文總量，再來的回 429。等待中的請求約占內文兩倍的記憶體。0 為不限 |
@@ -74,6 +75,7 @@
 | `REDACT_WORKERS` | 每 2 個核心一個，節能核心不算，1 到 4 | 工作程序數；OCR 服務讀頁面時，每個程序都握著那一頁 |
 | `REDACT_QUEUE` | 32 | 可等待的工作數 |
 | `REDACT_JOB_TIMEOUT` | 900 | 卡住的程序幾秒後換掉 |
+| `REDACT_QUEUE_MAX_WAIT` | 100 | 同 `OCR_QUEUE_MAX_WAIT`，用於去識別化 |
 | `REDACT_OCR_URL` | `http://127.0.0.1:OCR_PORT` | 讀頁面的 OCR 服務 |
 | `REDACT_OCR_TIMEOUT` | 300 | 等一次辨識的秒數 |
 | `REDACT_MAX_BODY_MB` | 32 | 請求上限 |
@@ -103,6 +105,7 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl` 
 | `MLX_OCR_PORT` | 8004 | 服務的本機埠 |
 | `MLX_OCR_QUEUE` | 16 | 可等待的請求數 |
 | `MLX_OCR_JOB_TIMEOUT` | 300 | 卡住的推論幾秒後結束。閘道等待時間是這個值與 600 的較大者 |
+| `MLX_OCR_QUEUE_MAX_WAIT` | 100 | 同 `OCR_QUEUE_MAX_WAIT`，用於 MLX 模型 |
 | `MLX_OCR_MAX_BODY_MB` | 32 | 單一請求內文上限 |
 | `MLX_OCR_BODY_BUDGET_MB` | 1024 | 服務同時握著的請求內文總量；0 為不限 |
 | `MLX_OCR_MAX_MEGAPIXELS` | 50 | 影像像素上限 |

@@ -186,7 +186,7 @@ async def _infer(
     try:
         with lane.admit():
             started = time.perf_counter()
-            async with _gpu_lock.hold(tenant=tenant, priority=priority):
+            async with _gpu_lock.hold(tenant=tenant, priority=priority, max_wait=settings.mlx_ocr_queue_max_wait):
                 text = await asyncio.to_thread(_run_mlx, image, model_name, prompt_text, limit)
             elapsed = time.perf_counter() - started
             lane.record(elapsed)

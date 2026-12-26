@@ -393,7 +393,7 @@ Go by the HTTP status and do not match on `message`: the gateway wraps the text 
 | 413 | The request, the image or the number of pages is over the limit | No | Make it smaller, send batches, or use the Documents API |
 | 415 | `/v1/ocr`: not a supported file format | No | Convert the file |
 | 422 | `/v1/ocr`: a field has a wrong value, such as a misspelt `task` | No | Correct it and send again |
-| 429 | The queue is full, there is no memory for the request body, or the key reached a limit | Yes | Back off, send again, and lower the concurrency |
+| 429 | The queue is full or the request waited in it too long, there is no memory for the request body, or the key reached a limit | Yes | Back off, send again, and lower the concurrency |
 | 503 | Weights missing, workers being replaced, the OCR service behind `redact` is unreachable, or the database is | Yes | Send again later; if it lasts, tell the operator |
 | 503 `Worker at capacity`, or the connection drops during the upload | The gateway holds as many requests as it [may](configuration.md#gateway-and-access) | Yes | Back off, send again, and lower the concurrency |
 | 524 | Behind a Cloudflare Tunnel, the request took more than 125 seconds | No | Use the Documents API |

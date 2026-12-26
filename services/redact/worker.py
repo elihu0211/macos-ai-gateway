@@ -61,7 +61,8 @@ class Runner(Protocol):
 
     async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> jobs.Answer: ...
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL,
+                  max_wait: float = 0) -> jobs.Answer: ...
 
     def state(self) -> str: ...
 
@@ -74,7 +75,8 @@ class Unstarted:
 
     async def run(self, function: Callable[[jobs.Job], jobs.Answer], payload: jobs.Job, *,
                   wanted: Callable[[], Awaitable[bool]] | None = None,
-                  tenant: str = "default", priority: int = PRIORITY_NORMAL) -> jobs.Answer:
+                  tenant: str = "default", priority: int = PRIORITY_NORMAL,
+                  max_wait: float = 0) -> jobs.Answer:
         raise WorkerFailed("the service has not started")
 
     def state(self) -> str:
@@ -310,6 +312,7 @@ async def answer(body: ChatRequest, request: Request) -> dict[str, Any]:
             wanted=wanted,
             tenant=tenant_from_headers(request.headers),
             priority=priority_from_headers(request.headers),
+            max_wait=settings.redact_queue_max_wait,
         )
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
