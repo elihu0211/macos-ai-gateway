@@ -10,7 +10,7 @@ from typing import NotRequired, TypedDict
 
 import aigw_client
 import redaction
-from aigw.images import FORMATS, NAMES
+from aigw.images import FORMATS, PILLOW_NAMES
 from aigw.queueing import Rejected
 from aigw.settings import Redact, load
 from PIL import Image, UnidentifiedImageError
@@ -96,7 +96,7 @@ def decode(raw: bytes) -> Image.Image:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         image.load()
     except UnidentifiedImageError as error:
-        raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
+        raise Rejected(400, f"cannot decode image: it is damaged or not {PILLOW_NAMES}") from error
     except (Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
     return image

@@ -77,6 +77,20 @@ class MlxOcrServiceTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["pages"][0]["markdown"], "| 品項 | 金額 |")
 
+    def test_heic_is_refused_without_naming_heic(self) -> None:
+        raw = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00" + b"\x00" * 32
+        uri = "data:image/heic;base64," + base64.b64encode(raw).decode("ascii")
+        with mock.patch.object(worker, "weights_present", return_value=True):
+            resp = self.client.post(
+                "/v1/chat/completions",
+                json={"model": "paddleocr-vl",
+                      "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": uri}}]}]},
+            )
+        self.assertEqual(resp.status_code, 400)
+        message = resp.json()["detail"]
+        self.assertIn("PNG, JPEG, TIFF, WebP or BMP", message)
+        self.assertNotIn("HEIC", message)
+
     def test_error_cases(self) -> None:
         self.assertEqual(
             self.client.post("/v1/chat/completions", json={"model": "other", "messages": []}).status_code,

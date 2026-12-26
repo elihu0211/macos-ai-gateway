@@ -1,4 +1,4 @@
-# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-24)
+# Source: services/, gateway/config.yaml, lib/aigw/queueing.py, scripts/ (checked 2026-12-26)
 # Redraw: uv run <draw-layered-diagrams>/scripts/draw.py docs/assets
 title: 一個請求怎麼走
 subtitle: （全部原生跑在一台 Mac Studio M5 Max 48 GB）
@@ -24,8 +24,9 @@ bands:
     name: 服務
     note: 只聽本機
     rows:
-      - - {id: ocr, at: [7, 27], strong: true, text: [OCR 服務, 有界佇列・滿了回 429]}
-        - {id: next, at: [37, 12], callout: true, accent: 1, text: [下一個服務, 多一個資料夾]}
+      - - {id: redact, at: [1, 14], text: [去識別化 :8002, 找出個資並塗掉]}
+        - {id: ocr, at: [16, 18], strong: true, text: [OCR 服務 :8001, 有界佇列・滿了回 429]}
+        - {id: mlx, at: [35, 13], text: [MLX OCR :8004, "paddleocr-vl・uzhi-ocr"]}
   - color: yellow
     name: 前處理
     note: OpenCV
@@ -50,7 +51,11 @@ edges:
   - {from: entry, to: gateway}
   - {from: admin, to: gateway, label: /ui}
   - {from: gateway, to: db, arrow: both}
+  - {from: gateway, to: redact, label: "127.0.0.1:8002"}
   - {from: gateway, to: ocr, weight: thick, label: "127.0.0.1:8001"}
+  - {from: gateway, to: mlx, label: "127.0.0.1:8004"}
+  - {from: redact.right, to: ocr.left, style: dashed}
+  - {from: ocr.right, to: mlx.left, style: dashed}
   - {from: ocr.bottom, to: vision.top}
   - {from: ocr.bottom, to: turn.top}
   - {from: turn.right, to: split.left}

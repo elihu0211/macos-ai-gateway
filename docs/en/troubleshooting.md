@@ -44,7 +44,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
 | 400 `image_url must be an inline data:...;base64, URI` | A URL was sent | Send a base64 data URI |
-| 400 `cannot decode image` | A broken file, or a format that path does not take. Chat Completions and a single-image `/v1/ocr` on the OCR service take PNG, JPEG, TIFF, WebP, BMP and HEIC. De-identification, MLX OCR and page rendering of the Documents API take the first five; HEIC fails on those three paths, and the error text may still say `or HEIC` | For HEIC on those three paths: `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
+| 400 `cannot decode image` | A broken file, or a format that path does not take. Chat Completions and a single-image `/v1/ocr` on the OCR service take PNG, JPEG, TIFF, WebP, BMP and HEIC. De-identification and MLX OCR take the first five, and the error text names `PNG, JPEG, TIFF, WebP or BMP` | For HEIC on de-identification or MLX OCR: `sips -s format jpeg IMG_0001.heic --out IMG_0001.jpg` |
 | 401 | Wrong or expired key | Check the virtual key in the Admin UI |
 | 403 `not available for this API key` | The key may not use that model, or `model` is misspelled | Change the key's model list; the names are `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr`, `auto-ocr`, `paddleocr-vl`, `uzhi-ocr`, `redact` |
 | 400 `Invalid model name passed in` | Misspelled `model` with a key that is not limited to certain models, the master key included | Fix the name |
@@ -52,7 +52,7 @@ Start from what you see. Logs are in `~/Library/Logs/macos-ai-gateway/`: `ocr.lo
 | `/v1/ocr` read the page after the one you wanted | `pages` counts from 0 through the gateway | Subtract 1; only the [Documents API](documents-api.md) counts from 1 |
 | 400 `invalid provider: openai` | `/v1/ocr` was called with `redact` | De-identify through [Chat Completions](redact-api.md) |
 | 413 `… pages; this endpoint reads up to …` | More pages than `/v1/ocr` reads at once | Send batches with `pages`, or use the Documents API |
-| 415 `not a PDF, PNG, …` | `/v1/ocr` got another format or a broken file | Convert it to a supported format |
+| 415 `not a PDF, PNG, …` | `/v1/ocr` or the Documents API got another format or a broken file; HEIC on the Documents API gets this too | Convert it to a supported format |
 | 413 `request body larger than 32 MB` or `image larger than 50 megapixels` | Over the limit | Shrink or split the image |
 | 429 `request bodies already take …` | The requests being served hold as many megabytes as `OCR_BODY_BUDGET_MB` or `REDACT_BODY_BUDGET_MB` allows | Back off and retry, send smaller images, or lower concurrency; raise the setting if there is memory to spare |
 | 429 `Rate limit exceeded for api_key …` | The key is at its limit of requests at a time or a minute, which the message names | Lower the caller's concurrency, or raise the limits of that key in the Admin UI; the default for new keys is [a setting](configuration.md#gateway-and-access) |

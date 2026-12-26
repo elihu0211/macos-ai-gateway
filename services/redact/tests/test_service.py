@@ -325,7 +325,18 @@ class TheJob(unittest.TestCase):
             with self.assertRaises(Rejected) as caught:
                 jobs.run(self.job(url=data_uri(fmt=fmt)))
             self.assertEqual(caught.exception.status, 400)
-            self.assertIn("PNG, JPEG, TIFF, WebP, BMP or HEIC", caught.exception.message)
+            self.assertIn("PNG, JPEG, TIFF, WebP or BMP", caught.exception.message)
+            self.assertNotIn("HEIC", caught.exception.message)
+        self.assertEqual(self.ocr.asked, [])
+
+    def test_heic_is_refused_without_naming_heic(self):
+        raw = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00" + b"\x00" * 32
+        url = "data:image/heic;base64," + base64.b64encode(raw).decode()
+        with self.assertRaises(Rejected) as caught:
+            jobs.run(self.job(url=url))
+        self.assertEqual(caught.exception.status, 400)
+        self.assertIn("PNG, JPEG, TIFF, WebP or BMP", caught.exception.message)
+        self.assertNotIn("HEIC", caught.exception.message)
         self.assertEqual(self.ocr.asked, [])
 
     def test_pages_that_are_not_inline_images_are_refused_before_anything_is_read(self):

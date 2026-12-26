@@ -373,7 +373,8 @@ def unavailable(model, task):
     if needs_full(model, task):
         needs = ["full"]
     else:
-        needs = {"hybrid-ocr": ["ppocr", "flash"], "pp-ocr": ["ppocr"], "apple-vision": []}[model]
+        needs = {"hybrid-ocr": ["ppocr", "flash"], "pp-ocr": ["ppocr"], "auto-ocr": ["ppocr"],
+                 "apple-vision": []}[model]
         needs += ["structure"] if task != "text" else []
     if all(jobs.present(name) for name in needs):
         return None

@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any, cast
 
-from aigw.images import FORMATS, NAMES
+from aigw.images import FORMATS, PILLOW_NAMES
 from aigw.memory import MB, memory_pressure_level
 from aigw.queueing import (
     PRIORITY_NORMAL,
@@ -98,7 +98,7 @@ def _decode_data_uri(source: str) -> Image.Image:
             raise Rejected(413, f"image larger than {MAX_PIXELS // 1_000_000} megapixels")
         return ImageOps.exif_transpose(image).convert("RGB")
     except UnidentifiedImageError as error:
-        raise Rejected(400, f"cannot decode image: it is damaged or not {NAMES}") from error
+        raise Rejected(400, f"cannot decode image: it is damaged or not {PILLOW_NAMES}") from error
     except (Image.DecompressionBombError, OSError) as error:
         raise Rejected(400, f"cannot decode image: {error}") from error
 

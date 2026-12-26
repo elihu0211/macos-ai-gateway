@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 
 from aigw import document as document_v1
-from aigw.images import media_type
+from aigw.images import DOCUMENT_TYPES, media_type
 from aigw.queueing import Rejected
 from documents.identity import Caller, Gateway
 from documents.records import Signer, SigningError
@@ -186,7 +186,7 @@ def save(source: BinaryIO, folder: Path, limit: int) -> tuple[Path, int, str, st
         if not size:
             raise HTTPException(400, "the file is empty")
         kind = media_type(head)
-        if not kind:
+        if kind not in DOCUMENT_TYPES:
             raise HTTPException(415, "not a PDF, PNG, JPEG, TIFF, WebP or BMP file")
     except BaseException:
         path.unlink(missing_ok=True)
@@ -202,7 +202,7 @@ async def create_document(
     response: Response,
     file: UploadFile = File(description="PDF, PNG, JPEG, TIFF, WebP or BMP"),
     model: Model = Form("hybrid-ocr"),
-    task: Task = Form("text", description="apple-vision reads text only; kv needs hybrid-ocr or sikadeer-ocr"),
+    task: Task = Form("text", description="apple-vision and auto-ocr read text only; kv needs hybrid-ocr or sikadeer-ocr"),
     dpi: int = Form(200, ge=72, le=300, description="Resolution PDF pages are rendered at"),
     pages: str | None = Form(None, max_length=MAX_SELECTION,
                              description='Pages to read, such as "1-3,5"; omitted: all'),

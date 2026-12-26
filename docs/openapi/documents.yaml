@@ -408,7 +408,7 @@ components:
           - json
           - kv
           title: Task
-          description: apple-vision reads text only; kv needs hybrid-ocr or sikadeer-ocr
+          description: apple-vision and auto-ocr read text only; kv needs hybrid-ocr or sikadeer-ocr
           default: text
         dpi:
           type: integer
