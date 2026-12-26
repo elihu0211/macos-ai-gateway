@@ -149,6 +149,8 @@ security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
 
 在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。沒填上限的金鑰套用[預設值](configuration.md#閘道與存取)：同時 16 件、每分鐘 600 件。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
 
+建個人管理員帳號、按租戶分金鑰見[管理員帳號與租戶](tenants.md)。
+
 ## 9. 試打四種呼叫
 
 另發一把測試用的金鑰，它能用所有模型與[文件 API](documents-api.md)。別名不能重複，重跑前先在管理介面刪掉舊的：

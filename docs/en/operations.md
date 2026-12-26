@@ -210,21 +210,7 @@ Every process holds its own copy of its engine, so watch the total. Requests bey
 
 ## Switch to a personal admin account
 
-`admin` is a shared bootstrap account.
-
-1. Admin UI → **Internal Users** → **Invite User**, role `proxy_admin`, then open the invitation link and set a password.
-2. Sign out and confirm that the new account can sign in.
-3. Disable the shared account:
-
-```bash
-echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
-```
-
-```bash
-scripts/service.sh restart
-```
-
-Do not reverse the order: disabling it without a personal account locks you out of the UI. Remove the line and restart to undo.
+`admin` is the shared bootstrap account. [Administrator accounts and tenants](tenants.md#2-create-your-own-administrator-account) has the steps to create your own and retire it.
 
 ## Backups
 

@@ -210,21 +210,7 @@ footprint $(pgrep -f spawn_main) | grep phys_footprint
 
 ## 改用個人管理員帳號
 
-`admin` 是共用的啟動帳號。
-
-1. 管理介面 → Internal Users → Invite User，角色選 `proxy_admin`，開邀請連結設密碼。
-2. 登出，確認新帳號能登入。
-3. 停用共用帳號：
-
-```bash
-echo 'DISABLE_ENV_LOGIN=true' >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
-```
-
-```bash
-scripts/service.sh restart
-```
-
-順序不能反，沒有個人帳號就停用會登不進介面。刪掉那一行再重啟即可復原。
+`admin` 是共用的啟動帳號。建立個人帳號再停用它的步驟見[管理員帳號與租戶](tenants.md#2-建立個人管理員帳號)。
 
 ## 備份
 
