@@ -137,21 +137,25 @@ Clear the variables when you are done:
 unset MASTER_KEY TENANT_KEY
 ```
 
-## Do not hand out UI accounts lightly
+## When a tenant needs a UI account
 
-A tenant only needs keys. An ordinary user (`internal_user`) who can log in to the UI **can create a key outside any team and call every model**.
+A tenant only needs keys, so usually no account.
 
-When an account is needed all the same, restrict it to `no-default-models` as you create it, and send the invitation after that:
+A new account (other than `proxy_admin`) defaults to `no-default-models`: it can create a personal key, but every model that key calls answers 403, and only keys that belong to a team work. The default is `default_internal_user_params` in `gateway/config.yaml`. **A model list given while creating the account takes precedence**, so give none.
+
+Create the account with **Internal Users** → **Invite User**, or with:
 
 ```bash
-api /user/new -d '{"user_email": "user@example.com", "user_role": "internal_user", "models": ["no-default-models"], "auto_create_key": false}'
+api /user/new -d '{"user_email": "user@example.com", "user_role": "internal_user", "auto_create_key": false}'
 ```
 
 ```bash
 api /invitation/new -d '{"user_id": "paste_the_user_id"}'
 ```
 
-The invitation link is `http://127.0.0.1:4000/ui/onboarding?invitation_id=` followed by the `id` in the answer. The person needs an SSH tunnel or WireGuard to reach the UI. Such an account can still create a personal key, but every model it calls answers 403.
+The invitation link is `http://127.0.0.1:4000/ui/onboarding?invitation_id=` followed by the `id` in the answer. The person needs an SSH tunnel or WireGuard to reach the UI.
+
+**Accounts created before this default are not changed.** Check them under **Internal Users**, or run `api /user/update -d '{"user_id": "paste_the_user_id", "models": ["no-default-models"]}'`.
 
 ## How far the separation goes
 

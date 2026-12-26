@@ -180,6 +180,10 @@ class Scripts(unittest.TestCase):
         given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="0", KEY_RPM_LIMIT="0")
         self.assertFalse(given["litellm_settings"]["default_key_generate_params"])
 
+    def test_a_new_account_may_use_no_model(self):
+        given = self.gateway_config()["litellm_settings"]["default_internal_user_params"]
+        self.assertEqual(given, {"models": ["no-default-models"]})
+
     def test_the_database_gets_no_error_texts(self):
         kept_out = self.gateway_config()["general_settings"]["spend_logs_metadata_fields"]
         self.assertEqual(kept_out, {"exclude": ["error_information"]})
