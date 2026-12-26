@@ -74,8 +74,9 @@ flowchart TB
     W["HTTP、上限、佇列"]
     W -->|"apple-vision、pp-ocr"| F["fast × N<br/>Apple Vision、PP-OCRv6<br/>版面、表格、核對"]
     W -->|"hybrid-ocr"| R["dual × N<br/>前處理、PP-OCRv6＋SikaDeer-Flash"]
-    W -->|"中文爭議行、sikadeer-ocr、kv"| U1["full × 1<br/>SikaDeer-OCR"]
+    W -->|"中文爭議行、sikadeer-ocr、kv"| U1["full × N<br/>SikaDeer-OCR<br/>≥48 GB 為 2"]
   end
+  sv -->|"auto-ocr 升級"| mx
   D[("PostgreSQL<br/>金鑰、模型、用量")]
   C --> E
   E --> gw
@@ -83,13 +84,18 @@ flowchart TB
   subgraph rd["去識別化服務，8002 埠，只聽本機"]
     R2["找出個資並塗掉<br/>規則、OpenCV、Apple Vision"]
   end
+  subgraph mx["MLX OCR 服務，8004 埠，只聽本機"]
+    MX["paddleocr-vl、uzhi-ocr<br/>MLX 視覺語言模型"]
+  end
   gw --> sv
   gw --> rd
+  gw --> mx
   rd -->|"要辨識結果"| sv
   gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
   style rd fill:transparent,stroke:#f59e0b,stroke-width:1.5px
+  style mx fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
 ```
 
 只有閘道面向呼叫端。服務靠只聽本機保護；只有[文件 API](documents-api.md)另外自己向閘道確認金鑰。
@@ -102,6 +108,7 @@ flowchart TB
 | `dual` 行程 | 前處理、偵測、兩個 CTC 讀取器、仲裁 | HTTP、語言模型 | `services/ocr/src/pipeline/` |
 | `full` 行程 | 爭議行第三讀、`kv` 與 `sikadeer-ocr` | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
 | 去識別化服務 | 在辨識結果中找出個資並塗掉；用 Apple Vision 找人臉與條碼 | 讀頁面：它向本機的 OCR 服務要辨識結果 | `services/redact/` |
+| MLX OCR 服務 | `paddleocr-vl` 與 `uzhi-ocr` 生成整頁文字；`auto-ocr` 升級時呼叫 `paddleocr-vl` | 行框、雙讀、文件 API | `services/mlx-ocr/` |
 | 文件工作 | 整份 PDF 的拆頁、排程、重試、續跑與到期刪除；狀態存服務自己的 SQLite | 把內容寫進閘道資料庫 | `services/ocr/documents/` |
 | PostgreSQL | 閘道的狀態 | 輸入與結果（從不寫入） | `scripts/setup.sh`、`scripts/backup.sh` |
 
@@ -123,9 +130,10 @@ deploy/           對外入口的設定範本
 | :--- | :--- | :--- | :--- |
 | LiteLLM Proxy（`litellm[proxy,extra-proxy]`） | 閘道 | 金鑰、路由、用量、管理介面 | MIT；`enterprise/` 部分另有授權 |
 | Prisma Client Python | 閘道 | LiteLLM 的 PostgreSQL 用戶端 | Apache-2.0 |
-| FastAPI、Uvicorn、Pydantic | OCR、去識別化 | HTTP 介面與參數驗證 | MIT、BSD-3-Clause、MIT |
+| FastAPI、Uvicorn、Pydantic | OCR、去識別化、MLX OCR | HTTP 介面與參數驗證 | MIT、BSD-3-Clause、MIT |
 | NumPy、OpenCV（`opencv-python-headless`） | OCR、去識別化 | 張量、影像前處理、輪廓、擦除 | BSD-3-Clause 等、Apache-2.0 |
-| Pillow | OCR、去識別化 | 影像解碼與編碼 | MIT-CMU |
+| Pillow | OCR、去識別化、MLX OCR | 影像解碼與編碼 | MIT-CMU |
+| mlx-vlm | MLX OCR | 在 Apple Silicon 上跑 PaddleOCR-VL 與 Uzhi-OCR | MIT |
 | pypdfium2 | OCR、去識別化 | PDF 轉圖與組回 | BSD-3-Clause、Apache-2.0 |
 | PyObjC（Vision、Quartz） | OCR、去識別化 | 呼叫 Apple Vision | MIT |
 | ONNX Runtime | OCR | 跑 ONNX 模型；CPU 與 Core ML provider | MIT |
@@ -158,7 +166,7 @@ flowchart TB
       P["cloudflared，選用<br/>Cloudflare Tunnel"]
       V["wireguard，選用<br/>wireproxy"]
       G["gateway"]
-      S["每個服務一個<br/>ocr、redact"]
+      S["每個服務一個<br/>ocr、redact、mlx-ocr"]
       B["backup<br/>每天 03:30"]
       U["update，選用<br/>每天 04:30"]
     end
@@ -434,7 +442,7 @@ launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在�
 
 面對多專案並行流量，`WorkerPool` 以 Deficit Round Robin（DRR）依 `tenant_from_headers()` 公平輪詢派工（優先序：`X-Project-Id` > `X-Tenant-Id` > `X-LiteLLM-User-Id` > `X-Forwarded-User` > 雜湊 `Authorization` > `"default"`）；非同步 PDF `PoolReader` 則以 `doc:<id>` 分派，讓大份 PDF 逐頁交錯而不餓死單頁請求。`Lane.admit()` 直接透過 `libSystem.sysctlbyname` 讀取 `kern.memorystatus_vm_pressure_level`，在 critical 記憶體壓力時提前以 `Overloaded` 退流，防止統一記憶體跌入 Swap。
 
-針對混合難度文件，`auto-ocr` 提供雙階段智慧路由（`services/ocr/src/pipeline/router.py` 與 `worker.py`）：前檢偵測為 `blurry_fax` 或 `watermark` 時直轉 `:8004` `paddleocr-vl`；其餘頁面先走高速 `pp-ocr`，並依產出的版面與信心度在偵測到 `vertical_layout`、`low_quality` 或 `low_confidence` 時自動升級（若 `:8004` 離線則平滑降級回傳 `pp-ocr`）。
+針對混合難度文件，`auto-ocr` 提供雙階段路由（`services/ocr/src/pipeline/router.py` 與 `worker.py`）：前檢若為 `blurry_fax` 或 `watermark`，直轉 `:8004` 的 `paddleocr-vl`，此時 `lines` 是空的。其餘頁面先走 `pp-ocr`，再於 `low_quality`、`blurry_fax`、`watermark`、`vertical_layout`、`low_line_confidence`（任一行信心低於 0.50）或 `low_confidence`（中位置信度低於 0.88）時升級。升級成功時整頁 `text` 換成 VLM 輸出；後檢升級仍保留 `pp-ocr` 的行框。`:8004` 不通時退回 `pp-ocr`。
 
 ## 安全邊界
 
@@ -451,4 +459,4 @@ launchd 只在程式結束時重啟它，而 wireproxy 在通道斷死時仍在�
 | 輸入 | 只收上傳的檔案與 data URI、不抓網址；請求上限 32 MB、影像上限 5000 萬像素 |
 | 對外連線 | 閘道不向外抓價目表、公告與範本，也不送遙測（`gateway/run.sh`） |
 | 部署 | 只部署 CI 通過的提交；自動更新另外要求版本標籤有可信金鑰的簽章 |
-| 供應鏈 | 版本與雜湊鎖定；權重固定 revision，因為它帶有載入時執行的程式碼 |
+| 供應鏈 | 版本與雜湊鎖定。OCR 服務的權重固定 revision 並核對雜湊，因為完整版帶有載入時執行的程式碼。`services/mlx-ocr/fetch.sh` 下載的權重沒有固定 revision，也不核對雜湊 |

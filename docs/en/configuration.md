@@ -25,7 +25,7 @@ The types and limits are in [`lib/aigw/settings.py`](../../lib/aigw/settings.py)
 | `GATEWAY_LOCAL_HOST` | `127.0.0.1`, or `GATEWAY_HOST` when that is a single address | Where this Mac itself reaches the gateway |
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | The gateway the scripts ask for its health and for keys |
 | `GATEWAY_WORKERS` | 1 | Gateway processes; a second one added no OCR throughput (checked 2026-12) |
-| `GATEWAY_MAX_REQUESTS` | 64 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
+| `GATEWAY_MAX_REQUESTS` | 128 | Requests one gateway process handles at a time, each held in memory whole; as many more wait up to 1 second, the rest get a 503. Open `/events` streams and Admin UI calls count too. Raise it together with `OCR_QUEUE_*` |
 | `KEY_MAX_PARALLEL_REQUESTS` | 16 | Requests at a time for a new API key made without a limit of its own; more get a 429. 0 is no limit. Existing keys keep what they have |
 | `KEY_RPM_LIMIT` | 600 | The same for requests a minute |
 | `REQUIRE_CI` | `true` | `update.sh` deploys only commits that passed CI; `false` skips the check, except with `--release` |
@@ -95,13 +95,13 @@ Each PDF, in the OCR service and in de-identification, is parsed in a [sandboxed
 
 ### MLX OCR service
 
-Native Apple Silicon MLX BF16 VLM service (`services/mlx-ocr/`, `paddleocr-vl`).
+Native Apple Silicon MLX BF16 VLM service (`services/mlx-ocr/`, `paddleocr-vl` and `uzhi-ocr`).
 
 | Name | Default | Effect |
 | :--- | :--- | :--- |
 | `MLX_OCR_PORT` | 8004 | Loopback port of the service |
 | `MLX_OCR_QUEUE` | 16 | Requests that may wait |
-| `MLX_OCR_JOB_TIMEOUT` | 300 | Seconds the gateway waits for one inference |
+| `MLX_OCR_JOB_TIMEOUT` | 300 | Seconds before a hung inference is ended. The gateway waits for the larger of this value and 600 |
 | `MLX_OCR_MAX_BODY_MB` | 32 | Largest request body |
 | `MLX_OCR_BODY_BUDGET_MB` | 1024 | Request bodies held at once; 0 is no limit |
 | `MLX_OCR_MAX_MEGAPIXELS` | 50 | Largest image |
@@ -117,7 +117,7 @@ See the [Documents API](documents-api.md).
 | :--- | :--- | :--- |
 | `DOCUMENTS_MAX_MB` | 50 | Largest file |
 | `DOCUMENTS_MAX_PAGES` | 200 | Most pages in one job |
-| `DOCUMENTS_MAX_ACTIVE_JOBS` | 10 | Unfinished jobs of one caller |
+| `DOCUMENTS_MAX_ACTIVE_JOBS` | 20 | Unfinished jobs of one caller |
 | `DOCUMENTS_MAX_QUEUED_JOBS` | 100 | Unfinished jobs of everybody |
 | `DOCUMENTS_TTL_HOURS` | 24 | Hours a finished job is kept |
 | `DOCUMENTS_RECORD_DAYS` | 1825 | Days a [deletion record](documents-api.md#deletion-records) is kept |
@@ -154,6 +154,7 @@ See the [Documents API](documents-api.md).
 | `services/<name>/smoke.py <port>` | One real inference per engine |
 | `services/redact/evaluate.py` | Measures the [recall](redact-spec.md#recall) of de-identification: `generate` draws pages of invented data, `score` counts per kind |
 | `services/ocr/fetch.sh` | Downloads the PP-OCRv6, orientation, layout, table, SikaDeer-Flash and SikaDeer-OCR models at pinned revisions, checks their hashes and fails when one is missing; `setup.sh` calls it |
+| `services/mlx-ocr/fetch.sh` | Downloads the PaddleOCR-VL and Uzhi-OCR models (no pinned revision or hash); `setup.sh` calls it |
 | `services/ocr/bench.py` | Load test: `bench.py <model> <images>... -c concurrency -n requests` |
 | `services/ocr/client.py` | Example client: `client.py <model> <image or PDF> [task]` |
 
@@ -166,7 +167,7 @@ See the [Documents API](documents-api.md).
 | 4000 | LiteLLM Proxy and Admin UI | `GATEWAY_HOST` |
 | 8001 | OCR service | Always `127.0.0.1` |
 | 8002 | Redact service | Always `127.0.0.1` |
-| 8004 | MLX OCR service (`paddleocr-vl`) | Always `127.0.0.1` |
+| 8004 | MLX OCR service (`paddleocr-vl`, `uzhi-ocr`) | Always `127.0.0.1` |
 | 5432 | PostgreSQL | As configured in PostgreSQL |
 | A free one at each start | State of the WireGuard tunnel, read by `scripts/wireguard_watch.py` | Always `127.0.0.1` |
 

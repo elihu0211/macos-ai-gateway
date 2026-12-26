@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](../zh-TW/deploy-server.md)
 
-Take an Apple Silicon Mac from a fresh install to serving requests. You need an administrator account, a network, a Hugging Face account and, to be safe, 10 GB of free disk or more (about 3 GB of weights, plus the Python environments and database backups). See [Architecture](architecture.md) for how the parts fit and [how much memory they take](architecture.md#memory-size-for-the-peak), and [Troubleshooting](troubleshooting.md) when something fails.
+Take an Apple Silicon Mac from a fresh install to serving requests. You need an administrator account, a network, a Hugging Face account and, to be safe, 20 GB of free disk or more (about 7.6 GB of weights: about 2.7 GB for the OCR service and about 4.9 GB for the two MLX repositories, plus the Python environments and database backups). See [Architecture](architecture.md) for how the parts fit and [how much memory they take](architecture.md#memory-size-for-the-peak), and [Troubleshooting](troubleshooting.md) when something fails.
 
 Commands run in zsh, the macOS default. Everything except steps 1 and 2 works over SSH.
 
@@ -95,7 +95,7 @@ Do not put it in `~/Documents`, `~/Desktop` or `~/Downloads`; launchd services c
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-It installs from the lockfiles, downloads every model (about 3 GB) and checks the hashes, creates four Keychain items and the `litellm` database, and ends with `Done.` It is safe to run again; existing keys and data are kept, and models that are there are not downloaded again.
+It installs from the lockfiles, downloads every model (about 2.7 GB for the OCR service, and about 4.9 GB for the two MLX repositories) and checks the hashes of the OCR service's ones, creates four Keychain items and the `litellm` database, and ends with `Done.` It is safe to run again; existing keys and data are kept, and models that are there are not downloaded again.
 
 **It stops when any model is missing** and prints the page where you accept the terms; then run it again. If another machine already has the models, you can copy its `models/` first. The services do not need the token: you can revoke it at Hugging Face after the download.
 
@@ -125,7 +125,7 @@ Then look at the jobs:
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr`, `redact` and `gateway` should be `running`, the health of both `ocr` and `redact` should show `"status":"ok"`, the OCR's `fast`, `dual` and `full` should all be `ready`, and readiness `healthy`; `backup` not running is normal. `full` as `absent` means the full weights are missing: `hybrid-ocr` still works and only marks disputed lines.
+`ocr`, `redact`, `mlx-ocr` and `gateway` should be `running`, the health of `ocr`, `redact` and `mlx-ocr` should show `"status":"ok"`, the OCR's `fast`, `dual` and `full` should all be `ready`, and readiness `healthy`; `backup` not running is normal. `full` as `absent` means the full weights are missing: `hybrid-ocr` still works and only marks disputed lines.
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log

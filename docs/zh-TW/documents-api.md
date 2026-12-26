@@ -103,8 +103,8 @@ curl -s http://127.0.0.1:4000/v1/documents -H "Authorization: Bearer $OCR_API_KE
 | 欄位 | 值 | 預設 |
 | :--- | :--- | :--- |
 | `file` | PDF（不可加密碼）、PNG、JPEG、TIFF（可多頁）、WebP、BMP | 必填 |
-| `model` | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision`（[怎麼選](ocr-models.md)） | `hybrid-ocr` |
-| `task` | `text`、`markdown`、`json`、`kv`；`apple-vision` 只有 `text`，`pp-ocr` 不做 `kv`。`markdown`、`json` 在 `pp-ocr` 與 `hybrid-ocr` 是版面與表格模型組合辨識出的行 | `text` |
+| `model` | `hybrid-ocr`、`pp-ocr`、`sikadeer-ocr`、`apple-vision`、`auto-ocr`（[怎麼選](ocr-models.md)） | `hybrid-ocr` |
+| `task` | `text`、`markdown`、`json`、`kv`；`apple-vision` 與 `auto-ocr` 只有 `text`，`pp-ocr` 不做 `kv`。`markdown`、`json` 在 `pp-ocr` 與 `hybrid-ocr` 是版面與表格模型組合辨識出的行 | `text` |
 | `dpi` | PDF 頁面渲染解析度，72 到 300 | 200 |
 | `pages` | 只讀這些頁，例如 `1-3,5`；頁碼維持原檔的。超出檔案頁數時工作 `failed` | 全部 |
 

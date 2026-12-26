@@ -38,7 +38,7 @@ uv run --project services/ocr python services/ocr/regression.py --mode preproces
 OCR_API_KEY=unused OCR_BASE_URL=http://127.0.0.1:8001/v1 uv run --project services/ocr --group client python services/ocr/regression.py --mode burst --check
 ```
 
-台灣繁體中文 6 情境企業黃金測試集（CER、會計欄位 EMR、繁簡漂移率）：
+台灣繁體中文 11 情境企業黃金測試集（CER、會計欄位 EMR、繁簡漂移率）：
 
 ```bash
 uv run --project services/ocr python services/ocr/comparison/golden.py --models hybrid-ocr,pp-ocr,paddleocr-vl,uzhi-ocr
@@ -179,7 +179,7 @@ scripts/release.sh v1.0.0 <帳號>@<伺服器>
 | 改什麼 | 在哪改 |
 | :--- | :--- |
 | 這台機器的併發、監聽位址等 | `~/Library/Application Support/macos-ai-gateway/settings.env`，再 `scripts/service.sh restart` |
-| 模型清單、紀錄保留天數等所有機器共用的 | 開發端改、提交、推送，伺服器 `scripts/update.sh`（或等[自動更新](#自動更新)） |
+| 模型清單、紀錄保留天數等所有機器共用的 | 開發端改、提交、推送，伺服器 `scripts/update.sh`（或[發布版本](#發布版本)交給[自動更新](#自動更新)） |
 | 金鑰、使用者、預算 | 管理介面 |
 
 不要直接改伺服器上的版控檔案，`update.sh` 會拒絕執行。可用的變數見[設定](configuration.md#settingsenv)。
@@ -206,7 +206,7 @@ uv run --project services/ocr --group client python services/ocr/bench.py hybrid
 footprint $(pgrep -f spawn_main) | grep phys_footprint
 ```
 
-每個程序各載一份引擎，留意總量。超過「程序數加佇列」的請求會收到 429，三個行程池各算各的；`full` 固定一個程序。
+每個程序各載一份引擎，留意總量。超過「程序數加佇列」的請求會收到 429，三個行程池各算各的；`full` 預設在 48 GB 以上的 Mac 是 2 個程序，其餘 1 個（`OCR_FULL_WORKERS`）。
 
 ## 改用個人管理員帳號
 

@@ -34,7 +34,7 @@
 
 ## OCR 端點
 
-`POST /v1/ocr` 讀一個檔案，當下回結果。請求與 Mistral 的 OCR API 相容，回應是 `document.v1` 加上該 API 的欄位。
+`POST /v1/ocr` 讀一個檔案，當下回結果。請求與 Mistral 的 OCR API 相容。`apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` 與 `auto-ocr` 的回應是 `document.v1` 加上該 API 的欄位。`paddleocr-vl` 與 `uzhi-ocr` 由 MLX OCR 服務回答：只收一張影像的 data URI，回應是 `{"pages":[{"index":0,"markdown":"…"}],"model":"…","seconds":…}`，不是 `document.v1`，也不拆 PDF。
 
 ```bash
 curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=apple-vision -F file=@samples/form.png
@@ -46,8 +46,8 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 
 | 欄位 | 上傳 | JSON | 內容 |
 | :--- | :--- | :--- | :--- |
-| `model` | 必填 | 必填 | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` |
-| `file` | 必填 | | PNG、JPEG、TIFF、WebP、BMP 或 PDF，依內容辨認 |
+| `model` | 必填 | 必填 | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr`、`auto-ocr`、`paddleocr-vl`、`uzhi-ocr` |
+| `file` | 必填 | | PNG、JPEG、TIFF、WebP、BMP、HEIC 或 PDF，依內容辨認。HEIC 只在單張影像時由 OCR 服務解碼；PDF 與多頁 TIFF 的頁面渲染不解 HEIC。`paddleocr-vl` 與 `uzhi-ocr` 只收影像，不解 HEIC |
 | `document` | | 必填 | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`，影像用 `image_url`。不收 `http(s)` 網址 |
 | `pages` | 選填 | 選填 | 要讀哪幾頁，**從 0 起算**：`0-2,4` 或 `[0, 1]`，最多 1,000 個字元或 1,000 個數字；不給是全部 |
 | `document_annotation_format` | 選填，內容是 JSON 字串 | 選填，物件 | 要取回的表單欄位，見[取回表單欄位](#取回表單欄位) |
@@ -57,7 +57,7 @@ curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F 
 
 | 選項 | 值 | 作用 |
 | :--- | :--- | :--- |
-| `task` | `markdown`、`text`、`json`、`kv` | 不給是 `markdown`；`apple-vision` 只有 `text`，不給也是它。各引擎支援哪些見[下面](#請求) |
+| `task` | `markdown`、`text`、`json`、`kv` | 不給是 `markdown`。`apple-vision` 在 macOS 26+ 且已編譯 `vision-docs-native` 時可做 `markdown` 與 `json`，否則只有 `text`。`auto-ocr` 只有 `text`。各引擎支援哪些見[下面](#請求) |
 | `dpi` | 72 到 300，預設 200 | PDF 渲染成影像的解析度 |
 | `banned_chars`、`char_boxes` | | 和 [Chat Completions](#請求) 相同 |
 | `stamp_fields` | 1 至 50 個標籤的陣列 | 檢查這些欄位有沒有蓋紅章或藍章，見[檢查漏蓋章](#檢查漏蓋章) |
@@ -237,14 +237,14 @@ for page in reply.pages:
 
 | 欄位 | 值 | 作用 |
 | :--- | :--- | :--- |
-| `model` | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr` | 挑引擎（[怎麼選](ocr-models.md)） |
-| `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | `markdown`、`json`：`pp-ocr` 與 `hybrid-ocr` 用版面與表格模型組合辨識出的行，不經語言模型；`sikadeer-ocr` 由完整版整頁處理。`kv` 只限 `hybrid-ocr` 與 `sikadeer-ocr` |
+| `model` | `apple-vision`、`pp-ocr`、`hybrid-ocr`、`sikadeer-ocr`、`auto-ocr`、`paddleocr-vl`、`uzhi-ocr` | 挑引擎（[怎麼選](ocr-models.md)） |
+| `task`（OpenAI SDK 放 `extra_body`） | `text`（預設）、`markdown`、`json`、`kv` | `markdown`、`json`：`pp-ocr` 與 `hybrid-ocr` 用版面與表格模型組合辨識出的行，不經語言模型；`sikadeer-ocr` 由完整版整頁處理；`apple-vision` 在 macOS 26+ 且已編譯 `vision-docs-native` 時走原生文件辨識。`kv` 只限 `hybrid-ocr` 與 `sikadeer-ocr`。`auto-ocr` 只有 `text` |
 | `banned_chars`（放 `extra_body`） | 字串，最長 20,000 字 | `pp-ocr`、`hybrid-ocr`（`text`、`markdown`、`json`）：所有讀取器都不寫這些字，疊加在 `OCR_LANGUAGES` 已排除的簡體字之上。用於模型會混淆的地區用字，例如臺灣的「凈」。字表由呼叫端持有，閘道不內建任何地區字表。給爭議行第三讀的解碼器是逐字生成，無法限定字表：讀法含禁字時視同沒有讀到，該行維持標記 |
 | `char_boxes`（放 `extra_body`） | `true` 或 `false`（預設） | `pp-ocr`、`hybrid-ocr`（`text`、`markdown`、`json`）：加上 `lines[].chars`，見下 |
 | `response_format` | `{"type": "json_object"}` | `content` 改為 JSON 字串，見下 |
 | `stream` | 不支援 | `true` 回 400 |
 
-影像格式為 PNG、JPEG、TIFF、WebP、BMP，其他格式（含 HEIC）回 400；會先依 EXIF 轉正。透明的部分鋪上白底，內容是淺色字時鋪黑底；16 位元與浮點的灰階降到 8 位元；CMYK、調色盤、1 位元照常轉換。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
+OCR 服務的影像格式為 PNG、JPEG、TIFF、WebP、BMP，以及經 macOS ImageIO 解碼的 HEIC；其他格式回 400。`paddleocr-vl`、`uzhi-ocr` 與 `redact` 不解 HEIC。會先依 EXIF 轉正。透明的部分鋪上白底，內容是淺色字時鋪黑底；16 位元與浮點的灰階降到 8 位元；CMYK、調色盤、1 位元照常轉換。請求上限 32 MB，影像上限 5000 萬像素（[可調](configuration.md#settingsenv)）。
 
 ### 回應
 
@@ -417,6 +417,8 @@ uv run --project services/ocr --group client python services/ocr/client.py hybri
 | | `POST /v1/ocr`、`/v1/chat/completions` | 否 | 給閘道與本機除錯；[直連時的差別](document-format.md#怎麼要求) |
 | 去識別化服務 `127.0.0.1:8002` | `GET /health` | 否 | 工作程序與佇列；工作程序啟動失敗回 503 |
 | | `POST /v1/redact`、`/v1/chat/completions` | 否 | 給閘道與本機除錯；`/v1/redact` 只有直連才有 |
+| MLX OCR 服務 `127.0.0.1:8004` | `GET /health` | 否 | 各模型權重是否在 |
+| | `POST /v1/ocr`、`/v1/chat/completions` | 否 | `paddleocr-vl`、`uzhi-ocr`；給閘道與本機除錯 |
 
 ### 服務健康狀態
 

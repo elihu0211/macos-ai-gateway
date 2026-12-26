@@ -15,7 +15,7 @@ repos:
         name: shellcheck
         entry: uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
         language: system
-        files: ^(scripts|services/ocr|services/redact|gateway)/.*\.sh$
+        files: ^(scripts|services/ocr|services/redact|services/mlx-ocr|gateway)/.*\.sh$
       - id: actionlint
         name: actionlint
         entry: uvx --from actionlint-py==1.7.12.25 actionlint

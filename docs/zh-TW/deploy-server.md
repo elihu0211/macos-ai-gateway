@@ -2,7 +2,7 @@
 
 [English](../en/deploy-server.md) · **繁體中文**
 
-把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路、Hugging Face 帳號，磁碟建議留 10 GB 以上（權重約 3 GB，另有 Python 環境與資料庫備份）。原理見[架構](architecture.md)（[記憶體用量](architecture.md#記憶體按峰值配)也在那裡），出錯看[故障排除](troubleshooting.md)。
+把一台 Apple Silicon Mac 從空機裝到可以收請求。需要系統管理員帳號、網路、Hugging Face 帳號，磁碟建議留 20 GB 以上（權重約 7.6 GB：OCR 服務約 2.7 GB，兩個 MLX 倉庫合計約 4.9 GB；另有 Python 環境與資料庫備份）。原理見[架構](architecture.md)（[記憶體用量](architecture.md#記憶體按峰值配)也在那裡），出錯看[故障排除](troubleshooting.md)。
 
 指令在 zsh（macOS 預設）執行。除了步驟 1、2，都能透過 SSH 做。
 
@@ -95,7 +95,7 @@ git clone https://github.com/elihu0211/macos-ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-它依 lockfile 安裝、下載全部模型（約 3 GB）並核對雜湊、建立四筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.` 可重跑，既有金鑰與資料不會被換掉，已有的模型不會重抓。
+它依 lockfile 安裝、下載全部模型（OCR 服務約 2.7 GB，兩個 MLX 倉庫合計約 4.9 GB）並核對 OCR 服務模型的雜湊、建立四筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.` 可重跑，既有金鑰與資料不會被換掉，已有的模型不會重抓。
 
 **少任何一個模型就會停下**，並印出要到哪一頁同意條款；處理好再跑一次。另一台已下載過的機器可以先把 `models/` 複製過來。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
 
@@ -125,7 +125,7 @@ cd ~/macos-ai-gateway && scripts/healthcheck.sh
 cd ~/macos-ai-gateway && scripts/service.sh status
 ```
 
-`ocr`、`redact`、`gateway` 應為 `running`，`ocr` 與 `redact` 的健康狀態都是 `"status":"ok"`，OCR 的 `fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
+`ocr`、`redact`、`mlx-ocr`、`gateway` 應為 `running`，`ocr`、`redact` 與 `mlx-ocr` 的健康狀態都是 `"status":"ok"`，OCR 的 `fast`、`dual`、`full` 都是 `ready`，readiness 為 `healthy`；`backup` 顯示 not running 正常。`full` 為 `absent` 代表沒有完整版權重：`hybrid-ocr` 仍可用，爭議行只做標記。
 
 ```bash
 grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log

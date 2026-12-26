@@ -10,8 +10,9 @@ For whoever decides what to put in `model`. How the pipeline works is in the [du
 | `pp-ocr` | PP-OCRv6 alone | Large volumes of clean print | One reading, nothing to compare it with; only lines [under a stamp](#writing-under-a-stamp) or [another sheet](#receipts-and-notes-that-overlap) and, in `document.v1`, lines read with low confidence are marked for review |
 | `sikadeer-ocr` | The whole image goes to the full SikaDeer-OCR | Field extraction, handwritten notes | Slow; its plain-text mode misses most filled-in values on ruled forms |
 | `apple-vision` | Apple Vision (on macOS 26+ also ships the native Swift `RecognizeDocumentsRequest` helper `services/ocr/vision-docs-native` for structured paragraphs, lists, tables, and barcodes) | Print; it needs no downloaded model at run time | Poor on vertical text and handwriting |
-| `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16` (native Apple Silicon MLX BF16, standalone service `:8004`) | Complex tables, multi-column layouts, rare Traditional Chinese (`2.70 GB`, `3.71s`/page on M5 Max) | Slower autoregressive VLM; cross-check critical numbers with `hybrid-ocr` |
-| `uzhi-ocr` | `Uzhi-AI/Uzhi-OCR-Luma-3.1` (0.85B `qwen3_5`, Apache 2.0, Apple Silicon MLX `:8004`) | Dense tables, formulas, and stamped documents (OmniDocBench v1.6 top rank) | Validate Traditional Chinese `golden.py` EMR & Simplified leakage before promoting |
+| `auto-ocr` | Looks first for a blurry fax or a watermark; otherwise runs `pp-ocr`, then escalates on quality, vertical layout, one weak line or a low median confidence, to `paddleocr-vl` | Pages of mixed difficulty, when the fast path should run first | `text` only; after an escalation the page text is rewritten by the VLM, and a pre-check escalation leaves `lines` empty; if `:8004` is down it falls back to `pp-ocr` |
+| `paddleocr-vl` | `mlx-community/PaddleOCR-VL-1.8-bf16` (native Apple Silicon MLX BF16, standalone service `:8004`) | Complex tables, multi-column layouts | Slower autoregressive VLM that generates the page text; cross-check critical numbers with `hybrid-ocr`. One image only, no PDF split |
+| `uzhi-ocr` | `Uzhi-AI/Uzhi-OCR-Luma-3.1` (0.85B `qwen3_5`, Apache 2.0, Apple Silicon MLX `:8004`) | Dense tables, formulas, and stamped documents | Generates the page text. Promote it only after a Traditional Chinese `golden.py` run. One image only, no PDF split |
 
 If a document already has a text layer, extract the text instead of running OCR.
 
@@ -23,7 +24,7 @@ If a document already has a text layer, extract the text instead of running OCR.
 | `markdown`, `json` | Dual-read lines plus layout and tables | One reader's lines plus layout and tables | The full model reads the page |
 | `kv` | The full model reads the page | 400 | The full model reads the page |
 
-`apple-vision` defaults to `text`; on macOS 26+ with `vision-docs-native` compiled, `markdown` and `json` route directly to native `RecognizeDocumentsRequest` for paragraphs, lists, tables, and barcodes.
+`apple-vision` defaults to `text`; on macOS 26+ with `vision-docs-native` compiled, `markdown` and `json` on Chat Completions and `/v1/ocr` route directly to native `RecognizeDocumentsRequest` for paragraphs, lists, tables, and barcodes. The Documents API still accepts only `text` for `apple-vision`. `auto-ocr`, `paddleocr-vl` and `uzhi-ocr` do `text` only (the MLX service's `/v1/ocr` puts the output in `pages[].markdown`).
 
 For `sikadeer-ocr` follow its [publisher's tutorial](https://github.com/OpenFormosa/sikadeer-ocr/blob/main/docs/tutorials/02-read.md) (in Chinese, checked 2026-12): `text` for photos, notes and receipts, `markdown` for printed documents and book pages. A line of text should be at least 30 pixels high, and the long side is reduced to 1280 pixels, so crop a page of small print to the part you need. `/v1/ocr` without `task` means `markdown`: ask for `text` when reading receipts.
 
@@ -70,8 +71,11 @@ With `task` set to `markdown` or `json`, rules check the numbers that were read:
 | `hybrid-ocr`, disputed lines that are mostly Chinese | Yes, but it only sees that line and only confirms: the mark goes when it reads the same as PP-OCRv6, and its own text never enters the result |
 | `hybrid-ocr`, disputed codes and numbers | No, they stay marked for a person |
 | `sikadeer-ocr`, `kv` | Yes |
+| `paddleocr-vl`, `uzhi-ocr` | Yes, the model generates the page |
+| `auto-ocr`, a page that stays on `pp-ocr` | No |
+| `auto-ocr`, a page escalated to `paddleocr-vl` | Yes, the model generates the page |
 
-If nothing may be generated, set `full.escalate: false` in `services/ocr/config/ocr_config.yaml`: disputed lines keep their marks for a person.
+If nothing may be generated, set `full.escalate: false` in `services/ocr/config/ocr_config.yaml`: disputed lines keep their marks for a person. That switch only holds back the third reading of `hybrid-ocr`; `sikadeer-ocr`, `kv`, `paddleocr-vl`, `uzhi-ocr` and an escalated `auto-ocr` page still generate.
 
 ## Limitations
 
@@ -88,6 +92,7 @@ If nothing may be generated, set `full.escalate: false` in `services/ocr/config/
 | A table with very faint, broken ruling lines cannot be cut along them; the table model estimates the cells and may misplace some. The text and the checks do not depend on it | Scan darker; review important fields |
 | Whether a checkbox is ticked is not read; in tables without ruling lines the cells are a model's estimate | Review important fields |
 | Apple Vision can write Simplified forms, and any model can write variant forms | For Traditional Chinese use `pp-ocr` or `hybrid-ocr` (no Simplified forms, see [`OCR_LANGUAGES`](configuration.md)); normalise before comparing |
-| No Zhuyin (HEIC is now decoded natively on macOS via ImageIO) | None |
+| No Zhuyin | None |
+| Chat Completions and a single-image `/v1/ocr` on the OCR service take HEIC (macOS ImageIO); the Documents API, de-identification and MLX OCR do not decode HEIC | Convert to JPEG or PNG first |
 
 No review mark does not mean the text is right. Before it enters a record of consequence, apply your own validation or a human check.

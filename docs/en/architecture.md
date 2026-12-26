@@ -74,8 +74,9 @@ flowchart TB
     W["HTTP, limits, queues"]
     W -->|"apple-vision, pp-ocr"| F["fast × N<br/>Apple Vision, PP-OCRv6<br/>layout, tables, checks"]
     W -->|"hybrid-ocr"| R["dual × N<br/>preparation, PP-OCRv6 + SikaDeer-Flash"]
-    W -->|"disputed Chinese lines, sikadeer-ocr, kv"| U1["full × 1<br/>SikaDeer-OCR"]
+    W -->|"disputed Chinese lines, sikadeer-ocr, kv"| U1["full × N<br/>SikaDeer-OCR<br/>2 on ≥48 GB"]
   end
+  sv -->|"auto-ocr escalation"| mx
   D[("PostgreSQL<br/>keys, models, usage")]
   C --> E
   E --> gw
@@ -83,13 +84,18 @@ flowchart TB
   subgraph rd["De-identification service, port 8002, loopback only"]
     R2["finds personal data and paints it out<br/>rules, OpenCV, Apple Vision"]
   end
+  subgraph mx["MLX OCR service, port 8004, loopback only"]
+    MX["paddleocr-vl, uzhi-ocr<br/>MLX vision language models"]
+  end
   gw --> sv
   gw --> rd
+  gw --> mx
   rd -->|"asks for a reading"| sv
   gw --> D
   style gw fill:transparent,stroke:#3b82f6,stroke-width:1.5px
   style sv fill:transparent,stroke:#10b981,stroke-width:1.5px
   style rd fill:transparent,stroke:#f59e0b,stroke-width:1.5px
+  style mx fill:transparent,stroke:#8b5cf6,stroke-width:1.5px
 ```
 
 Only the gateway faces callers. Services are protected by listening on loopback; only the [Documents API](documents-api.md) also confirms keys with the gateway itself.
@@ -102,6 +108,7 @@ Only the gateway faces callers. Services are protected by listening on loopback;
 | `dual` processes | Preprocess, detect, both CTC readers, arbitration | HTTP, language model | `services/ocr/src/pipeline/` |
 | `full` process | Third reading of disputed lines, `kv` and `sikadeer-ocr` | HTTP | `services/ocr/src/recognizers/sikadeer_full_reader.py` |
 | Redact service | Finds personal data in a reading and paints it out; finds faces and barcodes with Apple Vision | Reading pages: it asks the OCR service on loopback | `services/redact/` |
+| MLX OCR service | `paddleocr-vl` and `uzhi-ocr` generate the page text; `auto-ocr` calls `paddleocr-vl` when it escalates | Line boxes, dual read, Documents API | `services/mlx-ocr/` |
 | Document jobs | Splitting whole PDFs, scheduling, retries, resuming and expiry; state in the service's own SQLite | Writing content to the gateway database | `services/ocr/documents/` |
 | PostgreSQL | Gateway state | Inputs and results (never stored) | `scripts/setup.sh`, `scripts/backup.sh` |
 
@@ -123,9 +130,10 @@ Direct dependencies and system components. Exact versions are in each service's 
 | :--- | :--- | :--- | :--- |
 | LiteLLM Proxy (`litellm[proxy,extra-proxy]`) | gateway | keys, routing, usage, admin UI | MIT; its `enterprise/` part is licensed separately |
 | Prisma Client Python | gateway | LiteLLM's PostgreSQL client | Apache-2.0 |
-| FastAPI, Uvicorn, Pydantic | OCR, de-identification | HTTP interface and parameter checks | MIT, BSD-3-Clause, MIT |
+| FastAPI, Uvicorn, Pydantic | OCR, de-identification, MLX OCR | HTTP interface and parameter checks | MIT, BSD-3-Clause, MIT |
 | NumPy, OpenCV (`opencv-python-headless`) | OCR, de-identification | tensors, image preparation, contours, erasing | BSD-3-Clause and others, Apache-2.0 |
-| Pillow | OCR, de-identification | image decoding and encoding | MIT-CMU |
+| Pillow | OCR, de-identification, MLX OCR | image decoding and encoding | MIT-CMU |
+| mlx-vlm | MLX OCR | runs PaddleOCR-VL and Uzhi-OCR on Apple Silicon | MIT |
 | pypdfium2 | OCR, de-identification | PDF to pictures and back | BSD-3-Clause, Apache-2.0 |
 | PyObjC (Vision, Quartz) | OCR, de-identification | calls Apple Vision | MIT |
 | ONNX Runtime | OCR | runs the ONNX models; CPU and Core ML providers | MIT |
@@ -158,7 +166,7 @@ flowchart TB
       P["cloudflared, optional<br/>Cloudflare Tunnel"]
       V["wireguard, optional<br/>wireproxy"]
       G["gateway"]
-      S["one per service<br/>ocr, redact"]
+      S["one per service<br/>ocr, redact, mlx-ocr"]
       B["backup<br/>daily 03:30"]
       U["update, optional<br/>daily 04:30"]
     end
@@ -433,7 +441,7 @@ If the native library is absent, every stage falls back cleanly to OpenCV/NumPy.
 
 For concurrent multi-project traffic, `WorkerPool` schedules jobs with per-tenant Deficit Round Robin (DRR) keyed by `tenant_from_headers()` (`X-Project-Id` > `X-Tenant-Id` > `X-LiteLLM-User-Id` > `X-Forwarded-User` > hashed `Authorization` > `"default"`), while async PDF `PoolReader` jobs use `doc:<id>` so large PDFs interleave page by page instead of starving single-page requests. `Lane.admit()` checks `kern.memorystatus_vm_pressure_level` via `libSystem.sysctlbyname` and sheds load with `Overloaded` at critical pressure to protect unified memory from swap thrashing.
 
-For mixed workloads, `auto-ocr` provides a two-stage smart router (`services/ocr/src/pipeline/router.py` and `worker.py`): pages flagged by image pre-check (`blurry_fax`, `watermark`) escalate directly to `:8004` `paddleocr-vl`, while remaining pages run fast `pp-ocr` first and escalate post-pass when `vertical_layout`, `low_quality`, or `low_confidence` is detected (falling back gracefully to `pp-ocr` if `:8004` is unavailable).
+For mixed workloads, `auto-ocr` uses a two-stage router (`services/ocr/src/pipeline/router.py` and `worker.py`): a pre-check of `blurry_fax` or `watermark` sends the page straight to `paddleocr-vl` on `:8004`, and `lines` is then empty. Other pages run `pp-ocr` first and escalate on `low_quality`, `blurry_fax`, `watermark`, `vertical_layout`, `low_line_confidence` (any line below 0.50) or `low_confidence` (median below 0.88). A successful escalation replaces the page `text` with the VLM output; a post-pass escalation keeps the `pp-ocr` line boxes. If `:8004` is down, the `pp-ocr` result is returned.
 
 ## Security boundaries
 
@@ -450,4 +458,4 @@ For mixed workloads, `auto-ocr` provides a two-stage smart router (`services/ocr
 | Input | Uploaded files and data URIs only, never fetched URLs; requests up to 32 MB and 50 megapixels |
 | Outbound | The gateway fetches no price lists, announcements or templates and sends no telemetry (`gateway/run.sh`) |
 | Deployment | Only commits that passed CI are deployed; automatic updates also need a version tag signed by a trusted key |
-| Supply chain | Versions and hashes are locked; the weights are pinned to a revision because they include code that runs on load |
+| Supply chain | Versions and hashes are locked. The OCR service weights are pinned to a revision and checked against a hash, because the full model includes code that runs on load. Weights downloaded by `services/mlx-ocr/fetch.sh` have no pinned revision and no hash check |

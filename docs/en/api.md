@@ -34,7 +34,7 @@ Importing the files, setting the key, uploading an image and getting the fields 
 
 ## The OCR endpoint
 
-`POST /v1/ocr` reads one file and answers with the result. The request is compatible with Mistral's OCR API; the answer is `document.v1` with the fields of that API added.
+`POST /v1/ocr` reads one file and answers with the result. The request is compatible with Mistral's OCR API. For `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` and `auto-ocr` the answer is `document.v1` with the fields of that API added. `paddleocr-vl` and `uzhi-ocr` are answered by the MLX OCR service: one image as a data URI, and `{"pages":[{"index":0,"markdown":"…"}],"model":"…","seconds":…}`, which is not `document.v1`, and no PDF split.
 
 ```bash
 curl -s http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY" -F model=apple-vision -F file=@samples/form.png
@@ -46,8 +46,8 @@ Either a file upload (`multipart/form-data`) or JSON:
 
 | Field | Upload | JSON | Content |
 | :--- | :--- | :--- | :--- |
-| `model` | Required | Required | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` |
-| `file` | Required | | PNG, JPEG, TIFF, WebP, BMP or PDF, recognised by content |
+| `model` | Required | Required | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr`, `auto-ocr`, `paddleocr-vl`, `uzhi-ocr` |
+| `file` | Required | | PNG, JPEG, TIFF, WebP, BMP, HEIC or PDF, recognised by content. HEIC is decoded only for a single image on the OCR service; PDF and multi-page TIFF pages are rendered without HEIC. `paddleocr-vl` and `uzhi-ocr` take an image only, and do not decode HEIC |
 | `document` | | Required | `{"type": "document_url", "document_url": "data:application/pdf;base64,…"}`, or `image_url` for an image. No `http(s)` addresses |
 | `pages` | Optional | Optional | Pages to read, **counted from 0**: `0-2,4` or `[0, 1]`, up to 1,000 characters or numbers; all of them if omitted |
 | `document_annotation_format` | Optional, a JSON string | Optional, an object | The form fields wanted, see [Fields of a form](#fields-of-a-form) |
@@ -57,7 +57,7 @@ Options inside `extra_body`:
 
 | Option | Values | Effect |
 | :--- | :--- | :--- |
-| `task` | `markdown`, `text`, `json`, `kv` | `markdown` if omitted; `apple-vision` has only `text` and uses it. Which engine supports what: [below](#request) |
+| `task` | `markdown`, `text`, `json`, `kv` | `markdown` if omitted. `apple-vision` can do `markdown` and `json` on macOS 26+ with `vision-docs-native` compiled, otherwise only `text`. `auto-ocr` has only `text`. Which engine supports what: [below](#request) |
 | `dpi` | 72 to 300, default 200 | Resolution PDF pages are rendered at |
 | `banned_chars`, `char_boxes` | | As in [Chat Completions](#request) |
 | `stamp_fields` | A list of 1 to 50 labels | Checks whether these places carry a red or blue stamp, see [Missing stamps](#missing-stamps) |
@@ -237,14 +237,14 @@ Exactly one image per request, as a base64 data URI in `image_url`. URLs are not
 
 | Field | Values | Effect |
 | :--- | :--- | :--- |
-| `model` | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr` | Picks the engine ([which one](ocr-models.md)) |
-| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | `markdown`, `json`: `pp-ocr` and `hybrid-ocr` assemble the recognised lines with the layout and table models, with no language model; `sikadeer-ocr` reads the page with the full model. `kv`: `hybrid-ocr` and `sikadeer-ocr` only |
+| `model` | `apple-vision`, `pp-ocr`, `hybrid-ocr`, `sikadeer-ocr`, `auto-ocr`, `paddleocr-vl`, `uzhi-ocr` | Picks the engine ([which one](ocr-models.md)) |
+| `task` (in `extra_body` with the OpenAI SDK) | `text` (default), `markdown`, `json`, `kv` | `markdown`, `json`: `pp-ocr` and `hybrid-ocr` assemble the recognised lines with the layout and table models, with no language model; `sikadeer-ocr` reads the page with the full model; `apple-vision` uses native document recognition on macOS 26+ with `vision-docs-native` compiled. `kv`: `hybrid-ocr` and `sikadeer-ocr` only. `auto-ocr` has only `text` |
 | `banned_chars` (in `extra_body`) | A string, up to 20,000 characters | `pp-ocr`, `hybrid-ocr` (`text`, `markdown`, `json`): no reader writes any of these characters, on top of the Simplified forms `OCR_LANGUAGES` already keeps out. Use it for forms of a locale the model confuses, such as `凈` in Taiwan. The caller owns the list; the gateway has no locale tables. The decoder that gives a disputed line its third reading generates text and cannot be held to a list: a reading that holds a banned character counts for nothing and the line stays marked |
 | `char_boxes` (in `extra_body`) | `true` or `false` (default) | `pp-ocr`, `hybrid-ocr` (`text`, `markdown`, `json`): adds `lines[].chars`, see below |
 | `response_format` | `{"type": "json_object"}` | `content` becomes a JSON string, see below |
 | `stream` | Not supported | `true` returns 400 |
 
-PNG, JPEG, TIFF, WebP or BMP; any other format, HEIC included, gets a 400. EXIF orientation is applied first. Transparency is laid on white, or on black when what is shown is light; grey levels of 16 bits or floating point are brought down to 8 bits; CMYK, palettes and 1 bit images are converted as usual. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
+The OCR service takes PNG, JPEG, TIFF, WebP, BMP, and HEIC decoded with macOS ImageIO; any other format gets a 400. `paddleocr-vl`, `uzhi-ocr` and `redact` do not decode HEIC. EXIF orientation is applied first. Transparency is laid on white, or on black when what is shown is light; grey levels of 16 bits or floating point are brought down to 8 bits; CMYK, palettes and 1 bit images are converted as usual. A request may be up to 32 MB and an image up to 50 megapixels ([settings](configuration.md#settingsenv)).
 
 ### Response
 
@@ -417,6 +417,8 @@ Causes and fixes are in [Troubleshooting](troubleshooting.md#status-codes).
 | | `POST /v1/ocr`, `/v1/chat/completions` | No | For the gateway and local debugging; [how a direct call differs](document-format.md#how-to-ask-for-it) |
 | Redact service `127.0.0.1:8002` | `GET /health` | No | Workers and queue; 503 if the workers failed to start |
 | | `POST /v1/redact`, `/v1/chat/completions` | No | For the gateway and local debugging; `/v1/redact` exists only here |
+| MLX OCR service `127.0.0.1:8004` | `GET /health` | No | Whether each model's weights are present |
+| | `POST /v1/ocr`, `/v1/chat/completions` | No | `paddleocr-vl`, `uzhi-ocr`; for the gateway and local debugging |
 
 ### Service health
 
