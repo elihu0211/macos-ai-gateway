@@ -148,6 +148,12 @@ restart)
   take_lock
   for name in $long_running; do launchctl kickstart -k "$DOMAIN/$PREFIX.$name"; done
   ;;
+reload)
+  pid="$(launchctl print "$DOMAIN/$PREFIX.gateway" 2>/dev/null | awk -F'= ' '/^\tpid =/{print $2}')"
+  [ -n "$pid" ] || die "gateway is not running"
+  kill -HUP "$pid"
+  echo "sent SIGHUP to gateway (pid $pid); check $LOG_DIR/gateway.log"
+  ;;
 status)
   for name in $long_running $scheduled; do
     printf '%-9s ' "$name"
@@ -171,6 +177,6 @@ status)
   echo
   ;;
 *)
-  die "usage: scripts/service.sh install | uninstall [--documents] | restart | status"
+  die "usage: scripts/service.sh install | uninstall [--documents] | restart | reload | status"
   ;;
 esac

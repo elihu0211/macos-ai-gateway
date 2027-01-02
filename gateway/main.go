@@ -28,6 +28,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -61,12 +63,45 @@ func (k *apiKey) mayUse(model string) bool {
 }
 
 type gateway struct {
-	keys        []apiKey
+	masterKey   string
+	keysFile    string
+	keys        atomic.Pointer[[]apiKey]
 	modelTarget map[string]string
 	allModels   []string
 	proxies     map[string]*httputil.ReverseProxy
 	docsProxy   *httputil.ReverseProxy
 	maxBody     int64
+	logMu       sync.Mutex
+	accessLog   io.Writer
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Flush() {
+	if f, ok := sr.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+func (g *gateway) reloadKeys() (int, error) {
+	keys, err := loadKeys(g.masterKey, g.keysFile)
+	if err != nil {
+		return 0, err
+	}
+	g.keys.Store(&keys)
+	return len(keys), nil
 }
 
 type apiErrorBody struct {
@@ -231,72 +266,122 @@ func (g *gateway) authenticate(r *http.Request) *apiKey {
 	if tok == "" {
 		return nil
 	}
+	kp := g.keys.Load()
+	if kp == nil {
+		return nil
+	}
+	keys := *kp
 	tb := []byte(tok)
 	var matched *apiKey
-	for i := range g.keys {
-		if subtle.ConstantTimeCompare(tb, g.keys[i].secret) == 1 {
-			matched = &g.keys[i]
+	for i := range keys {
+		if subtle.ConstantTimeCompare(tb, keys[i].secret) == 1 {
+			matched = &keys[i]
 		}
 	}
 	return matched
+}
+
+type accessLogEntry struct {
+	TS        string `json:"ts"`
+	Method    string `json:"method"`
+	Path      string `json:"path"`
+	Model     string `json:"model,omitempty"`
+	Key       string `json:"key"`
+	Status    int    `json:"status"`
+	LatencyMS int64  `json:"latency_ms"`
+}
+
+func (g *gateway) logAccess(method, path, model, keyName string, status int, d time.Duration) {
+	if g.accessLog == nil {
+		return
+	}
+	if keyName == "" {
+		keyName = "-"
+	}
+	b, err := json.Marshal(accessLogEntry{
+		TS:        time.Now().UTC().Format(time.RFC3339),
+		Method:    method,
+		Path:      path,
+		Model:     model,
+		Key:       keyName,
+		Status:    status,
+		LatencyMS: d.Milliseconds(),
+	})
+	if err == nil {
+		g.logMu.Lock()
+		_, _ = g.accessLog.Write(append(b, '\n'))
+		g.logMu.Unlock()
+	}
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Del("Server")
 	path := r.URL.Path
 
-	switch {
-	case (path == "/health/liveliness" || path == "/health/readiness") && r.Method == http.MethodGet:
+	if (path == "/health/liveliness" || path == "/health/readiness") && r.Method == http.MethodGet {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 		return
+	}
 
+	start := time.Now()
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+	keyName := "-"
+	model := ""
+	defer func() {
+		g.logAccess(r.Method, path, model, keyName, rec.status, time.Since(start))
+	}()
+
+	switch {
 	case path == "/v1/models":
 		if r.Method != http.MethodGet {
-			writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
+			writeAPIError(rec, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		g.handleModels(w, r)
+		keyName = g.handleModels(rec, r)
 		return
 
 	case path == "/key/info":
 		if r.Method != http.MethodGet {
-			writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
+			writeAPIError(rec, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		g.handleKeyInfo(w, r)
+		keyName = g.handleKeyInfo(rec, r)
 		return
 
 	case path == "/v1/chat/completions":
 		if r.Method != http.MethodPost {
-			writeAPIError(w, http.StatusMethodNotAllowed, "method not allowed")
+			writeAPIError(rec, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		g.handleChatCompletions(w, r)
+		keyName, model = g.handleChatCompletions(rec, r)
 		return
 
 	case path == "/v1/documents" || strings.HasPrefix(path, "/v1/documents/"):
+		if k := g.authenticate(r); k != nil {
+			keyName = k.name
+		}
 		// 驗證 tus upload_id，防止路徑穿越
 		if strings.HasPrefix(path, "/v1/documents/uploads/") {
 			id := strings.TrimPrefix(path, "/v1/documents/uploads/")
 			if id != "" && !hexIDRe.MatchString(id) {
-				writeAPIError(w, http.StatusNotFound, "no such upload")
+				writeAPIError(rec, http.StatusNotFound, "no such upload")
 				return
 			}
 		}
-		g.docsProxy.ServeHTTP(w, r)
+		g.docsProxy.ServeHTTP(rec, r)
 		return
 
 	default:
-		writeAPIError(w, http.StatusNotFound, "not found")
+		writeAPIError(rec, http.StatusNotFound, "not found")
 	}
 }
 
-func (g *gateway) handleModels(w http.ResponseWriter, r *http.Request) {
+func (g *gateway) handleModels(w http.ResponseWriter, r *http.Request) string {
 	key := g.authenticate(r)
 	if key == nil {
 		writeAPIError(w, http.StatusUnauthorized, "invalid API key")
-		return
+		return "-"
 	}
 	type modelObj struct {
 		ID      string `json:"id"`
@@ -314,17 +399,18 @@ func (g *gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 		"object": "list",
 		"data":   data,
 	})
+	return key.name
 }
 
-func (g *gateway) handleKeyInfo(w http.ResponseWriter, r *http.Request) {
+func (g *gateway) handleKeyInfo(w http.ResponseWriter, r *http.Request) string {
 	key := g.authenticate(r)
 	if key == nil {
 		writeAPIError(w, http.StatusUnauthorized, "invalid API key")
-		return
+		return "-"
 	}
 	if key.isMaster {
 		writeAPIError(w, http.StatusNotFound, "master key has no key record")
-		return
+		return key.name
 	}
 	models := make([]string, 0, len(g.allModels))
 	for _, m := range g.allModels {
@@ -340,45 +426,47 @@ func (g *gateway) handleKeyInfo(w http.ResponseWriter, r *http.Request) {
 			"models":  models,
 		},
 	})
+	return key.name
 }
 
-func (g *gateway) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+func (g *gateway) handleChatCompletions(w http.ResponseWriter, r *http.Request) (string, string) {
 	key := g.authenticate(r)
 	if key == nil {
 		writeAPIError(w, http.StatusUnauthorized, "invalid API key")
-		return
+		return "-", ""
 	}
 	limited := io.LimitReader(r.Body, g.maxBody+1)
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "failed to read request body")
-		return
+		return key.name, ""
 	}
 	if int64(len(body)) > g.maxBody {
 		writeAPIError(w, http.StatusRequestEntityTooLarge, "request body too large")
-		return
+		return key.name, ""
 	}
 	var peek struct {
 		Model string `json:"model"`
 	}
 	if err := json.Unmarshal(body, &peek); err != nil || strings.TrimSpace(peek.Model) == "" {
 		writeAPIError(w, http.StatusBadRequest, "model is required")
-		return
+		return key.name, ""
 	}
 	model := strings.TrimPrefix(peek.Model, "openai/")
 	targetName, ok := g.modelTarget[model]
 	if !ok {
 		writeAPIError(w, http.StatusNotFound, fmt.Sprintf("unknown model %q", peek.Model))
-		return
+		return key.name, model
 	}
 	if !key.mayUse(model) {
 		writeAPIError(w, http.StatusForbidden, fmt.Sprintf("this key may not use model %q", model))
-		return
+		return key.name, model
 	}
 	// 原樣還原請求主體（含所有 extra_body 欄位與租戶標頭）交給對應後端服務
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	g.proxies[targetName].ServeHTTP(w, r)
+	return key.name, model
 }
 
 func envOr(name, fallback string) string {
@@ -434,8 +522,9 @@ func buildGateway(masterKey, keysFile, ocrURL, redactURL, mlxURL string, ocrTO, 
 	}
 	sort.Strings(allModels)
 
-	return &gateway{
-		keys:        keys,
+	gw := &gateway{
+		masterKey:   masterKey,
+		keysFile:    keysFile,
 		modelTarget: modelTarget,
 		allModels:   allModels,
 		proxies: map[string]*httputil.ReverseProxy{
@@ -445,7 +534,10 @@ func buildGateway(masterKey, keysFile, ocrURL, redactURL, mlxURL string, ocrTO, 
 		},
 		docsProxy: docsProxy,
 		maxBody:   defaultMaxBodyBytes,
-	}, nil
+		accessLog: os.Stderr,
+	}
+	gw.keys.Store(&keys)
+	return gw, nil
 }
 
 func main() {
@@ -475,6 +567,25 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	sighup := make(chan os.Signal, 1)
+	signal.Notify(sighup, syscall.SIGHUP)
+	defer signal.Stop(sighup)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sighup:
+				if n, err := gw.reloadKeys(); err != nil {
+					log.Printf("key reload rejected (keeping existing keys): %v", err)
+				} else {
+					log.Printf("key reload applied (%d keys)", n)
+				}
+			}
+		}
+	}()
+
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -482,7 +593,7 @@ func main() {
 		_ = srv.Shutdown(shutCtx)
 	}()
 
-	log.Printf("native gateway listening on %s (%d keys, %d models)", srv.Addr, len(gw.keys), len(gw.allModels))
+	log.Printf("native gateway listening on %s (%d keys, %d models)", srv.Addr, len(*gw.keys.Load()), len(gw.allModels))
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("gateway exited: %v", err)
 	}
