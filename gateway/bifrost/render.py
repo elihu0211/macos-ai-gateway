@@ -25,16 +25,44 @@ LOCAL_PROVIDERS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 PASSTHROUGH_HEADERS: tuple[str, ...] = ("x-tenant-id", "x-priority", "x-project-id")
 
 
+def _normalize_vk(raw_key: str) -> str:
+    """Bifrost 僅接受 sk-bf- 前綴的虛擬金鑰；既有 sk-... 金鑰補上前綴並由 Caddy 透明對應。"""
+    return raw_key if raw_key.startswith("sk-bf-") else f"sk-bf-{raw_key}"
+
+
+def load_extra_keys(path: Path | None) -> list[dict[str, Any]]:
+    """從 BIFROST_KEYS_FILE 載入額外虛擬金鑰清單（JSON 陣列，每筆含 name、value 與可選 models）。"""
+    if path is None or not path.is_file():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise TypeError(f"{path} must contain a JSON array of key objects")
+    out: list[dict[str, Any]] = []
+    for idx, entry in enumerate(raw, 1):
+        if not isinstance(entry, dict) or not entry.get("value"):
+            raise ValueError(f"{path}[{idx}] must be an object with a non-empty 'value'")
+        out.append({
+            "id": str(entry.get("id") or f"vk-extra-{idx}"),
+            "name": str(entry.get("name") or f"key-{idx}"),
+            "value": _normalize_vk(str(entry["value"])),
+            "models": list(entry.get("models") or ["*"]),
+        })
+    return out
+
+
 def build_bifrost_config(
     *,
     master_key: str,
     ports: dict[str, int],
     timeouts: dict[str, int],
+    extra_keys: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """組裝 Bifrost config.json 內容。"""
+    """組裝 Bifrost config.json 內容（含免前綴模型路由規則與多把虛擬金鑰）。"""
     providers: dict[str, Any] = {}
     provider_configs: list[dict[str, Any]] = []
-    for name, port_env, timeout_env, _models in LOCAL_PROVIDERS:
+    routing_rules: list[dict[str, Any]] = []
+    priority = 1
+    for name, port_env, timeout_env, models in LOCAL_PROVIDERS:
         port = ports[port_env]
         timeout = timeouts.get(timeout_env, 600)
         providers[name] = {
@@ -57,9 +85,41 @@ def build_bifrost_config(
             "weight": 1.0,
             "allowed_models": ["*"],
         })
+        for model in models:
+            routing_rules.append({
+                "id": f"route-{model}",
+                "name": f"{model} -> {name}/{model}",
+                "enabled": True,
+                "scope": "global",
+                "priority": priority,
+                "cel_expression": f'model == "{model}"',
+                "targets": [{"provider": name, "model": model, "weight": 1.0}],
+            })
+            priority += 1
 
-    # Bifrost 僅接受 sk-bf- 前綴的虛擬金鑰；既有 Keychain 的 sk-... 金鑰補上前綴並由 Caddy 透明對應
-    vk_value = master_key if master_key.startswith("sk-bf-") else f"sk-bf-{master_key}"
+    virtual_keys: list[dict[str, Any]] = [
+        {
+            "id": "vk-master",
+            "name": "master",
+            "value": _normalize_vk(master_key),
+            "is_active": True,
+            "disable_content_logging": True,
+            "provider_configs": provider_configs,
+        }
+    ]
+    for item in extra_keys or []:
+        allowed = list(item.get("models") or ["*"])
+        virtual_keys.append({
+            "id": item["id"],
+            "name": item["name"],
+            "value": _normalize_vk(item["value"]),
+            "is_active": True,
+            "disable_content_logging": True,
+            "provider_configs": [
+                {"provider": name, "weight": 1.0, "allowed_models": allowed}
+                for name, _, _, _ in LOCAL_PROVIDERS
+            ],
+        })
 
     return {
         "client": {
@@ -71,16 +131,8 @@ def build_bifrost_config(
             },
         },
         "governance": {
-            "virtual_keys": [
-                {
-                    "id": "vk-master",
-                    "name": "master",
-                    "value": vk_value,
-                    "is_active": True,
-                    "disable_content_logging": True,
-                    "provider_configs": provider_configs,
-                }
-            ],
+            "virtual_keys": virtual_keys,
+            "routing_rules": routing_rules,
         },
         "providers": providers,
     }
@@ -156,7 +208,14 @@ def main() -> None:
         "REDACT_REQUEST_TIMEOUT": int(os.environ.get("REDACT_REQUEST_TIMEOUT", "900")),
         "MLX_OCR_REQUEST_TIMEOUT": int(os.environ.get("MLX_OCR_REQUEST_TIMEOUT", "600")),
     }
-    config = build_bifrost_config(master_key=master_key, ports=ports, timeouts=timeouts)
+    keys_file = os.environ.get("BIFROST_KEYS_FILE", "").strip()
+    extra_keys = load_extra_keys(Path(keys_file).expanduser()) if keys_file else []
+    config = build_bifrost_config(
+        master_key=master_key,
+        ports=ports,
+        timeouts=timeouts,
+        extra_keys=extra_keys,
+    )
     config_path = out_dir / "config.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     os.chmod(config_path, 0o600)
