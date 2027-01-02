@@ -3,7 +3,7 @@
 給負責發放、調整與撤銷金鑰的管理員。拿到金鑰的呼叫端看[租戶手冊](tenant-guide.md)；備份、更新與健康檢查見[維運](operations.md)。
 
 > **為什麼沒有網頁管理介面（Admin UI）？**
-> 本閘道刻意關閉所有網頁 UI 與 `/api/*` 管理端點（Caddy 回 `404`、Bifrost 回 `403`），避免網頁登入漏洞或誤加外部雲端模型導致文件外洩。所有金鑰皆由伺服器本機權限 `0600` 的單一 JSON 檔管理，改完重啟立即生效。
+> 本閘道是單一零相依原生 Go 執行檔（`var/gateway-native`），刻意不提供網頁 UI 或任何 `/api/*` 管理端點（一律回 `404`），避免網頁登入漏洞或誤加外部雲端模型導致文件外洩。所有金鑰皆由伺服器本機權限 `0600` 的單一 JSON 檔管理，改完重啟立即生效。
 
 ---
 
@@ -30,12 +30,11 @@ KEYS="$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
 
 ```mermaid
 flowchart LR
-  KC["macOS Keychain<br/>主金鑰（維運本機用，全模型）"] --> REN["啟動時 render.py<br/>產生 0600 組態"]
-  KF["bifrost-keys.json (0600)<br/>應用金鑰＋各自 models 白名單"] --> REN
-  REN --> BF["Caddy :4000 → Bifrost :4001<br/>disable_content_logging: true"]
-  BF -->|"金鑰有效＋模型在白名單"| OK["200 OK（進入 OCR / Redact / MLX）"]
-  BF -->|"金鑰有效＋模型不在白名單"| ACL["403 Forbidden"]
-  BF -->|"金鑰無效或已刪除"| UNAUTH["401 Unauthorized"]
+  KC["macOS Keychain<br/>主金鑰（維運本機用，全模型）"] --> GW["原生 Go 閘道 :4000<br/>常數時間比對 · 零內文落盤"]
+  KF["bifrost-keys.json (0600)<br/>應用金鑰＋各自 models 白名單"] --> GW
+  GW -->|"金鑰有效＋模型在白名單"| OK["200 OK（進入 OCR / Redact / MLX）"]
+  GW -->|"金鑰有效＋模型不在白名單"| ACL["403 Forbidden"]
+  GW -->|"金鑰無效或已刪除"| UNAUTH["401 Unauthorized"]
 ```
 
 - **兩種金鑰分工**：
@@ -44,8 +43,8 @@ flowchart LR
 - **三層隔離保證**：
   1. **模型隔離**：呼叫白名單以外的模型直接回 `403`。
   2. **文件隔離**：透過 `/v1/documents` 上傳的任務綁定該金鑰雜湊（`key:<sha256>`），不同金鑰互查回 `404`。
-  3. **零內文落盤**：全域與每把金鑰強制 `disable_content_logging: true`，影像與辨識文字絕不寫進資料庫或日誌。
-- **舊版 `sk-...` 金鑰相容**：新金鑰一律建議以 `sk-bf-` 開頭；若既有系統仍用舊版 `sk-...`，Caddy 與 `render.py` 會自動透明補齊前綴，呼叫端不用改程式碼。
+  3. **零內文落盤**：原生 Go 閘道絕不記錄請求內文或辨識文字，且無資料庫、無對外連線。
+- **任意前綴相容**：新金鑰一律建議以 `sk-bf-` 開頭；既有 `sk-...` 金鑰亦以常數時間直接比對通行，不需任何改寫中介層。
 
 ---
 

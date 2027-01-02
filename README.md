@@ -7,7 +7,7 @@
 
 <p align="center">
   在 Apple Silicon Mac 上自架的 AI 閘道。<br>
-  一個 OpenAI 相容端點（Caddy＋Bifrost Go），後面接跑在自己機器上的 OCR、去識別化與 MLX VLM 服務。
+  一個原生 Go OpenAI 相容端點（零外部相依、單一執行檔），後面接跑在自己機器上的 OCR、去識別化與 MLX VLM 服務。
 </p>
 
 <p align="center">
@@ -36,9 +36,9 @@
     <td width="33%" valign="top"><b>🚦 會排隊</b><br>有界佇列，滿了回 429；當掉或卡住的程序自動換掉。</td>
   </tr>
   <tr>
-    <td valign="top"><b>🔑 宣告式金鑰與隔離</b><br>Bifrost（Go）虛擬金鑰與模型白名單，主金鑰存 Keychain、租戶金鑰存 `0600` JSON、SQLite 儲存設定，免 PostgreSQL 且封鎖管理 API。</td>
+    <td valign="top"><b>🔑 宣告式金鑰與隔離</b><br>零相依原生 Go 閘道（~15 MB 記憶體），常數時間比對虛擬金鑰與模型白名單；主金鑰存 Keychain、應用金鑰存 `0600` JSON，免資料庫且封鎖管理 API。</td>
     <td valign="top"><b>⚙️ macOS 原生</b><br>Homebrew、launchd、Keychain。用 Metal、MLX 與 Apple Vision，不用容器。</td>
-    <td valign="top"><b>🔁 安全更新</b><br>備份 SQLite、套用、實際推論一次，失敗就退回。</td>
+    <td valign="top"><b>🔁 安全更新</b><br>備份金鑰檔、編譯原生元件、實際推論一次，失敗就退回。</td>
   </tr>
 </table>
 
@@ -56,15 +56,14 @@
 
 ```mermaid
 flowchart LR
-  C["呼叫端<br/>OpenAI SDK / curl"] -->|"HTTPS / HTTP :4000"| ED["Caddy 邊緣分流 :4000<br/>封鎖 /api/* · 注入標頭"]
-  ED -->|"/v1/chat/completions<br/>/v1/models"| BF["Bifrost (Go) :4001<br/>虛擬金鑰 · 模型 ACL · CEL 路由<br/>disable_content_logging"]
-  ED -->|"/v1/documents/*<br/>含 tus 分段續傳"| OCR["OCR 服務 :8001<br/>fast / dual / full 池"]
-  BF -->|"local-ocr/*"| OCR
-  BF -->|"local-redact/*"| RED["去識別化服務 :8002<br/>PII / 視覺遮罩"]
-  BF -->|"local-mlx-ocr/*"| MLX["MLX OCR 服務 :8004<br/>PaddleOCR-VL-8bit · Uzhi-OCR"]
+  C["呼叫端<br/>OpenAI SDK / curl"] -->|"HTTPS / HTTP :4000"| GW["原生 Go 閘道 :4000<br/>常數時間金鑰驗證 · 模型 ACL<br/>原樣轉送 extra_body · 零內文落盤"]
+  GW -->|"/v1/documents/*（含 tus）<br/>+ X-Gateway-Route: documents"| OCR["OCR 服務 :8001<br/>fast / dual / full 池"]
+  GW -->|"apple-vision / pp-ocr<br/>hybrid-ocr / auto-ocr / sikadeer-ocr"| OCR
+  GW -->|"redact"| RED["去識別化服務 :8002<br/>PII / 視覺遮罩"]
+  GW -->|"paddleocr-vl / uzhi-ocr"| MLX["MLX OCR 服務 :8004<br/>PaddleOCR-VL-8bit · Uzhi-OCR"]
   OCR -.->|"auto-ocr 難頁"| MLX
   RED -.->|"OCR 辨識"| OCR
-  OCR -.->|"驗證金鑰與可用模型"| ED
+  OCR -.->|"驗證金鑰與可用模型"| GW
 ```
 
 完整元件說明、金鑰驗證與模型路由邏輯見[架構](docs/zh-TW/architecture.md)與[管理員手冊](docs/zh-TW/admin-manual.md)。
@@ -98,14 +97,14 @@ Weight 230 kg, checked
 需要裝有 [Homebrew](https://brew.sh/) 的 Apple Silicon Mac：
 
 ```bash
-brew install uv caddy
+brew install uv go
 ```
 
 ```bash
 git clone https://github.com/elihu0211/ai-gateway.git ~/macos-ai-gateway
 ```
 
-`setup.sh` 會下載全部模型與 `bifrost-http`，少一個就停下，所以先[取得兩個 SikaDeer 模型的授權](docs/zh-TW/deploy-server.md#5-取得模型授權)：
+`setup.sh` 會編譯原生元件（`var/ocr-native.dylib` 與 `var/gateway-native`）並下載全部模型，少一個就停下，所以先[取得兩個 SikaDeer 模型的授權](docs/zh-TW/deploy-server.md#5-取得模型授權)：
 
 ```bash
 cd ~/macos-ai-gateway && scripts/setup.sh
@@ -150,4 +149,4 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 
 程式以 [MIT License](LICENSE) 釋出。模型各自沿用原授權：PP-OCRv6、SikaDeer-OCR、SikaDeer-Flash-OCR、PaddleOCR-VL、UVDoc 與 Uzhi-OCR 為 Apache 2.0；使用 SikaDeer 權重另須遵守 [OpenFormosa 使用規範](https://openformosa.com/acceptable-use/)。
 
-建立在 [Bifrost](https://github.com/maximhq/bifrost)、[Caddy](https://caddyserver.com/)、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)、[SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr)、[PaddleOCR-VL](https://huggingface.co/mlx-community/PaddleOCR-VL-1.8-8bit)、[Uzhi-OCR](https://huggingface.co/Uzhi-AI/Uzhi-OCR-Luma-3.1) 與 Apple 的 Vision framework 之上。
+建立在 Go 標準函式庫、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)、[SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr)、[PaddleOCR-VL](https://huggingface.co/mlx-community/PaddleOCR-VL-1.8-8bit)、[Uzhi-OCR](https://huggingface.co/Uzhi-AI/Uzhi-OCR-Luma-3.1) 與 Apple 的 Vision framework 之上。

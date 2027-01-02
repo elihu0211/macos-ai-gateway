@@ -35,7 +35,9 @@ jobs:
       - name: Shell scripts
         run: >
           uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
-          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh gateway/bifrost/*.sh
+          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh
+      - name: Native Go gateway
+        run: cd gateway && go vet ./... && go test -v ./...
       - name: Python
         run: uvx ruff@0.15.0 check --select E9,F .
       - name: Workflows
@@ -73,7 +75,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Tools
-        run: brew install uv caddy
+        run: brew install uv go
       - name: A keychain that launchd jobs can read without a prompt
         run: |
           security create-keychain -p ci ci.keychain

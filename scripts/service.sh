@@ -102,7 +102,7 @@ install)
     die "launchd cannot read Documents, Desktop or Downloads (macOS privacy protection); move the project, for example to ~/macos-ai-gateway"
     ;;
   esac
-  [ -x "$ROOT/var/bifrost-http" ] || die "bifrost-http not installed, run scripts/setup.sh first"
+  [ -x "$ROOT/var/gateway-native" ] || die "gateway-native not built, run scripts/setup.sh first"
   check_settings
   keep=""
   # 持有鎖的 update.sh 會表明身分；前一版的不會，只能依名稱辨認

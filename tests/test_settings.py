@@ -106,7 +106,7 @@ class Scripts(unittest.TestCase):
         self.bin = self.checkout / "var/bin"  # env.sh 把它放在 PATH 最前面
         self.stub("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
         self.stub("security", "#!/bin/bash\necho sk-bf-test-master\n")
-        self.write(self.checkout / "var/bifrost-http", "#!/bin/bash\nsleep 10\n")
+        self.write(self.checkout / "var/gateway-native", "#!/bin/bash\nsleep 10\n")
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,15 +145,16 @@ class Scripts(unittest.TestCase):
         self.assertEqual(self.seen_by_scripts(GATEWAY_HOST="0.0.0.0")["GATEWAY_URL"], "http://127.0.0.1:4000")
 
     def test_the_backup_keeps_as_many_as_asked(self):
-        self.write(self.checkout / "var/bifrost/config.db", "dummy")
-        self.stub("sqlite3", "#!/bin/bash\nfile=${2#.backup \\'}\nfile=${file%\\'}\necho new >\"$file\"\n")
+        keys_file = self.home / "keys.json"
+        keys_file.write_text('[{"id":"k1","name":"k1","value":"sk-1","models":["*"]}]\n')
         for keep, expected, left in (("2", 0, [4]), ("none", 1, [1, 2, 3, 4])):
             backups = self.tmp / f"keep {keep}"
             for day in range(1, 5):
-                self.write(backups / f"bifrost-2020010{day}-000000.sqlite", "old")
-                os.utime(backups / f"bifrost-2020010{day}-000000.sqlite", (day, day))
-            code, output, _ = self.script("scripts/backup.sh", BACKUP_DIR=str(backups), BACKUP_KEEP=keep)
-            old = [day for day in range(1, 5) if (backups / f"bifrost-2020010{day}-000000.sqlite").exists()]
+                self.write(backups / f"keys-2020010{day}-000000.json", "old")
+                os.utime(backups / f"keys-2020010{day}-000000.json", (day, day))
+            code, output, _ = self.script("scripts/backup.sh", BACKUP_DIR=str(backups), BACKUP_KEEP=keep,
+                                          BIFROST_KEYS_FILE=str(keys_file))
+            old = [day for day in range(1, 5) if (backups / f"keys-2020010{day}-000000.json").exists()]
             # 不論如何新備份都在；值無法使用時不刪除任何東西
             self.assertEqual((code, old, len(list(backups.iterdir()))), (expected, left, len(left) + 1), output)
 
@@ -174,15 +175,13 @@ class Lists(unittest.TestCase):
     """必須在多處說明的內容，各處說法一致。"""
 
     def test_the_gateway_offers_the_models_of_the_services(self):
-        import importlib.util
         import worker
         from documents.api import Model
 
-        spec = importlib.util.spec_from_file_location("bifrost_render", ROOT / "gateway/bifrost/render.py")
-        assert spec and spec.loader
-        render = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(render)
-        listed = [m for _, _, _, models in render.LOCAL_PROVIDERS for m in models]
+        src = (ROOT / "gateway/main.go").read_text()
+        block = re.search(r"modelTarget\s*:=\s*map\[string\]string\{([^}]+)\}", src)
+        assert block
+        listed = re.findall(r'"([^"]+)"\s*:\s*"[^"]+"', block.group(1))
         self.assertEqual(set(listed), {*worker.MODELS, "redact", "paddleocr-vl", "uzhi-ocr"})
         self.assertEqual(len(listed), len(set(listed)))
         self.assertEqual(set(get_args(Model)), set(worker.MODELS))

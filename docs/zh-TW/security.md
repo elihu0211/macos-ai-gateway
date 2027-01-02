@@ -176,11 +176,11 @@ openssl s_client -connect ai.example.com:443 -servername ai.example.com </dev/nu
 - **文件的主金鑰是 `DOCUMENTS_KEY`**，一樣能被服務帳號匯出。對外入口要保護的是 `~/.cloudflared/` 的[兩份憑證](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/)：`cert.pem` 能管理帳號裡所有 Tunnel，建好就刪；`<UUID>.json` 能執行這個 Tunnel，拿到的人可以另開一個連線端，接走一部分請求（推論，未實測）。
 - **WireGuard 的私鑰也在登入 Keychain**（`WIREGUARD_PRIVATE_KEY`），啟動時經環境變數交給 wireproxy，不寫進設定檔。拿到它的人可以向對端冒充這台 Mac，收到對端送來的檔案與金鑰；外洩時[換一把](deploy-server.md#使用時要知道)，並請對端換掉公鑰。
 
-### 8. 閘道（Bifrost + Caddy）會不會記下檔案或辨識結果
+### 8. 原生 Go 閘道會不會記下檔案或辨識結果
 
-**不會。** `gateway/bifrost/render.py` 強制對全域（`client.disable_content_logging: true`）與每一把虛擬金鑰（`disable_content_logging: true`）關閉內文記錄；實測送入 base64 影像與含個資文字並掃描 `var/bifrost/` 全部 SQLite 與日誌檔，結果均為零殘留。
+**不會。** `gateway/main.go` 僅使用 Go 標準函式庫，沒有資料庫、不會把請求內文或回應文字寫入磁碟或日誌，也不會發出任何對外網路連線。
 
-- `/v1/documents/*`（含 tus 分段續傳）由 Caddy 直接串流至 OCR 服務，不經過 JSON 解析、不落閘道暫存檔。
+- `/v1/documents/*`（含 tus 分段續傳）由原生 Go 閘道直接串流至 OCR 服務，不經過 JSON 解析、不落閘道暫存檔。
 - `services/mlx-ocr` 以記憶體 `PIL.Image` 推論、`services/ocr` 以 `--stdin` 傳送影像給 Vision helper，皆不寫 `/tmp` 明文暫存檔。
 
 ### 9. 推論層與外部網路怎麼隔開
@@ -188,13 +188,12 @@ openssl s_client -connect ai.example.com:443 -servername ai.example.com </dev/nu
 | 元件 | 監聽位址 | 說明 |
 | :--- | :--- | :--- |
 | OCR、去識別化、MLX OCR 服務 | `127.0.0.1` | 寫死，不能用設定改 |
-| Bifrost（Go 內部閘道） | `127.0.0.1:4001` | 僅收本機 Caddy 轉送，無管理帳號時 `/api/*` 預設回 `403` |
-| Caddy（閘道邊緣分流） | `GATEWAY_HOST:4000` | 只放行 `/v1/chat/completions`、`/v1/models`、`/v1/documents/*` 與 `/health/{liveliness,readiness}`；`/api/*` 與其餘路徑一律回 `404` 並移除 `Server` 標頭 |
+| 原生 Go 閘道（`var/gateway-native`） | `GATEWAY_HOST:4000` | 只放行 `/v1/chat/completions`、`/v1/models`、`/v1/documents/*`、`/key/info`（由外部入口擋除）與 `/health/{liveliness,readiness}`；`/api/*` 與其餘路徑一律回 `404` 並移除 `Server` 標頭 |
 | `cloudflared` | 不開對內的埠；本機有一個指標埠 | 往外連到 Cloudflare，只轉呼叫路徑 |
 | `caddy`（內部 HTTPS） | `LAN_ADDRESS` 的 8443 埠 | 只收 TLS 1.3，只轉呼叫路徑，只接受 `LAN_ALLOW` 的來源，可再要求用戶端憑證；管理 API 關閉 |
-| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000 | 只有交換過公鑰的對端連得到；因 Caddy 端已封鎖 `/api/*`，對端也無法操作管理端點 |
+| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000 | 只有交換過公鑰的對端連得到；因原生閘道沒有管理端點，對端也無法操作管理 API |
 
-- **僅本機無金鑰 provider**：`var/bifrost/config.json` 僅宣告 `local-ocr`、`local-redact`、`local-mlx-ocr` 三個 `127.0.0.1` provider，不存在任何外部雲端模型，也沒有 Admin UI 可動態新增外部模型。
+- **僅本機後端**：`gateway/main.go` 僅轉發至 `127.0.0.1` 的 OCR、去識別化與 MLX OCR 服務，不存在任何外部雲端模型，也沒有 Admin UI 可動態新增外部模型。
 - **綁 `127.0.0.1` 不分帳號。** 同一台 Mac 上的任何程式都能不帶金鑰使用推論服務，但看不到別人的文件工作。
 - **服務主動連出去的只有 [webhook](documents-api.md#webhook)。** 只送到管理員用 `scripts/webhook.sh` 登記的 `https://` 網址，請求裡指定不了；不跟轉址、不走系統 proxy。內容是工作編號、狀態、頁數與呼叫端自己給的 `metadata`，沒有檔名與辨識文字。簽章密鑰在文件資料夾的 `webhooks.json`，只有服務帳號讀得到，不進 Time Machine。
 

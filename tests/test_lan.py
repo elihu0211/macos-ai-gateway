@@ -87,10 +87,10 @@ class Settings(Tree):
 
 class Service(Tree):
     def test_the_job_follows_the_setting(self):
-        agents, bifrost = self.tmp / "agents", self.root / "var/bifrost-http"
-        bifrost.parent.mkdir(parents=True, exist_ok=True)
-        bifrost.write_text("#!/bin/bash\n")
-        bifrost.chmod(0o755)
+        agents, gw = self.tmp / "agents", self.root / "var/gateway-native"
+        gw.parent.mkdir(parents=True, exist_ok=True)
+        gw.write_text("#!/bin/bash\n")
+        gw.chmod(0o755)
         # 不載入任何東西。env.sh 把 ~/.local/bin 放在 /bin 前面，替身放在那裡
         stub = self.tmp / ".local/bin/launchctl"
         stub.parent.mkdir(parents=True)

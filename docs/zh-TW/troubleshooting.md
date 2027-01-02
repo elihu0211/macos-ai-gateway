@@ -6,13 +6,13 @@
 
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
-| `error: bifrost-http not installed` 或 `caddy not found` | 尚未下載 Bifrost 或未裝 Caddy | `brew install caddy` 後執行 `gateway/bifrost/fetch.sh`（或重跑 `scripts/setup.sh`） |
+| `error: gateway-native not built` 或 `go not found` | 尚未編譯原生 Go 閘道或未裝 Go | `brew install go` 後執行 `scripts/build-native.sh`（或重跑 `scripts/setup.sh`） |
 | `error: launchd cannot read Documents, Desktop or Downloads` | macOS 隱私保護 | 把專案移到例如 `~/macos-ai-gateway`，重跑 `scripts/setup.sh` |
 | `service.sh install` 出現 `Bootstrap failed` | 該帳號沒有登入圖形介面 | 用螢幕共享登入後再執行 |
 | `User interaction is not allowed` | SSH 裡 Keychain 鎖著 | `security unlock-keychain` |
-| 呼叫回 `401`（`access_not_found`） | 金鑰未列在 `BIFROST_KEYS_FILE` 或改檔後未重啟 | 確認金鑰已寫入 `bifrost-keys.json`（權限 `0600`）並執行 `scripts/service.sh restart` |
+| 呼叫回 `401`（`unauthenticated`） | 金鑰未列在 `BIFROST_KEYS_FILE` 或改檔後未重啟 | 確認金鑰已寫入 `bifrost-keys.json`（權限 `0600`）並執行 `scripts/service.sh restart` |
 | 呼叫回 `403` | 該金鑰的 `models` 白名單未包含目標模型 | 在 `bifrost-keys.json` 補上該模型名稱後執行 `scripts/service.sh restart` |
-| `/ui` 或 `/api/*` 回 `404` | 正常行為：Caddy 已封鎖管理介面與 `/api/*` | 本閘道採宣告式檔案管理，請見[管理員手冊](admin-manual.md) |
+| `/ui` 或 `/api/*` 回 `404` | 正常行為：原生 Go 閘道未提供管理介面與 `/api/*` | 本閘道採宣告式檔案管理，請見[管理員手冊](admin-manual.md) |
 | 下載權重回 401 或 403，或出現 `… was not downloaded, and the OCR service needs it` | 模型頁還沒同意條款，或 token 不能讀 gated repo | 照[部署第 5 步](deploy-server.md#5-取得模型授權)同意條款、重建 token，再跑一次 `services/ocr/fetch.sh` |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
 | `/health` 回 503、有一組是 `failed`，日誌有 `worker failed to start: …` | 工作程序啟動時載入模型失敗 | 服務會自己換新程序再試兩次（隔 5 秒、30 秒），日誌是 `starting the worker process again`。一直停在 `failed` 就依 `worker failed to start:` 後面的原因處理，再執行 `scripts/service.sh restart` |

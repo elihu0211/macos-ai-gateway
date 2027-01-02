@@ -51,7 +51,7 @@ security unlock-keychain
 brew install uv caddy
 ```
 
-閘道採用 Bifrost（Go）＋Caddy 邊緣分流，設定與金鑰以本機 SQLite（`var/bifrost/config.db`）、macOS Keychain 與 `0600` 的 `BIFROST_KEYS_FILE` 管理，無須安裝 PostgreSQL。
+閘道採用單一零相依原生 Go 執行檔（`var/gateway-native`），主金鑰由 macOS Keychain 管理、應用金鑰由 `0600` 的 `BIFROST_KEYS_FILE` 管理，無須安裝 PostgreSQL 或額外資料庫。
 
 ## 5. 取得模型授權
 
@@ -78,7 +78,7 @@ git clone https://github.com/elihu0211/ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-腳本會依 lockfile 安裝相依套件、下載全部模型與 `bifrost-http` 並核對雜湊，接著建立兩筆 Keychain 項目（`LITELLM_MASTER_KEY` 與 `DOCUMENTS_KEY`），結束時印出 `Done.`。此腳本可重跑：既有金鑰與資料不會被換掉，已有的模型也不會重抓。
+腳本會依 lockfile 安裝相依套件、編譯原生元件（`var/ocr-native.dylib` 與 `var/gateway-native`）、下載全部模型並核對雜湊，接著建立兩筆 Keychain 項目（`LITELLM_MASTER_KEY` 與 `DOCUMENTS_KEY`），結束時印出 `Done.`。此腳本可重跑：既有金鑰與資料不會被換掉，已有的模型也不會重抓。
 
 **少任何一個模型就會停下**，並印出要到哪一頁同意條款；處理好再跑一次。另一台已下載過的機器可以先把 `models/` 複製過來。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
 
@@ -112,7 +112,7 @@ grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 
 ## 8. 發金鑰
 
-本閘道沒有網頁管理介面（`/api/*` 一律回 `404`／`403`），請透過 `0600` 權限的 `BIFROST_KEYS_FILE` 為每個呼叫端發放具模型白名單的虛擬金鑰（完整步驟、輪替與撤銷見[管理員手冊](admin-manual.md)）：
+本閘道沒有網頁管理介面（`/api/*` 一律回 `404`），請透過 `0600` 權限的 `BIFROST_KEYS_FILE` 為每個呼叫端發放具模型白名單的虛擬金鑰（完整步驟、輪替與撤銷見[管理員手冊](admin-manual.md)）：
 
 ```bash
 umask 077

@@ -62,7 +62,7 @@ class WireGuard(unittest.TestCase):
         for name, text in (("launchctl", LAUNCHCTL), ("curl", CURL), ("wireproxy", WIREPROXY), ("sleep", "#!/bin/bash\n"),
                            ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
             self.stub(name, text)
-        self.write(self.root / "var/bifrost-http", "#!/bin/bash\n")
+        self.write(self.root / "var/gateway-native", "#!/bin/bash\n")
         self.keychain(KEY)
         self.config.write_text(TEMPLATE.read_text())
         self.calls.write_text("")
