@@ -248,6 +248,11 @@ async def health() -> dict[str, Any]:
     }
 
 
+@app.get("/v1/models")
+def list_models() -> dict[str, Any]:
+    return {"object": "list", "data": [{"id": name, "object": "model", "owned_by": "local"} for name in MODELS]}
+
+
 async def _infer(
     image: Image.Image,
     model_name: str,
