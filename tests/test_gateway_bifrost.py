@@ -38,8 +38,15 @@ class BifrostGatewayTests(unittest.TestCase):
 
         vks = cfg["governance"]["virtual_keys"]
         self.assertEqual(len(vks), 1)
-        self.assertEqual(vks[0]["value"], "sk-test-master")
+        self.assertEqual(vks[0]["value"], "sk-bf-sk-test-master")
         self.assertTrue(vks[0]["disable_content_logging"])
+
+        cfg_bf = render.build_bifrost_config(
+            master_key="sk-bf-already-prefixed",
+            ports={"OCR_PORT": 8001, "REDACT_PORT": 8002, "MLX_OCR_PORT": 8004},
+            timeouts={"OCR_REQUEST_TIMEOUT": 600, "REDACT_REQUEST_TIMEOUT": 900, "MLX_OCR_REQUEST_TIMEOUT": 600},
+        )
+        self.assertEqual(cfg_bf["governance"]["virtual_keys"][0]["value"], "sk-bf-already-prefixed")
 
         self.assertEqual(set(cfg["providers"].keys()), {"local-ocr", "local-redact", "local-mlx-ocr"})
         for prov in cfg["providers"].values():

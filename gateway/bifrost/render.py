@@ -58,6 +58,9 @@ def build_bifrost_config(
             "allowed_models": ["*"],
         })
 
+    # Bifrost 僅接受 sk-bf- 前綴的虛擬金鑰；既有 Keychain 的 sk-... 金鑰補上前綴並由 Caddy 透明對應
+    vk_value = master_key if master_key.startswith("sk-bf-") else f"sk-bf-{master_key}"
+
     return {
         "client": {
             "enable_logging": True,
@@ -72,7 +75,7 @@ def build_bifrost_config(
                 {
                     "id": "vk-master",
                     "name": "master",
-                    "value": master_key,
+                    "value": vk_value,
                     "is_active": True,
                     "disable_content_logging": True,
                     "provider_configs": provider_configs,
@@ -116,9 +119,14 @@ http://{listen_host}:{listen_port} {{
 \t\t}}
 \t}}
 
-\t# OpenAI 相容端點交給 Bifrost；由 Caddy 補齊擴充欄位與租戶標頭透傳，呼叫端零修改
+\t# OpenAI 相容端點交給 Bifrost；由 Caddy 補齊擴充欄位、既有 sk- 金鑰相容與租戶標頭透傳，呼叫端零修改
 \t@openai path /v1/chat/completions /v1/models
 \thandle @openai {{
+\t\t@legacy_bearer {{
+\t\t\theader_regexp legacy Authorization ^Bearer\\s+(.+)$
+\t\t\tnot header Authorization "Bearer sk-bf-*"
+\t\t}}
+\t\trequest_header @legacy_bearer x-bf-vk sk-bf-{{re.legacy.1}}
 \t\treverse_proxy 127.0.0.1:{bifrost_port} {{
 \t\t\theader_up x-bf-passthrough-extra-params true
 \t\t\theader_up x-bf-eh-x-tenant-id {{http.request.header.X-Tenant-Id}}
