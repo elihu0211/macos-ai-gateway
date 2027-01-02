@@ -152,7 +152,8 @@ def build_caddyfile(
 \tauto_https off
 }}
 
-http://{listen_host}:{listen_port} {{
+http://:{listen_port} {{
+\tbind {listen_host}
 \t# 健康檢查對齊 scripts/healthcheck.sh 與 scripts/service.sh
 \t@health path /health/liveliness /health/readiness
 \thandle @health {{

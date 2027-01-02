@@ -89,6 +89,8 @@ class BifrostGatewayTests(unittest.TestCase):
         render = _load_render()
         text = render.build_caddyfile(listen_host="127.0.0.1", listen_port=4000, bifrost_port=4001, ocr_port=8001)
         self.assertIn("admin off", text)
+        self.assertIn("http://:4000", text)
+        self.assertIn("bind 127.0.0.1", text)
         self.assertIn("header_up X-Gateway-Route documents", text)
         self.assertIn("header_up X-Bifrost-Models 1", text)
         self.assertIn("header_up x-bf-passthrough-extra-params true", text)
