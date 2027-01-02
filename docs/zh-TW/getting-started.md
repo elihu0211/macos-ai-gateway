@@ -22,7 +22,7 @@ git clone https://github.com/elihu0211/ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-腳本依 lockfile 安裝相依、下載模型（OCR 服務的模型會核對雜湊）、把密鑰存進 Keychain、建立 `litellm` 資料庫，最後印出 `Done.`
+腳本依 lockfile 安裝相依、下載模型與 `bifrost-http`（核對雜湊）並把主金鑰與文件密鑰存進 Keychain，最後印出 `Done.`
 
 ## 3. 啟動 OCR 服務（第一個分頁）
 
@@ -38,43 +38,27 @@ cd ~/macos-ai-gateway && services/ocr/run.sh
 cd ~/macos-ai-gateway && gateway/run.sh
 ```
 
-紀錄會列出 `gateway/config.yaml` 裡的模型：`apple-vision`、`pp-ocr`、`auto-ocr`、`sikadeer-ocr`、`hybrid-ocr`、`redact`、`paddleocr-vl`、`uzhi-ocr`。在第三個分頁確認：
+閘道會自動在 `127.0.0.1:4001` 啟動 Bifrost、在 `127.0.0.1:4000` 啟動 Caddy 邊緣分流。在第三個分頁確認：
 
 ```bash
 curl -s http://127.0.0.1:4000/health/readiness
 ```
 
-回應含 `"status":"healthy"` 與 `"db":"connected"`。
+回應 HTTP `200` 即表示就緒。
 
-## 5. 登入管理介面
+## 5. 取得金鑰並辨識範例影像（第三個分頁）
 
-```bash
-open http://127.0.0.1:4000/ui
-```
-
-帳號是 `admin`，密碼用這行讀：
-
-```bash
-security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
-```
-
-## 6. 建一把虛擬金鑰
-
-1. 左側選 **Virtual Keys**，按 **Create New Key**。
-2. **Key Name** 填 `tutorial`，**Models** 選 `apple-vision`。
-3. 複製 `sk-` 開頭的金鑰，它只顯示這一次。
-
-## 7. 辨識範例影像（第三個分頁）
+本機開發可直接讀出 Keychain 裡的主金鑰（正式對外請改用 `BIFROST_KEYS_FILE` 發放具模型白名單的租戶金鑰，見[管理員手冊](admin-manual.md)）：
 
 範例是 [`samples/hello.png`](../../samples/hello.png)：
 
 ![一張送貨單](../../samples/hello.png)
 
 ```bash
-cd ~/macos-ai-gateway && read -rs "OCR_API_KEY?虛擬金鑰: " && export OCR_API_KEY && echo
+cd ~/macos-ai-gateway && OCR_API_KEY="$(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)" && export OCR_API_KEY
 ```
 
-貼上金鑰按 Enter（畫面不顯示），接著：
+接著執行：
 
 ```bash
 uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png

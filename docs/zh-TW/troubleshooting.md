@@ -6,16 +6,14 @@
 
 | 症狀 | 原因 | 解法 |
 | :--- | :--- | :--- |
-| `error: PostgreSQL does not answer on port 5432` | 服務沒啟動，或用了別的埠 | `brew services start postgresql@18`；別的埠在 `settings.env` 設 `PGPORT` |
+| `error: bifrost-http not installed` 或 `caddy not found` | 尚未下載 Bifrost 或未裝 Caddy | `brew install caddy` 後執行 `gateway/bifrost/fetch.sh`（或重跑 `scripts/setup.sh`） |
 | `error: launchd cannot read Documents, Desktop or Downloads` | macOS 隱私保護 | 把專案移到例如 `~/macos-ai-gateway`，重跑 `scripts/setup.sh` |
 | `service.sh install` 出現 `Bootstrap failed` | 該帳號沒有登入圖形介面 | 用螢幕共享登入後再執行 |
 | `User interaction is not allowed` | SSH 裡 Keychain 鎖著 | `security unlock-keychain` |
-| `error: database litellm exists but the Keychain has no LITELLM_SALT_KEY` | 換了帳號或刪過項目 | 照[換一台機器](operations.md#換一台機器)放回原值 |
-| 閘道一直重啟 | 啟動時連不上資料庫 | 啟動 PostgreSQL，launchd 會自己重試 |
-| `/ui` 回 404 | 裝到沒附 Admin UI 的 LiteLLM 版本 | 用鎖檔的版本重跑 `scripts/setup.sh` |
+| 呼叫回 `401`（`access_not_found`） | 金鑰未列在 `BIFROST_KEYS_FILE` 或改檔後未重啟 | 確認金鑰已寫入 `bifrost-keys.json`（權限 `0600`）並執行 `scripts/service.sh restart` |
+| 呼叫回 `403` | 該金鑰的 `models` 白名單未包含目標模型 | 在 `bifrost-keys.json` 補上該模型名稱後執行 `scripts/service.sh restart` |
+| `/ui` 或 `/api/*` 回 `404` | 正常行為：Caddy 已封鎖管理介面與 `/api/*` | 本閘道採宣告式檔案管理，請見[管理員手冊](admin-manual.md) |
 | 下載權重回 401 或 403，或出現 `… was not downloaded, and the OCR service needs it` | 模型頁還沒同意條款，或 token 不能讀 gated repo | 照[部署第 5 步](deploy-server.md#5-取得模型授權)同意條款、重建 token，再跑一次 `services/ocr/fetch.sh` |
-| 手動用 `pg_ctl` 啟動 PostgreSQL 失敗：`postmaster became multithreaded during startup` | 沒有有效的 locale | 用 `brew services start postgresql@18`（它會設 `LC_ALL`），或啟動前自己設 `LC_ALL` |
-| 在管理介面加模型出現 `Set 'STORE_MODEL_IN_DB='True'`，或以前加的模型不見了 | 模型只從 `gateway/config.yaml` 載入 | 不要照訊息設環境變數；[在開發端改這個檔案](operations.md#改設定)，再更新伺服器 |
 | 重開機後服務沒回來 | 沒有人登入 | 見[伺服器部署](deploy-server.md#2-決定重開機後怎麼恢復) |
 | `/health` 回 503、有一組是 `failed`，日誌有 `worker failed to start: …` | 工作程序啟動時載入模型失敗 | 服務會自己換新程序再試兩次（隔 5 秒、30 秒），日誌是 `starting the worker process again`。一直停在 `failed` 就依 `worker failed to start:` 後面的原因處理，再執行 `scripts/service.sh restart` |
 | 設了 `OCR_COREML=true` 時，第一次啟動比較久，較舊的 Mac 可能要一兩分鐘，這段時間送出的請求可能逾時 | Core ML 要把偵測的 3 種頁面大小與讀取器 A 的 6 種寬度各編譯一次；這時 `/health` 的該行程池顯示 `loading` | 等 `ocr.log` 出現 `CoreML: det on the GPU for 3 of 3 shapes` 與 `CoreML: rec on the GPU for 6 of 6 shapes` 再重試。一個請求最多等 300 秒，冒煙測試的也一樣，`HEALTH_TRIES` 改變不了：行程池還在載入時 `/health` 就已經回應。編譯好的形狀留在 `var/coreml`，再試一次會比較快，之後的啟動直接讀它 |
