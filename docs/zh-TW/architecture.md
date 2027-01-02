@@ -64,7 +64,9 @@ flowchart TB
 - **原生 OpenAI 契約**：`GET /v1/models` 直接回傳標準 `{"object":"list","data":[...]}`（依金鑰 ACL 過濾、無 provider 前綴）；所有錯誤回傳統一 `aigw.errors` JSON 格式。
 - **零改寫直通**：`POST /v1/chat/completions` 僅解析 `model` 欄位，其餘所有 `extra_body` 欄位與租戶標頭原樣送往對應本機服務；呼叫端斷線時由 `r.Context()` 即時中止上游請求。
 - **文件串流直通**：`/v1/documents` 與 `/v1/documents/*`（含 tus 分段續傳）零拷貝串流至 OCR 服務，並附加 `X-Gateway-Route: documents`。
-- **防外洩鎖死**：不記錄影像或文字、無對外連線、無管理 UI，未列路徑（含 `/api/*`、`/ui`）一律回 `404`。
+- **防外洩鎖死**：不記錄影像或文字（存取日誌僅輸出 `ts / method / path / model / key / status / latency_ms`）、無對外連線、無管理 UI，未列路徑（含 `/api/*`、`/ui`）一律回 `404`。
+- **零停機金鑰重載**：收到 `SIGHUP`（`scripts/service.sh reload`）以 `atomic.Pointer` 原子切換記憶體內的金鑰表；JSON 格式錯誤時保留舊表、不中斷服務。
+- **架構紅線**：`gateway/main.go` 維持薄代理定位；若未來需要多雲 LLM、token 計費、多團隊 UI 或分散式路由，整層切換至 CNCF Envoy AI Gateway。
 
 ### 請求分流
 

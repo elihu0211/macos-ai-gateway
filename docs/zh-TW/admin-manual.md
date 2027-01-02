@@ -18,10 +18,10 @@ KEYS="$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
 | 我想做什麼 | 怎麼做 |
 | :--- | :--- |
 | **看目前有哪些金鑰（只看名稱與尾碼）** | 見 [1. 查看現有金鑰](#1-查看現有金鑰) |
-| **發一把新金鑰給新系統** | 產隨機碼 → 加進 `bifrost-keys.json` → `scripts/service.sh restart` |
-| **改某把金鑰能用的模型** | 改該筆的 `"models"` → `scripts/service.sh restart` |
-| **零停機換新金鑰（輪替）** | 先加新金鑰並重啟 → 換掉呼叫端環境變數 → 再刪舊金鑰並重啟 |
-| **立刻作廢某把金鑰（撤銷／外洩）** | 從 `bifrost-keys.json` 刪掉該筆 → `scripts/service.sh restart`（立刻回 `401`） |
+| **發一把新金鑰給新系統** | 產隨機碼 → 加進 `bifrost-keys.json` → `scripts/service.sh reload`（零停機） |
+| **改某把金鑰能用的模型** | 改該筆的 `"models"` → `scripts/service.sh reload`（零停機） |
+| **零停機換新金鑰（輪替）** | 先加新金鑰並 `reload` → 換掉呼叫端環境變數 → 再刪舊金鑰並 `reload` |
+| **立刻作廢某把金鑰（撤銷／外洩）** | 從 `bifrost-keys.json` 刪掉該筆 → `scripts/service.sh reload`（立刻回 `401`） |
 | **查主金鑰（只限維運本機用）** | `security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w` |
 
 ---
@@ -120,9 +120,9 @@ cat "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
    nano "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
    chmod 600 "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
    ```
-3. 重啟閘道使其生效：
+3. 零停機重載金鑰（`SIGHUP`，進行中的請求不會中斷；若 JSON 語法有誤會拒絕套用並保留舊表）：
    ```bash
-   cd ~/macos-ai-gateway && scripts/service.sh restart
+   cd ~/macos-ai-gateway && scripts/service.sh reload
    ```
 
 ---

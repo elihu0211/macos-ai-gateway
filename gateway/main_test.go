@@ -9,9 +9,28 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
 
 func setupTestGateway(t *testing.T) (*httptest.Server, *map[string]any, *http.Header) {
 	t.Helper()
@@ -270,5 +289,96 @@ func TestKeyInfoAndClientDisconnect(t *testing.T) {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream request was not canceled on client disconnect")
+	}
+}
+
+func TestHotReloadKeysAndZeroContentAccessLog(t *testing.T) {
+	ocrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chat-1","choices":[{"message":{"role":"assistant","content":"OCR_SECRET_TEXT"}}]}`))
+	}))
+	defer ocrSrv.Close()
+
+	dir := t.TempDir()
+	keysPath := filepath.Join(dir, "keys.json")
+	if err := os.WriteFile(keysPath, []byte(`[{"id":"k1","name":"alpha","value":"sk-bf-alpha","models":["pp-ocr"]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gw, err := buildGateway("sk-master", keysPath, ocrSrv.URL, ocrSrv.URL, ocrSrv.URL, 10*time.Second, 10*time.Second, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logBuf syncBuffer
+	gw.accessLog = &logBuf
+	ts := httptest.NewServer(gw)
+	defer ts.Close()
+
+	// 1. Alpha key works and logs only metadata (never content or secret)
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/chat/completions", bytes.NewBufferString(`{"model":"pp-ocr","messages":[{"role":"user","content":"PII_SECRET_BODY"}]}`))
+	req.Header.Set("Authorization", "Bearer sk-bf-alpha")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("want 200 for alpha, got %d", resp.StatusCode)
+	}
+
+	var logLine string
+	for range 50 {
+		if logLine = strings.TrimSpace(logBuf.String()); logLine != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if strings.Contains(logLine, "PII_SECRET_BODY") || strings.Contains(logLine, "OCR_SECRET_TEXT") || strings.Contains(logLine, "sk-bf-alpha") {
+		t.Fatalf("access log leaked content or secret: %s", logLine)
+	}
+	var entry accessLogEntry
+	if err := json.Unmarshal([]byte(logLine), &entry); err != nil {
+		t.Fatalf("invalid JSON access log %q: %v", logLine, err)
+	}
+	if entry.Method != "POST" || entry.Path != "/v1/chat/completions" || entry.Model != "pp-ocr" || entry.Key != "alpha" || entry.Status != 200 {
+		t.Fatalf("unexpected access log entry: %+v", entry)
+	}
+
+	// 2. Hot-reload swaps to beta key without restart
+	if err := os.WriteFile(keysPath, []byte(`[{"id":"k2","name":"beta","value":"sk-bf-beta","models":["pp-ocr"]}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := gw.reloadKeys(); err != nil || n != 2 {
+		t.Fatalf("reloadKeys failed: n=%d err=%v", n, err)
+	}
+	reqOld, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/models", nil)
+	reqOld.Header.Set("Authorization", "Bearer sk-bf-alpha")
+	respOld, _ := http.DefaultClient.Do(reqOld)
+	respOld.Body.Close()
+	if respOld.StatusCode != 401 {
+		t.Fatalf("want 401 for revoked alpha key, got %d", respOld.StatusCode)
+	}
+	reqNew, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/models", nil)
+	reqNew.Header.Set("Authorization", "Bearer sk-bf-beta")
+	respNew, _ := http.DefaultClient.Do(reqNew)
+	respNew.Body.Close()
+	if respNew.StatusCode != 200 {
+		t.Fatalf("want 200 for new beta key, got %d", respNew.StatusCode)
+	}
+
+	// 3. Invalid JSON reload is rejected and keeps existing beta key alive
+	if err := os.WriteFile(keysPath, []byte(`[{broken json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.reloadKeys(); err == nil {
+		t.Fatal("expected error for broken JSON reload")
+	}
+	reqKeep, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/models", nil)
+	reqKeep.Header.Set("Authorization", "Bearer sk-bf-beta")
+	respKeep, _ := http.DefaultClient.Do(reqKeep)
+	respKeep.Body.Close()
+	if respKeep.StatusCode != 200 {
+		t.Fatalf("want 200 (beta preserved after failed reload), got %d", respKeep.StatusCode)
 	}
 }

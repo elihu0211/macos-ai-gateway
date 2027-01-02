@@ -32,6 +32,7 @@ gh workflow run ci.yml --ref <分支>  # 完整 CI（test、install）
 ## 界線
 
 - 服務只聽 `127.0.0.1`，本身沒有完整的認證；對外一律經閘道，入口是 Cloudflare Tunnel、WireGuard 或內部 HTTPS（Caddy）。
+- **閘道架構紅線**：`gateway/main.go` 永遠維持 < 600 行的薄型原生反向代理（只做驗證、模型 ACL、標準契約、串流直通、零停機 `SIGHUP` 重載金鑰與零內文存取日誌）。若未來需要接多雲 LLM、token 計費與配額、多團隊自助發金鑰 UI 或多機分散式路由，直接整層換成 CNCF Envoy AI Gateway，不在 `gateway/main.go` 內自製平台。
 - 密鑰放 Keychain，不進 repo 或 CI。
 - 範例與測試用虛構資料；輸入與辨識結果不寫進日誌；`testset/` 只讀。
 - 下載模型固定 revision 並核對雜湊，照現有的 `fetch.sh`。
