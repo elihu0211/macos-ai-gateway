@@ -171,8 +171,23 @@ http://{listen_host}:{listen_port} {{
 \t\t}}
 \t}}
 
-\t# OpenAI 相容端點交給 Bifrost；由 Caddy 補齊擴充欄位、既有 sk- 金鑰相容與租戶標頭透傳，呼叫端零修改
-\t@openai path /v1/chat/completions /v1/models
+\t# /v1/models 經 OCR 服務正規化為標準 OpenAI ModelList（補齊 object=list 並剝離 local-*/ 前綴）
+\t@models path /v1/models
+\thandle @models {{
+\t\t@legacy_models {{
+\t\t\theader_regexp legacy_m Authorization ^Bearer\\s+(.+)$
+\t\t\tnot header Authorization "Bearer sk-bf-*"
+\t\t}}
+\t\trequest_header @legacy_models x-bf-vk sk-bf-{{re.legacy_m.1}}
+\t\treverse_proxy 127.0.0.1:{ocr_port} {{
+\t\t\theader_up X-Gateway-Route models
+\t\t\theader_up X-Bifrost-Url http://127.0.0.1:{bifrost_port}
+\t\t\theader_down -Server
+\t\t}}
+\t}}
+
+\t# Chat Completions 交給 Bifrost；由 Caddy 補齊擴充欄位、既有 sk- 金鑰相容與租戶標頭透傳，呼叫端零修改
+\t@openai path /v1/chat/completions
 \thandle @openai {{
 \t\t@legacy_bearer {{
 \t\t\theader_regexp legacy Authorization ^Bearer\\s+(.+)$

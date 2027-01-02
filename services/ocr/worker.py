@@ -788,7 +788,42 @@ async def health():
 
 
 @app.get("/v1/models")
-def list_models():
+async def list_models(request: Request):
+    if request.headers.get("x-gateway-route") == "models":
+        bifrost = request.headers.get("x-bifrost-url", "").rstrip("/")
+        if not bifrost.startswith("http://127.0.0.1:"):
+            raise HTTPException(503, "gateway upstream not configured")
+        from documents.identity import KEY_HEADERS, LOCAL_PROVIDER_PREFIXES, _OPENER
+
+        sent = {k: v for k in (*KEY_HEADERS, "x-bf-vk") if (v := request.headers.get(k))}
+        if not sent:
+            raise HTTPException(401, "an API key is required")
+
+        def _fetch() -> tuple[int, dict]:
+            req = urllib.request.Request(bifrost + "/v1/models", headers=sent)
+            try:
+                with _OPENER.open(req, timeout=10) as reply:
+                    return reply.status, json.load(reply)
+            except urllib.error.HTTPError as err:
+                return err.code, {}
+            except (OSError, ValueError):
+                return 0, {}
+
+        status, body = await asyncio.to_thread(_fetch)
+        if status in (401, 403):
+            raise HTTPException(status, "invalid API key")
+        if status != 200:
+            raise HTTPException(503, "the gateway cannot list models, retry later")
+        ids: set[str] = set()
+        for item in body.get("data", []):
+            mid = str(item.get("id", ""))
+            for prefix in LOCAL_PROVIDER_PREFIXES:
+                if mid.startswith(prefix):
+                    mid = mid.removeprefix(prefix)
+                    break
+            if mid:
+                ids.add(mid)
+        return {"object": "list", "data": [{"id": name, "object": "model", "owned_by": "local"} for name in sorted(ids)]}
     return {"object": "list", "data": [{"id": name, "object": "model", "owned_by": "local"} for name in MODELS]}
 
 
