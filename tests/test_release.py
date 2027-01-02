@@ -4,6 +4,7 @@
 """
 import re
 import subprocess
+import sys
 import unittest
 
 from test_update import ROOT, Checkout
@@ -41,13 +42,14 @@ class ReleaseScript(Checkout):
         super().setUp()
         self.write(self.author / "scripts/release.sh", (ROOT / "scripts/release.sh").read_text())
         self.main = self.commit(self.author, "the release script")
-        for name, text in (("gh", GH), ("ssh", SSH), ("launchctl", LAUNCHCTL)):
-            self.write(self.author / "gateway/.venv/bin" / name, text)  # env.sh 把這個資料夾放在 PATH 最前面
+        for name, text in (("gh", GH), ("ssh", SSH), ("launchctl", LAUNCHCTL),
+                           ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
+            self.write(self.author / "var/bin" / name, text)  # env.sh 把這個資料夾放在 PATH 最前面
         self.key = self.tmp / "key"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.key)], check=True)
         self.git(self.author, "config", "gpg.format", "ssh")
         self.git(self.author, "config", "user.signingKey", str(self.key))
-        (self.server / "var").mkdir()
+        (self.server / "var").mkdir(exist_ok=True)
         (self.server / "var/release-result").write_text("ok 2026-01-01 04:30:00 v0.9.0: an older run\n")
         self.gh_log, self.ssh_log = self.tmp / "gh.log", self.tmp / "ssh.log"
         self.env.update(GH_LOG=str(self.gh_log), SSH_LOG=str(self.ssh_log), SERVER=str(self.server),
@@ -123,7 +125,7 @@ class ReleaseScript(Checkout):
             for commit in commits:
                 for name in names[group]:
                     self.write(golden / "runs" / commit[:7] / f"{name}.jsonl", '{"image": "a.png"}\n')
-        self.write(self.author / "gateway/.venv/bin/uv", '#!/bin/bash\necho "$*" >>"$UV_LOG"\nexit "${WORSE:-0}"\n')
+        self.write(self.author / "var/bin/uv", '#!/bin/bash\necho "$*" >>"$UV_LOG"\nexit "${WORSE:-0}"\n')
         self.env.update(GOLDEN_DIR=str(golden), UV_LOG=str(self.tmp / "uv.log"))
 
     def released(self, version, **extra):

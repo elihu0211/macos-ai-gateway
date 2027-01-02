@@ -92,8 +92,8 @@ class Checkout(unittest.TestCase):
         self.git(self.server, "config", "remote.origin.url", URL)
         self.git(self.server, "config", f"url.{self.origin}.insteadOf", URL)
         # env.sh 把這個資料夾放在 PATH 最前面
-        self.write(self.server / "gateway/.venv/bin/curl", CURL)
-        self.write(self.server / "gateway/.venv/bin/python", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+        self.write(self.server / "var/bin/curl", CURL)
+        self.write(self.server / "var/bin/python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
         self.author = author
 
     def write(self, path, text):
@@ -284,8 +284,8 @@ class Release(Checkout):
 
     def test_refuses_a_pgp_signature_even_from_a_known_key(self):
         self.release()
-        self.write(self.server / "gateway/.venv/bin/gpg", GPG)
-        self.git(self.author, "-c", f"gpg.program={self.server}/gateway/.venv/bin/gpg", "tag", "-s", "-m", "x", "v1.0.0")
+        self.write(self.server / "var/bin/gpg", GPG)
+        self.git(self.author, "-c", f"gpg.program={self.server}/var/bin/gpg", "tag", "-s", "-m", "x", "v1.0.0")
         self.git(self.author, "push", "-q", "origin", "refs/tags/v1.0.0")
         self.refused("not signed by anyone in")
 
