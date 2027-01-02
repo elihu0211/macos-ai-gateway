@@ -20,6 +20,8 @@ from fastapi import HTTPException
 
 # 閘道接受金鑰的 header，自家的排在最前
 KEY_HEADERS = ("x-litellm-api-key", "authorization", "api-key", "x-api-key")
+# Bifrost 自訂本機 provider 的前綴；去除後與未加前綴的模型名稱一致
+LOCAL_PROVIDER_PREFIXES = ("local-ocr/", "local-redact/", "local-mlx-ocr/")
 # 閘道把沒有使用者的金鑰歸在同一個共用名稱下
 NO_USER = (None, "", "default_user_id")
 # loopback 呼叫絕不可經由環境變數取得的 proxy
@@ -64,7 +66,12 @@ class Gateway:
             raise HTTPException(401, "invalid API key")
         if status != 200:
             raise HTTPException(503, "the gateway cannot confirm the API key, retry later")
-        allowed: frozenset[str] | None = frozenset(model["id"] for model in models.get("data", []))
+        def _bare(model_id: str) -> str:
+            for prefix in LOCAL_PROVIDER_PREFIXES:
+                if model_id.startswith(prefix):
+                    return model_id.removeprefix(prefix)
+            return model_id
+        allowed: frozenset[str] | None = frozenset(_bare(model["id"]) for model in models.get("data", []))
         status, body = self.get("/key/info", sent)
         master = status == 404
         if master:  # master key：有效，但沒有自己的紀錄

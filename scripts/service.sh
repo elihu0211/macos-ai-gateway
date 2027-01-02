@@ -103,7 +103,11 @@ install)
     die "launchd cannot read Documents, Desktop or Downloads (macOS privacy protection); move the project, for example to ~/macos-ai-gateway"
     ;;
   esac
-  [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
+  if [ "${GATEWAY_ENGINE:-litellm}" = "bifrost" ]; then
+    [ -x "$ROOT/var/bifrost-http" ] || die "bifrost-http not installed, run gateway/bifrost/fetch.sh first"
+  else
+    [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
+  fi
   check_settings
   keep=""
   # 持有鎖的 update.sh 會表明身分；前一版的不會，只能依名稱辨認

@@ -95,6 +95,8 @@ class Gateway:
 
     gateway_host: str
     gateway_port: Port
+    gateway_engine: Annotated[str, OneOf(("LITELLM", "BIFROST"))]
+    bifrost_internal_port: Port
     gateway_local_host: str
     gateway_url: Url
     gateway_workers: Positive

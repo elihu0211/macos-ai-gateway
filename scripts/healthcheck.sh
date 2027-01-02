@@ -44,7 +44,7 @@ advise() {
     { [ -e "$ROOT/var/registry.failed" ] && [ ! -e "$ROOT/var/registry.db" ]; }; then
     echo "warning: the seller registry is missing or older than $REGISTRY_STALE_DAYS days; see $LOG_DIR/registry.log" >&2
   fi
-  ! database_takes_anyone ||
+  [ "${GATEWAY_ENGINE:-litellm}" = "bifrost" ] || ! database_takes_anyone ||
     echo "warning: PostgreSQL takes connections without a password, so any account on this Mac can read and change the database (docs/zh-TW/deploy-server.md, step 4)" >&2
 }
 

@@ -20,6 +20,8 @@
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 以明文 HTTP 開給區網 |
 | `GATEWAY_PORT` | 4000 | 閘道的埠。本手冊的指令與範例客戶端都寫 4000 |
+| `GATEWAY_ENGINE` | `litellm` | 閘道引擎：`litellm`（預設，相容既有 PostgreSQL 金鑰）或 `bifrost`（Go Bifrost＋Caddy 邊緣分流，免 PostgreSQL，需先執行 `gateway/bifrost/fetch.sh`） |
+| `BIFROST_INTERNAL_PORT` | 4001 | `GATEWAY_ENGINE=bifrost` 時 `bifrost-http` 監聽於 `127.0.0.1` 的內部埠（由 Caddy 轉接） |
 | `GATEWAY_LOCAL_HOST` | `127.0.0.1`；`GATEWAY_HOST` 是單一位址時跟著它 | 這台 Mac 自己連閘道用的位址 |
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
 | `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |

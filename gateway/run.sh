@@ -2,6 +2,9 @@
 # LiteLLM Proxy 與 Admin UI。監聽 loopback；其他機器經 Cloudflare Tunnel、WireGuard 或內部 HTTPS 進來。
 source "$(dirname "$0")/../scripts/env.sh"
 cd "$ROOT"
+if [ "${GATEWAY_ENGINE:-litellm}" = "bifrost" ]; then
+  exec "$ROOT/gateway/bifrost/run.sh"
+fi
 [ -x gateway/.venv/bin/litellm ] || die "not installed, run scripts/setup.sh first"
 check_settings
 
