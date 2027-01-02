@@ -87,6 +87,72 @@ _TENANT_HEADERS = ("x-project-id", "x-tenant-id", "x-litellm-user-id", "x-forwar
 PRIORITY_HIGH = 0
 PRIORITY_NORMAL = 1
 PRIORITY_LOW = 2
+_BANDS = (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW)
+_BAND_NAMES = {PRIORITY_HIGH: "high", PRIORITY_NORMAL: "normal", PRIORITY_LOW: "low"}
+
+
+def _clamp_priority(priority: int) -> int:
+    return priority if priority in _BANDS else PRIORITY_NORMAL
+
+
+class FairQueue[T]:
+    """三級優先權搭配各租戶輪詢（DRR）的共用公平佇列，供 `FairLock` 與 `WorkerPool` 共用。"""
+
+    def __init__(self) -> None:
+        self._tenants: dict[int, collections.deque[str]] = {b: collections.deque() for b in _BANDS}
+        self._queues: dict[tuple[int, str], collections.deque[T]] = {}
+
+    def push(self, priority: int, tenant: str, item: T) -> int:
+        band = _clamp_priority(priority)
+        key = (band, tenant)
+        queue = self._queues.get(key)
+        if queue is None:
+            queue = collections.deque[T]()
+            self._queues[key] = queue
+            self._tenants[band].append(tenant)
+        queue.append(item)
+        return band
+
+    def has(self, band: int) -> bool:
+        return bool(self._tenants[band])
+
+    def pop(self, band: int) -> T | None:
+        tenants = self._tenants[band]
+        while tenants:
+            tenant = tenants.popleft()
+            key = (band, tenant)
+            queue = self._queues[key]
+            if queue:
+                item = queue.popleft()
+                if queue:
+                    tenants.append(tenant)
+                else:
+                    del self._queues[key]
+                return item
+            del self._queues[key]
+        return None
+
+    def pop_matching(self, band: int, accept: Callable[[T], bool]) -> list[T]:
+        """在同一優先權層依租戶輪詢取出所有符合 `accept` 的隊首項目（供跨租戶併批用）。"""
+        taken: list[T] = []
+        tenants = self._tenants[band]
+        for _ in range(len(tenants)):
+            tenant = tenants.popleft()
+            key = (band, tenant)
+            queue = self._queues[key]
+            while queue and accept(queue[0]):
+                taken.append(queue.popleft())
+            if queue:
+                tenants.append(tenant)
+            else:
+                del self._queues[key]
+        return taken
+
+    def stats(self) -> dict[str, int]:
+        counts = {name: 0 for name in _BAND_NAMES.values()}
+        for (band, _tenant), queue in self._queues.items():
+            counts[_BAND_NAMES[band]] += len(queue)
+        return counts
 
 
 class FairLock:
@@ -94,38 +160,24 @@ class FairLock:
 
     def __init__(self) -> None:
         self._busy = False
-        self._bands: dict[int, collections.deque[str]] = {
-            PRIORITY_HIGH: collections.deque(),
-            PRIORITY_NORMAL: collections.deque(),
-            PRIORITY_LOW: collections.deque(),
-        }
-        self._waiters: dict[tuple[int, str], collections.deque[asyncio.Future[None]]] = {}
+        self._queue: FairQueue[asyncio.Future[None]] = FairQueue()
 
     def _wake_next(self) -> None:
-        for band in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW):
-            tenants = self._bands[band]
-            while tenants:
-                tenant = tenants.popleft()
-                key = (band, tenant)
-                queue = self._waiters[key]
-                while queue:
-                    fut = queue.popleft()
-                    if not fut.done():
-                        if queue:
-                            tenants.append(tenant)
-                        else:
-                            del self._waiters[key]
-                        self._busy = True
-                        fut.set_result(None)
-                        return
-                del self._waiters[key]
+        for band in _BANDS:
+            while (fut := self._queue.pop(band)) is not None:
+                if not fut.done():
+                    self._busy = True
+                    fut.set_result(None)
+                    return
         self._busy = False
+
+    def stats(self) -> dict[str, Any]:
+        return {"busy": self._busy, "queued": self._queue.stats()}
 
     @contextlib.asynccontextmanager
     async def hold(self, tenant: str = "default", priority: int = PRIORITY_NORMAL,
                    max_wait: float = 0) -> AsyncGenerator[None]:
         """`max_wait` 秒內鎖沒空出來就拋出 Overloaded；0 表示一直等。"""
-        band = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
         if not self._busy:
             self._busy = True
             try:
@@ -134,13 +186,7 @@ class FairLock:
                 self._wake_next()
             return
         fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        key = (band, tenant)
-        queue = self._waiters.get(key)
-        if queue is None:
-            queue = collections.deque[asyncio.Future[None]]()
-            self._waiters[key] = queue
-            self._bands[band].append(tenant)
-        queue.append(fut)
+        self._queue.push(priority, tenant, fut)
         try:
             if max_wait and not (await asyncio.wait([fut], timeout=max_wait))[0]:
                 fut.cancel()  # _wake_next 會略過它
@@ -227,9 +273,15 @@ class Lane:
         只在有程序閒置時才取得，讓正在等回應的呼叫端優先。另允許一件背景工作排在他們後面，使它不會永遠
         輪不到。
         """
-        while self.pending >= self.slots and (self.patient or self.pending >= self.slots + self.queue):
-            self.freed.clear()
-            await self.freed.wait()
+        while (
+            (self.pressure_limit and self._pressure_fn() >= self.pressure_limit)
+            or (self.pending >= self.slots and (self.patient or self.pending >= self.slots + self.queue))
+        ):
+            if self.pressure_limit and self._pressure_fn() >= self.pressure_limit:
+                await asyncio.sleep(WATCH_EVERY)
+            else:
+                self.freed.clear()
+                await self.freed.wait()
         self.pending += 1
         self.patient += 1
         try:
@@ -464,12 +516,7 @@ class WorkerPool:
         self.reloading = asyncio.Lock()
         self.reloads: set[asyncio.Task[None]] = set()
         self.processes = [self._start(index) for index in range(size)]
-        self._priority_tenants: dict[int, collections.deque[str]] = {
-            PRIORITY_HIGH: collections.deque(),
-            PRIORITY_NORMAL: collections.deque(),
-            PRIORITY_LOW: collections.deque(),
-        }
-        self._tenant_queues: dict[tuple[int, str], collections.deque[_Job]] = {}
+        self._queue: FairQueue[_Job] = FairQueue()
         self._in_flight = 0
         self.arrived = asyncio.Event()
         self.merged = 0
@@ -496,15 +543,9 @@ class WorkerPool:
         """以優先權級距與各租戶輪流的公平性，將 `function(payload)` 排入佇列。
 
         `max_wait` 秒內沒有程序接手就拋出 Overloaded；0 表示一直等。"""
-        band = priority if priority in (PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW) else PRIORITY_NORMAL
+        band = _clamp_priority(priority)
         job = _Job(function, payload, batch, wanted, tenant=tenant, priority=band)
-        key = (band, tenant)
-        queue = self._tenant_queues.get(key)
-        if queue is None:
-            queue = collections.deque[_Job]()
-            self._tenant_queues[key] = queue
-            self._priority_tenants[band].append(tenant)
-        queue.append(job)
+        self._queue.push(band, tenant, job)
         self.arrived.set()
         if not max_wait:
             return await job.future
@@ -543,11 +584,11 @@ class WorkerPool:
         return len(self.processes) <= 1 or self._in_flight < len(self.processes) - 1
 
     def _next_eligible_priority(self) -> int | None:
-        if self._priority_tenants[PRIORITY_HIGH]:
+        if self._queue.has(PRIORITY_HIGH):
             return PRIORITY_HIGH
-        if self._priority_tenants[PRIORITY_NORMAL]:
+        if self._queue.has(PRIORITY_NORMAL):
             return PRIORITY_NORMAL
-        if self._priority_tenants[PRIORITY_LOW] and self._low_allowed():
+        if self._queue.has(PRIORITY_LOW) and self._low_allowed():
             return PRIORITY_LOW
         return None
 
@@ -565,34 +606,21 @@ class WorkerPool:
         band = self._next_eligible_priority()
         if band is None:
             return []
-        tenants = self._priority_tenants[band]
-        tenant = tenants.popleft()
-        key = (band, tenant)
-        queue = self._tenant_queues[key]
-        first = queue.popleft()
+        first = self._queue.pop(band)
+        if first is None:
+            return []
         batch = [first]
-        if queue:
-            tenants.append(tenant)
-        else:
-            del self._tenant_queues[key]
         if first.batch and self.batch_limit:
             size = len(first.payload)
-            # 先取同一租戶其餘相容工作，再輪詢同優先權其他活躍租戶補滿批次（例如多租戶爭議行共批進 GPU）
-            for _ in range(len(tenants)):
-                other = tenants.popleft()
-                okey = (band, other)
-                oqueue = self._tenant_queues[okey]
-                while (oqueue and oqueue[0].batch and oqueue[0].function == first.function
-                       and size + len(oqueue[0].payload) <= self.batch_limit):
-                    job = oqueue.popleft()
+
+            def _can_merge(job: _Job) -> bool:
+                nonlocal size
+                if job.batch and job.function == first.function and size + len(job.payload) <= self.batch_limit:
                     size += len(job.payload)
-                    batch.append(job)
-                if oqueue:
-                    tenants.append(other)
-                else:
-                    del self._tenant_queues[okey]
-                if size >= self.batch_limit:
-                    break
+                    return True
+                return False
+
+            batch.extend(self._queue.pop_matching(band, _can_merge))
         wanted: list[_Job] = []
         for job in batch:
             if job.future.done():
