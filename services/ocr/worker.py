@@ -789,7 +789,7 @@ async def health():
 
 @app.get("/v1/models")
 async def list_models(request: Request):
-    if request.headers.get("x-gateway-route") == "models":
+    if request.headers.get("x-bifrost-models") == "1":
         bifrost = request.headers.get("x-bifrost-url", "").rstrip("/")
         if not bifrost.startswith("http://127.0.0.1:"):
             raise HTTPException(503, "gateway upstream not configured")

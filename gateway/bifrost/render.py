@@ -180,7 +180,8 @@ http://{listen_host}:{listen_port} {{
 \t\t}}
 \t\trequest_header @legacy_models x-bf-vk sk-bf-{{re.legacy_m.1}}
 \t\treverse_proxy 127.0.0.1:{ocr_port} {{
-\t\t\theader_up X-Gateway-Route models
+\t\t\theader_up -X-Gateway-Route
+\t\t\theader_up X-Bifrost-Models 1
 \t\t\theader_up X-Bifrost-Url http://127.0.0.1:{bifrost_port}
 \t\t\theader_down -Server
 \t\t}}
