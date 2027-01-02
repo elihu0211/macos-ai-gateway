@@ -70,7 +70,7 @@ class Uninstall(Scripts):
 class Advice(Scripts):
     def setUp(self):
         super().setUp()
-        # 沒有服務的 checkout，其 env.sh 把 gateway/.venv/bin 放在 PATH 最前面
+        # 沒有服務的 checkout，其 env.sh 把 var/bin 放在 PATH 最前面
         for name in ("env.sh", "healthcheck.sh"):
             self.write(self.tmp / "scripts" / name, (ROOT / "scripts" / name).read_text())
         self.write(self.tmp / "config/defaults.env", (ROOT / "config/defaults.env").read_text())
@@ -83,12 +83,10 @@ class Advice(Scripts):
         path.write_text(text)
         path.chmod(0o755)
 
-    def check(self, filevault, backup, sleep, open_to="nobody"):
-        # open_to：PostgreSQL 免密碼接受的連線
-        takes = f'[ "$PGPASSFILE" = /dev/null ] && [ -z "${{PGPASSWORD:-}}" ] && case "$*" in *{open_to}*) exit 0 ;; esac; exit 2'
-        for name, body in (("curl", ""), ("psql", takes), ("fdesetup", f"exit {filevault}"), ("tmutil", f"echo '[{backup}]  x'"),
+    def check(self, filevault, backup, sleep):
+        for name, body in (("curl", ""), ("fdesetup", f"exit {filevault}"), ("tmutil", f"echo '[{backup}]  x'"),
                            ("pmset", f"echo ' displaysleep 10'; echo ' sleep                {sleep} (sleep prevented by x)'")):
-            self.write(self.tmp / "gateway/.venv/bin" / name, f"#!/bin/bash\n{body}\n")
+            self.write(self.tmp / "var/bin" / name, f"#!/bin/bash\n{body}\n")
         return self.run_script(self.tmp / "scripts/healthcheck.sh")
 
     def test_a_mac_set_up_as_documented_gets_none(self):
@@ -99,13 +97,6 @@ class Advice(Scripts):
         self.assertEqual((code, output.count("warning:")), (0, 3), output)
         for word in ("FileVault", "tmutil addexclusion", "sleep"):
             self.assertIn(word, output)
-
-    def test_a_database_that_asks_no_password_is_named(self):
-        # 經 TCP 以超級使用者、經 TCP 以閘道身分、經 socket 以閘道身分
-        for open_to in ('"-h 127.0.0.1 -U "*" -d postgres "', '"-h 127.0.0.1 -U litellm "', '"-w -U litellm "'):
-            code, output = self.check(0, "Excluded", 0, open_to)
-            self.assertEqual((code, output.count("warning:")), (0, 1), f"{open_to}: {output}")
-            self.assertIn("without a password", output)
 
 
 class Weights(Scripts):
@@ -121,14 +112,14 @@ class Weights(Scripts):
         self.write("var/tusd/tusd", f'#!/bin/bash\necho "Version: {version[1]}"\n')
         self.write("services/ocr/.venv/bin/python", '#!/bin/bash\necho "$HOME/models/$2"\n')
         # 寫出要求的東西，以單一檔案清單取代 full 模型的清單；REFUSED 是沒有存取權的 repository。呼叫參數記到日誌
-        self.write("gateway/.venv/bin/curl", """#!/bin/bash
+        self.write("var/bin/curl", """#!/bin/bash
 echo "$*" >>"$HOME/curl.log"
 while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done
 [ -z "${REFUSED:-}" ] || case "$1" in *"$REFUSED"/*) exit 22 ;; esac
 case "$1" in */SHA256SUMS) echo "00  barbet/model.py" ;; *) echo x ;; esac >"$out"
 """)
-        self.write("gateway/.venv/bin/shasum", "#!/bin/bash\ncat >/dev/null\nexit 0\n")
-        self.write("gateway/.venv/bin/security", '#!/bin/bash\n[ -n "${STORED:-}" ] && echo "$STORED"\n')
+        self.write("var/bin/shasum", "#!/bin/bash\ncat >/dev/null\nexit 0\n")
+        self.write("var/bin/security", '#!/bin/bash\n[ -n "${STORED:-}" ] && echo "$STORED"\n')
 
     def write(self, name, text):
         path = self.tmp / name

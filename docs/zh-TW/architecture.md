@@ -12,7 +12,7 @@ config:
 flowchart TB
   subgraph entry["入口"]
     direction LR
-    C["呼叫端<br/>影像或 PDF"] --> L["LiteLLM :4000<br/>金鑰、路由"] --> W["OCR 服務 :8001<br/>拆頁、排隊"]
+    C["呼叫端<br/>影像或 PDF"] --> CD["Caddy :4000<br/>邊緣分流、封鎖 /api/*"] --> BF["Bifrost (Go) :4001<br/>金鑰、ACL、CEL 路由"] --> W["OCR 服務 :8001<br/>拆頁、排隊"]
   end
   subgraph prep["前處理：pp-ocr、hybrid-ocr、auto-ocr"]
     direction LR
@@ -57,6 +57,59 @@ flowchart TB
 ```
 
 每一行由兩個不生成文字的讀取器各讀一次，語言模型只看中文爭議行與整頁欄位抽取。`pp-ocr` 只有 PP-OCRv6 一讀，不仲裁，只有被印章壓到、被另一張紙蓋住，或數字對不上的行標示覆核。前處理的步驟每次都跑，沒有開關。`auto-ocr` 照 `pp-ocr` 讀，模糊傳真頁與讀不好的頁另把整頁交給 `paddleocr-vl`，條件與退回方式見[雙階段路由](#分層前處理編譯過的運算與多租戶公平佇列)。模組對照與仲裁規則見[雙讀架構](../../services/ocr/docs/ARCHITECTURE.md)。
+
+## 閘道與金鑰驗證架構（Bifrost + Caddy）
+
+閘道由兩個本機程序組成（由 `gateway/bifrost/run.sh` 共同管理生命週期，無需 PostgreSQL 或 Python 代理層）：
+- **Caddy 邊緣分流（`127.0.0.1:4000`）**：負責唯一公開介面、`/v1/documents/*`（含 tus 分段續傳）直通串流、標頭注入與封鎖管理端點。
+- **Bifrost Go 閘道（`127.0.0.1:4001`）**：負責虛擬金鑰驗證、模型存取控制（ACL）、CEL 免前綴模型路由、斷線中止上游與零內文落盤（`disable_content_logging: true`）。
+
+### 請求分流與標頭注入
+
+```mermaid
+flowchart LR
+  CLI["呼叫端"] -->|"HTTP :4000"| CADDY["Caddy 邊緣分流 :4000"]
+  CADDY -->|"/health/liveliness<br/>/health/readiness"| BFH["Bifrost /health :4001"]
+  CADDY -->|"/v1/documents/*<br/>含 tus 上傳<br/>加 X-Gateway-Route: documents"| OCR["OCR 服務 :8001"]
+  CADDY -->|"/v1/chat/completions<br/>/v1/models<br/>注入 x-bf-passthrough-extra-params<br/>x-bf-eh-* · 舊版 sk- 轉 sk-bf-"| BF["Bifrost :4001"]
+  CADDY -->|"/api/* 與未列路徑"| DENY["404 Not Found"]
+  BF -->|"model == pp-ocr / hybrid-ocr / ..."| OCR
+  BF -->|"model == redact"| RED["去識別化服務 :8002"]
+  BF -->|"model == paddleocr-vl / uzhi-ocr"| MLX["MLX OCR 服務 :8004"]
+```
+
+### 金鑰來源、ACL 與 `/v1/documents` 身分反查
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant KC as macOS Keychain<br/>(LITELLM_MASTER_KEY)
+  participant KF as BIFROST_KEYS_FILE<br/>(0600 JSON)
+  participant R as gateway/bifrost/render.py
+  participant C as Caddy :4000
+  participant B as Bifrost :4001
+  participant O as OCR /v1/documents :8001
+
+  Note over KC,R: 啟動時由 render.py 產生 var/bifrost/config.json (0600) 與 Caddyfile
+  KC->>R: 讀主金鑰（全模型權限）
+  KF->>R: 讀多把租戶金鑰與各自 models 白名單
+  R->>B: 寫入 virtual_keys（強制 disable_content_logging）與 8 條 CEL routing_rules
+
+  Note over C,B: 情境 A：Chat Completions（/v1/chat/completions）
+  C->>C: 若 Bearer 非 sk-bf- 開頭，自動轉為 x-bf-vk: sk-bf-&lt;key&gt;
+  C->>B: 轉送請求＋x-bf-passthrough-extra-params＋x-bf-eh-* 租戶標頭
+  B->>B: 驗證虛擬金鑰（無效 401）與模型白名單（越權 403）
+  B->>O: 依 CEL 規則路由至 local-ocr / local-redact / local-mlx-ocr
+
+  Note over C,O: 情境 B：文件 API（/v1/documents 與 tus 續傳）
+  C->>O: 原樣串流（不落暫存檔），附加 X-Gateway-Route: documents
+  O->>C: identity.py 持同一金鑰反查 GET /v1/models（快取 30 秒）
+  C->>B: 驗證金鑰並回傳該金鑰可用模型清單
+  O->>O: 剝離 local-*/ 前綴，比對模型權限並以 key:&lt;sha256&gt; 隔離文件擁有權
+```
+
+- **金鑰前綴相容邏輯**：Bifrost 原生只辨識 `sk-bf-` 開頭的虛擬金鑰。`render.py` 會在載入時自動為非 `sk-bf-` 開頭的舊金鑰補上前綴，Caddy 同時透過 RE2 安全規則將無 `sk-bf-` 前綴的 `Authorization: Bearer <token>` 映射為 `x-bf-vk: sk-bf-<token>`，因此新舊金鑰與 OpenAI SDK 呼叫端皆零修改通行。
+- **防外洩雙重鎖死**：Bifrost 未設管理帳號時本身即以 `403` 拒絕所有 `/api/*` 變更，Caddy 端再把 `/api/*` 直接回 `404`；所有 provider 均為 `127.0.0.1` 無金鑰自訂實例，不存在對外雲端模型。
 
 ## 辨識怎麼切換
 

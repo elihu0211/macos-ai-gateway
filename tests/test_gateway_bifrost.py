@@ -125,19 +125,18 @@ class BifrostGatewayTests(unittest.TestCase):
         self.assertTrue(caller.may_use("uzhi-ocr"))
         self.assertFalse(caller.may_use("unknown-model"))
 
-    def test_settings_accepts_bifrost_and_rejects_invalid(self) -> None:
+    def test_settings_accepts_bifrost_port_and_keys_file(self) -> None:
         lib_root = str(ROOT / "lib")
         if lib_root not in sys.path:
             sys.path.insert(0, lib_root)
         from aigw.settings import Gateway as GatewaySettings
         from aigw.settings import SettingsError, load
 
-        loaded = load(GatewaySettings, {"GATEWAY_ENGINE": "bifrost", "BIFROST_INTERNAL_PORT": "4001"})
-        self.assertEqual(loaded.gateway_engine, "bifrost")
+        loaded = load(GatewaySettings, {"BIFROST_INTERNAL_PORT": "4001"})
         self.assertEqual(loaded.bifrost_internal_port, 4001)
 
-        with self.assertRaisesRegex(SettingsError, "GATEWAY_ENGINE"):
-            load(GatewaySettings, {"GATEWAY_ENGINE": "invalid"})
+        with self.assertRaisesRegex(SettingsError, "BIFROST_INTERNAL_PORT"):
+            load(GatewaySettings, {"BIFROST_INTERNAL_PORT": "99999"})
 
 
 if __name__ == "__main__":

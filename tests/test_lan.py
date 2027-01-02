@@ -57,7 +57,7 @@ class Tree(unittest.TestCase):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, target)
-        python = self.root / "gateway/.venv/bin/python"
+        python = self.root / "var/bin/python3"
         python.parent.mkdir(parents=True)
         python.symlink_to(sys.executable)
         self.env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "USER": "tester",
@@ -87,9 +87,10 @@ class Settings(Tree):
 
 class Service(Tree):
     def test_the_job_follows_the_setting(self):
-        agents, litellm = self.tmp / "agents", self.root / "gateway/.venv/bin/litellm"
-        litellm.write_text("#!/bin/bash\n")
-        litellm.chmod(0o755)
+        agents, bifrost = self.tmp / "agents", self.root / "var/bifrost-http"
+        bifrost.parent.mkdir(parents=True, exist_ok=True)
+        bifrost.write_text("#!/bin/bash\n")
+        bifrost.chmod(0o755)
         # 不載入任何東西。env.sh 把 ~/.local/bin 放在 /bin 前面，替身放在那裡
         stub = self.tmp / ".local/bin/launchctl"
         stub.parent.mkdir(parents=True)

@@ -26,10 +26,8 @@ load_defaults() {
   done <"$ROOT/config/defaults.env"
 }
 load_defaults
-export PGPORT # 供 psql 與 pg_isready 使用
-export PRISMA_BINARY_CACHE_DIR="$ROOT/var/prisma"
-# launchd 傳入的 PATH 很短：加入 uv、node、psql 等
-export PATH="$ROOT/gateway/.venv/bin:/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/bin:$HOME/.local/bin:$PATH"
+# launchd 傳入的 PATH 很短：加入 uv、caddy、sqlite3 等（var/bin 供測試覆寫）
+export PATH="$ROOT/var/bin:/opt/homebrew/bin:$HOME/.local/bin:$PATH"
 
 # 模型服務就是 services/ 中帶有 service.env 的資料夾
 services() {
@@ -40,7 +38,7 @@ port_of() { (. "$ROOT/services/$1/service.env" && echo "$PORT"); }
 
 # 設定值無法使用時在此停止，在任何東西因它而啟動或刪除之前
 check_settings() {
-  SETTINGS_FILE="$SETTINGS_FILE" PYTHONPATH="$ROOT/lib" "$ROOT/gateway/.venv/bin/python" -m aigw.settings ||
+  SETTINGS_FILE="$SETTINGS_FILE" PYTHONPATH="$ROOT/lib" python3 -m aigw.settings ||
     die "correct it in $SETTINGS_FILE (names and defaults: config/defaults.env)"
 }
 

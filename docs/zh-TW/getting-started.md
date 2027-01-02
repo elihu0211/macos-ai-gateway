@@ -7,11 +7,7 @@
 ## 1. 安裝工具
 
 ```bash
-brew install uv postgresql@18 node
-```
-
-```bash
-brew services start postgresql@18
+brew install uv caddy
 ```
 
 ## 2. 取得程式並建置

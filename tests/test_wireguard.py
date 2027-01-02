@@ -58,10 +58,11 @@ class WireGuard(unittest.TestCase):
                      "scripts/wireguard_watch.py", "lib/aigw/__init__.py", "lib/aigw/settings.py"):
             self.write(self.root / name, (ROOT / name).read_text())
         self.write(self.root / "services/demo/service.env", "PORT=1\n")
-        # env.sh 把這個資料夾放在 PATH 最前面
+        # env.sh 把 var/bin 放在 PATH 最前面
         for name, text in (("launchctl", LAUNCHCTL), ("curl", CURL), ("wireproxy", WIREPROXY), ("sleep", "#!/bin/bash\n"),
-                           ("litellm", "#!/bin/bash\n"), ("python", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
+                           ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
             self.stub(name, text)
+        self.write(self.root / "var/bifrost-http", "#!/bin/bash\n")
         self.keychain(KEY)
         self.config.write_text(TEMPLATE.read_text())
         self.calls.write_text("")
@@ -72,7 +73,7 @@ class WireGuard(unittest.TestCase):
         path.chmod(0o755)
 
     def stub(self, name, text):
-        self.write(self.root / "gateway/.venv/bin" / name, text)
+        self.write(self.root / "var/bin" / name, text)
 
     def keychain(self, value):
         self.stub("security", f"#!/bin/bash\necho '{value}'\n" if value else "#!/bin/bash\nexit 44\n")
