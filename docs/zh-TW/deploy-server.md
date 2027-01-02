@@ -112,7 +112,7 @@ grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 
 ## 8. 發金鑰
 
-本閘道沒有網頁管理介面（`/api/*` 一律回 `404`），請透過 `0600` 權限的 `BIFROST_KEYS_FILE` 為每個呼叫端發放具模型白名單的虛擬金鑰（完整步驟、輪替與撤銷見[管理員手冊](admin-manual.md)）：
+本閘道沒有網頁管理介面（`/api/*` 一律回 `404`），請透過 `0600` 權限的 `BIFROST_KEYS_FILE` 為每個呼叫端發放具模型白名單的虛擬金鑰（一鍵建金鑰、改權限、輪替與撤銷見[管理員手冊](admin-manual.md)）：
 
 ```bash
 umask 077
@@ -132,9 +132,11 @@ echo "BIFROST_KEYS_FILE=\"$KEYS_FILE\"" >> "$HOME/Library/Application Support/ma
 cd ~/macos-ai-gateway && scripts/service.sh restart && scripts/healthcheck.sh
 ```
 
+首次綁定 `settings.env` 後需 `restart` 一次；日後新增、修改或撤銷金鑰只需執行 `scripts/service.sh reload` 即可零停機生效。
+
 ## 9. 試打四種呼叫
 
-把剛建立的測試金鑰放進環境變數（驗收完記得從 `bifrost-keys.json` 移除 `acceptance` 並重啟）：
+把剛建立的測試金鑰放進環境變數（驗收完記得從 `bifrost-keys.json` 移除 `acceptance` 並執行 `scripts/service.sh reload`）：
 
 ```bash
 cd ~/macos-ai-gateway && read -rs OCR_API_KEY && export OCR_API_KEY
