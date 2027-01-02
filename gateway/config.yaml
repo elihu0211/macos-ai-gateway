@@ -39,7 +39,7 @@ model_list:
       api_base: os.environ/REDACT_API_BASE
       api_key: unused
       timeout: os.environ/REDACT_REQUEST_TIMEOUT
-  # MLX VLM OCR：PaddleOCR-VL-1.8 BF16，使用 Apple Silicon 統一記憶體（services/mlx-ocr）
+  # MLX VLM OCR：PaddleOCR-VL-1.8 8-bit，使用 Apple Silicon 統一記憶體（services/mlx-ocr）
   - model_name: paddleocr-vl
     litellm_params:
       model: openai/paddleocr-vl

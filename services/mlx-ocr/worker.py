@@ -1,6 +1,6 @@
 """OpenAI 相容介面的 MLX VLM OCR 服務：`paddleocr-vl` 與 `uzhi-ocr`。
 
-透過 mlx-vlm，在 Apple Silicon 統一記憶體上原生執行 `mlx-community/PaddleOCR-VL-1.8-bf16` 與
+透過 mlx-vlm，在 Apple Silicon 統一記憶體上原生執行 `mlx-community/PaddleOCR-VL-1.8-8bit` 與
 `Uzhi-AI/Uzhi-OCR-Luma-3.1`。只監聽 loopback；輸入與輸出絕不記錄。
 """
 from __future__ import annotations
@@ -40,8 +40,17 @@ MODEL = "paddleocr-vl"
 MODELS = ("paddleocr-vl", "uzhi-ocr")
 ROOT = Path(__file__).resolve().parents[2]
 settings = load(MlxOcr)
+def _default_paddle_dir() -> Path:
+    """優先使用 8-bit 權重，若本機尚未重新下載則平滑回退至既有 bf16 目錄。"""
+    quantized = ROOT / "models" / "paddleocr-vl-1.8-8bit"
+    legacy = ROOT / "models" / "paddleocr-vl-1.8-bf16"
+    if (quantized / "config.json").is_file() or not (legacy / "config.json").is_file():
+        return quantized
+    return legacy
+
+
 MODEL_DIRS: dict[str, Path] = {
-    "paddleocr-vl": settings.mlx_ocr_model_dir or (ROOT / "models" / "paddleocr-vl-1.8-bf16"),
+    "paddleocr-vl": settings.mlx_ocr_model_dir or _default_paddle_dir(),
     "uzhi-ocr": settings.mlx_ocr_uzhi_model_dir or (ROOT / "models" / "uzhi-ocr-luma-3.1"),
 }
 MAX_PIXELS = settings.mlx_ocr_max_megapixels * 1_000_000

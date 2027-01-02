@@ -1,6 +1,6 @@
 #!/bin/bash
 # 下載 services/mlx-ocr 用的 MLX OCR 權重，固定版本並以 SHA-256 檢查。
-#   mlx-community/PaddleOCR-VL-1.8-bf16  公開、Apache 2.0、約 1.8 GB
+#   mlx-community/PaddleOCR-VL-1.8-8bit  公開、Apache 2.0、約 1.0 GB
 #   Uzhi-AI/Uzhi-OCR-Luma-3.1            公開、Apache 2.0、約 1.7 GB
 # SKIP_GATED_MODELS=1 在 CI 中略過下載。
 source "$(dirname "$0")/../../scripts/env.sh"
@@ -20,18 +20,18 @@ get() { # <儲存庫> <版本> <檔案> <sha256> <路徑>
   mv "$5.part" "$5"
 }
 
-paddle=mlx-community/PaddleOCR-VL-1.8-bf16
-paddle_rev=219fa00947a7e8b1af42acf87fe7ad0ab0c29198
-paddle_dir="${MLX_OCR_MODEL_DIR:-$ROOT/models/paddleocr-vl-1.8-bf16}"
+paddle=mlx-community/PaddleOCR-VL-1.8-8bit
+paddle_rev=4c7db27f2445ca044fd9fca33096ad1e1733e166
+paddle_dir="${MLX_OCR_MODEL_DIR:-$ROOT/models/paddleocr-vl-1.8-8bit}"
 
 get "$paddle" "$paddle_rev" added_tokens.json d6c4f5455c5a5f4fe27fc12fcb48e1823829ace3cf43c64fd9f08199e0c91a73 "$paddle_dir/added_tokens.json"
 get "$paddle" "$paddle_rev" chat_template.jinja 2f27812dab7f333e471884e0c803d807f11953d5453140dfb1aaba234f872bc8 "$paddle_dir/chat_template.jinja"
-get "$paddle" "$paddle_rev" config.json 1f1fdcac4ceed40e53fcf0028e503fd56ccf3f57760326046011f7c4089275ff "$paddle_dir/config.json"
+get "$paddle" "$paddle_rev" config.json 63d6979def77caac26a6cbf9798764d06a534878723c8e84681dbeb29a520cc5 "$paddle_dir/config.json"
 get "$paddle" "$paddle_rev" configuration_paddleocr_vl.py 753dd93654c3a9c8c85a3eaee1e3092dd12591b0f2dce0305e1abfb7a41ff160 "$paddle_dir/configuration_paddleocr_vl.py"
 get "$paddle" "$paddle_rev" generation_config.json f688e88f7f102d267e2d4b774b521f019f92ad279ad4b9cfbf7d1fd9f6abd28c "$paddle_dir/generation_config.json"
 get "$paddle" "$paddle_rev" image_processing_paddleocr_vl.py a4fa521b9cb16e207f94b7f2d16427771776dfc634420d319fc4916ee58049ec "$paddle_dir/image_processing_paddleocr_vl.py"
-get "$paddle" "$paddle_rev" model.safetensors 9757e8f01b4aeb375512025b1c180514df7a27837f58a30fce02179a01cc9d2c "$paddle_dir/model.safetensors"
-get "$paddle" "$paddle_rev" model.safetensors.index.json cf911374fdab084f5cb8f5da421db3cc9723e8bf47d21a7e4be094bc87c7ea4b "$paddle_dir/model.safetensors.index.json"
+get "$paddle" "$paddle_rev" model.safetensors c20ee2be998256854822389cc1e0876b9e316b7df058197ee49de44cc03535e1 "$paddle_dir/model.safetensors"
+get "$paddle" "$paddle_rev" model.safetensors.index.json 6b27d4a81b0461e6d65431072ad6d617d83c95213de7ba9684abf1e79c2fe095 "$paddle_dir/model.safetensors.index.json"
 get "$paddle" "$paddle_rev" modeling_paddleocr_vl.py 4b2f0c894be95b48fa6dcf18745b8307efe1290725a258f65c6c8b503b69c060 "$paddle_dir/modeling_paddleocr_vl.py"
 get "$paddle" "$paddle_rev" preprocessor_config.json 111872ab1e8bb7fd040ac5087bfced7ab8f011f02139b088cba294964c3b1d0e "$paddle_dir/preprocessor_config.json"
 get "$paddle" "$paddle_rev" processing_paddleocr_vl.py e29cb1e5f275f2bd3ce051bd5c9983a33894e693b2823a0e13d4c07c8c4f9e13 "$paddle_dir/processing_paddleocr_vl.py"
