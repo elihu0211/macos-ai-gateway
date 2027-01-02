@@ -148,35 +148,20 @@ CI 本身不需要任何密鑰，因此用 `SKIP_GATED_MODELS=1` 略過需要授
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
-| `gateway/`、`deploy/` | `gateway/run.sh` 起得來、虛擬金鑰打得通、`/ui` 能登入、經 Cloudflare Tunnel 呼叫得通；改到 `deploy/Caddyfile` 或 `scripts/lan.sh` 時，`tests/test_lan.py` 要在裝了 Caddy 的機器上跑過；改到 WireGuard 時，經它呼叫得通 |
-| `scripts/`、各服務的 `*.sh`、`gateway/run.sh` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
+| `gateway/`、`deploy/` | `gateway/run.sh` 起得來、免前綴模型呼叫打得通、模型白名單 ACL 生效（允許 `200`／越權 `403`）、`/api/providers` 回 `404`、`tests/test_gateway_bifrost.py` 與 `tests/test_lan.py` 通過 |
+| `scripts/`、各服務的 `*.sh`、`gateway/run.sh`、`gateway/bifrost/*.sh` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh gateway/bifrost/*.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
 
-## 升級 LiteLLM
+## 升級 Bifrost
 
-1.82.7、1.82.8、1.107.0 是[惡意版本](https://github.com/advisories/GHSA-92x9-889m-jgmw)。2026-12 公告的兩個重大漏洞另外排除下列版本（查證於 2026-12）：
+版本鎖定於 `gateway/bifrost/fetch.sh` 的 `VERSION`（以及可選的 `BIFROST_SHA256`）。升級步驟：
 
-| 版本 | 漏洞 |
-| :--- | :--- |
-| 低於 1.108.33、1.109.0–1.112.8、1.113.0–1.113.6、1.114.0 | [任何一把虛擬金鑰能讀到閘道的憑證](https://github.com/BerriAI/litellm/security/advisories/GHSA-6g5v-v6mm-qqfv) |
-| 低於 1.108.21、1.109.0–1.111.0 | [不需金鑰就能取得 `proxy_admin`](https://github.com/BerriAI/litellm/security/advisories/GHSA-pr9m-xfj5-j534) |
-
-清單會變，改版本前先看[安全公告](https://github.com/BerriAI/litellm/security/advisories)。改 `gateway/pyproject.toml` 的版本後重產鎖檔：
-
-```bash
-uv lock --project gateway
-```
-
-```bash
-scripts/backup.sh && scripts/setup.sh
-```
-
-`setup.sh` 會擋掉沒附 Admin UI 的版本。啟動閘道時資料表遷移自動套用，確認能啟動後提交推送。
-
-閘道靠 LiteLLM 的啟動掛鉤，不讓一般呼叫端看到內部位址與版本（[安全](security.md#9-推論層與外部網路怎麼隔開)）。新版沒有掛鉤，或掛不上去，`gateway/run.sh` 就起不來，不會默默把它們送出去；這時改 `gateway/hide_internals.py`。升級後用一般金鑰與主金鑰各打一次 `/model/info`：前者的 `api_base` 應是 `http://hidden/…`，後者是原位址。另用一般金鑰打一次 `/health`，應得到 `403`。
-
-第二個掛鉤 `gateway/record_caller.py` 把來源 IP 補進 `/v1/responses` 這類路由的用量紀錄，接不上時閘道同樣不啟動。升級後送一次 `/v1/responses`，在 **Logs** 確認有來源 IP。
-
-第三個掛鉤 `gateway/api_contract.py` 讓第三方只看到一種 API：讓 LiteLLM 內建的 `/v1/ocr` 與 `/ocr` 回 404（讀檔案只有 `/v1/documents`），並把每個公開端點的錯誤改成[同一種格式](document-format.md#錯誤)。升級後打一次 `/v1/ocr` 應回 404；再用錯的金鑰打一次其他端點，`error.code` 應是 `unauthenticated`。
+1. 更新 `gateway/bifrost/fetch.sh` 的版本號後執行 `gateway/bifrost/fetch.sh`。
+2. 執行 `uv run --project services/ocr python -m unittest tests/test_gateway_bifrost.py` 確認 `config.json` 與 `Caddyfile`（含 `caddy validate`）無誤。
+3. 啟動 `gateway/run.sh` 後實測 5 項契約：
+   - 免前綴模型（如 `pp-ocr`）回 `200`，擴充欄位（`task: "markdown"`）與 `X-Tenant-Id` 正確送達後端；
+   - 越權模型回 `403`、無效金鑰回 `401`、`/api/providers` 回 `404`；
+   - `OPTIONS /v1/documents/uploads` 回 `204`（`Tus-Resumable: 1.0.0`）；
+   - `var/bifrost/` 全部 SQLite 與日誌檔無任何 base64 或 OCR 輸出殘留。
 
 ## 升級 OCR 模型
 

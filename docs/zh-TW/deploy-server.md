@@ -78,15 +78,9 @@ git clone https://github.com/elihu0211/ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-腳本會依 lockfile 安裝相依套件、下載全部模型（OCR 服務約 2.7 GB，兩個 MLX 倉庫合計約 4.9 GB）並核對 OCR 服務模型的雜湊。接著建立五筆 Keychain 項目與 `litellm` 資料庫，結束時印出 `Done.`。此腳本可重跑：既有金鑰與資料不會被換掉，已有的模型也不會重抓。
+腳本會依 lockfile 安裝相依套件、下載全部模型與 `bifrost-http` 並核對雜湊，接著建立兩筆 Keychain 項目（`LITELLM_MASTER_KEY` 與 `DOCUMENTS_KEY`），結束時印出 `Done.`。此腳本可重跑：既有金鑰與資料不會被換掉，已有的模型也不會重抓。
 
 **少任何一個模型就會停下**，並印出要到哪一頁同意條款；處理好再跑一次。另一台已下載過的機器可以先把 `models/` 複製過來。執行期不需要 token，下載完可以到 Hugging Face 撤銷。
-
-**立刻把 salt key 存進密碼管理器。** 弄丟它，資料庫裡加密的憑證就解不開：
-
-```bash
-security find-generic-password -a "$USER" -s LITELLM_SALT_KEY -w
-```
 
 ## 7. 裝成常駐服務
 
@@ -118,25 +112,29 @@ grep "SikaDeer-OCR loaded" ~/Library/Logs/macos-ai-gateway/ocr.log
 
 ## 8. 發金鑰
 
-從自己的電腦開 SSH tunnel，瀏覽 <http://127.0.0.1:4000/ui>：
+本閘道沒有網頁管理介面（`/api/*` 一律回 `404`／`403`），請透過 `0600` 權限的 `BIFROST_KEYS_FILE` 為每個呼叫端發放具模型白名單的虛擬金鑰（完整步驟、輪替與撤銷見[管理員手冊](admin-manual.md)）：
 
 ```bash
-ssh -L 4000:127.0.0.1:4000 使用者@伺服器
+umask 077
+KEYS_FILE="$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
+cat > "$KEYS_FILE" <<JSON
+[
+  {
+    "id": "vk-acceptance",
+    "name": "acceptance",
+    "value": "sk-bf-$(openssl rand -hex 24)",
+    "models": ["*"]
+  }
+]
+JSON
+chmod 600 "$KEYS_FILE"
+echo "BIFROST_KEYS_FILE=\"$KEYS_FILE\"" >> "$HOME/Library/Application Support/macos-ai-gateway/settings.env"
+cd ~/macos-ai-gateway && scripts/service.sh restart && scripts/healthcheck.sh
 ```
-
-帳號 `admin`，密碼在伺服器上讀：
-
-```bash
-security find-generic-password -a "$USER" -s LITELLM_UI_PASSWORD -w
-```
-
-在 **Virtual Keys** 為每個呼叫端建一把，限定模型、預算、速率與到期日。沒填上限的金鑰套用[預設值](configuration.md#閘道與存取)：同時 16 件、每分鐘 600 件。之後[改用個人管理員帳號](operations.md#改用個人管理員帳號)。
-
-建個人管理員帳號、按租戶分金鑰見[管理員手冊](admin-manual.md)。
 
 ## 9. 試打四種呼叫
 
-在管理介面另發一把測試用的虛擬金鑰（能用所有模型與[文件 API](documents-api.md)），放進環境變數：
+把剛建立的測試金鑰放進環境變數（驗收完記得從 `bifrost-keys.json` 移除 `acceptance` 並重啟）：
 
 ```bash
 cd ~/macos-ai-gateway && read -rs OCR_API_KEY && export OCR_API_KEY

@@ -81,10 +81,6 @@ Weight 230 kg, checked
   </tr>
 </table>
 
-內建管理介面為每個呼叫端管理金鑰：
-
-<img src="docs/assets/admin-ui.jpg" alt="管理介面的 Virtual Keys 頁，列出三把金鑰" width="100%">
-
 ## 📈 效能
 
 `apple-vision`，直接打 OCR 服務，4 個 Vision 程序：
@@ -154,4 +150,4 @@ cd ~/macos-ai-gateway && scripts/service.sh install
 
 程式以 [MIT License](LICENSE) 釋出。模型各自沿用原授權：PP-OCRv6、SikaDeer-OCR、SikaDeer-Flash-OCR、PaddleOCR-VL、UVDoc 與 Uzhi-OCR 為 Apache 2.0；使用 SikaDeer 權重另須遵守 [OpenFormosa 使用規範](https://openformosa.com/acceptable-use/)。
 
-建立在 [LiteLLM](https://github.com/BerriAI/litellm)、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)、[SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr)、[PaddleOCR-VL](https://huggingface.co/mlx-community/PaddleOCR-VL-1.8-bf16)、[Uzhi-OCR](https://huggingface.co/Uzhi-AI/Uzhi-OCR-Luma-3.1) 與 Apple 的 Vision framework 之上。
+建立在 [Bifrost](https://github.com/maximhq/bifrost)、[Caddy](https://caddyserver.com/)、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)、[SikaDeer-OCR](https://github.com/OpenFormosa/sikadeer-ocr)、[PaddleOCR-VL](https://huggingface.co/mlx-community/PaddleOCR-VL-1.8-8bit)、[Uzhi-OCR](https://huggingface.co/Uzhi-AI/Uzhi-OCR-Luma-3.1) 與 Apple 的 Vision framework 之上。
