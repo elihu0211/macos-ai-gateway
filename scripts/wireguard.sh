@@ -27,4 +27,7 @@ export WIREGUARD_PRIVATE_KEY
 # 重啟它。
 until curl -s -m 5 -o /dev/null "$GATEWAY_URL/health/liveliness"; do sleep 2; done
 # 它執行 wireproxy，tunnel 失效時隨之結束：launchd 會再啟動本腳本。
+if [ -x "$ROOT/services/ocr/.venv/bin/python" ]; then
+  exec "$ROOT/services/ocr/.venv/bin/python" "$ROOT/scripts/wireguard_watch.py" "$config"
+fi
 exec python3 "$ROOT/scripts/wireguard_watch.py" "$config"

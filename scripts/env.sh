@@ -36,9 +36,18 @@ services() {
 }
 port_of() { (. "$ROOT/services/$1/service.env" && echo "$PORT"); }
 
+# macOS 系統 /usr/bin/python3 為 3.9，aigw.settings 需要 3.10+；優先用已安裝的服務 venv，測試環境則走 PATH 的 python3
+py3() {
+  if [ -x "$ROOT/services/ocr/.venv/bin/python" ]; then
+    "$ROOT/services/ocr/.venv/bin/python" "$@"
+  else
+    python3 "$@"
+  fi
+}
+
 # 設定值無法使用時在此停止，在任何東西因它而啟動或刪除之前
 check_settings() {
-  SETTINGS_FILE="$SETTINGS_FILE" PYTHONPATH="$ROOT/lib" python3 -m aigw.settings ||
+  SETTINGS_FILE="$SETTINGS_FILE" PYTHONPATH="$ROOT/lib" py3 -m aigw.settings ||
     die "correct it in $SETTINGS_FILE (names and defaults: config/defaults.env)"
 }
 
