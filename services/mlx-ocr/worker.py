@@ -243,6 +243,7 @@ async def health() -> dict[str, Any]:
         "weights_present": weights_present(MODEL),
         "memory_pressure": memory_pressure_level(),
         "lane": lane.stats(),
+        "gpu_queue": _gpu_lock.stats(),
         "bodies": bodies.stats(),
     }
 

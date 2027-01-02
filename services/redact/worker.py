@@ -19,7 +19,7 @@ from typing import Any, Literal, Protocol, TypedDict
 import redaction
 from aigw import completions, document, errors, upload
 from aigw.images import media_type
-from aigw.memory import MB
+from aigw.memory import MB, memory_pressure_level
 from aigw.queueing import (
     PRIORITY_NORMAL,
     Abandoned,
@@ -245,7 +245,7 @@ def abandoned(_: Request, __: Abandoned) -> JSONResponse:
 async def health() -> JSONResponse:
     pool = state["pool"].state()
     body: dict[str, Any] = {"status": "failed" if pool == "failed" else "ok", "workers": pool, "lane": state["lane"].stats(),
-            "bodies": bodies.stats(), "ocr": jobs.OCR_URL}
+            "bodies": bodies.stats(), "memory_pressure": memory_pressure_level(), "ocr": jobs.OCR_URL}
     return JSONResponse(body, status_code=503 if pool == "failed" else 200)
 
 

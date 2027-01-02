@@ -640,10 +640,29 @@ class FairQueueAndPressureTest(unittest.IsolatedAsyncioTestCase):
             asyncio.create_task(waiter("high-1", "u", PRIORITY_HIGH)),
         ]
         await asyncio.sleep(0.02)
+        self.assertEqual(lock.stats(), {"busy": True, "queued": {"high": 1, "normal": 0, "low": 3}})
         release.set()
         await asyncio.gather(t_init, *tasks)
+        self.assertEqual(lock.stats(), {"busy": False, "queued": {"high": 0, "normal": 0, "low": 0}})
         self.assertEqual(order[0], "high-1")
         self.assertLess(order.index("low-b1"), order.index("low-a2"))
+
+    async def test_background_yields_under_critical_memory_pressure(self):
+        pressure = 4
+        lane = Lane(1, 2, pressure_limit=4, pressure_fn=lambda: pressure)
+        entered = asyncio.Event()
+
+        async def bg() -> None:
+            async with lane.background():
+                entered.set()
+
+        with mock.patch.object(queueing, "WATCH_EVERY", 0.01):
+            task = asyncio.create_task(bg())
+            await asyncio.sleep(0.04)
+            self.assertFalse(entered.is_set())
+            pressure = 1
+            await asyncio.wait_for(task, timeout=1.0)
+            self.assertTrue(entered.is_set())
 
 
 if __name__ == "__main__":
