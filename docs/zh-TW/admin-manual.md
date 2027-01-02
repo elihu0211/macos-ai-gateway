@@ -1,120 +1,185 @@
-# 管理員手冊：租戶與金鑰
+# 管理員手冊：金鑰管理（無 UI 宣告式模式）
 
-給負責管理伺服器、發放與輪替金鑰的管理員。前提是伺服器已照[伺服器部署](deploy-server.md)架好。拿到金鑰的人看[租戶手冊](tenant-guide.md)；服務檢查、更新與備份見[維運](operations.md)。
+給負責發放、調整與撤銷金鑰的管理員。拿到金鑰的呼叫端看[租戶手冊](tenant-guide.md)；備份、更新與健康檢查見[維運](operations.md)。
 
-本閘道採用 **Caddy（`:4000`）＋Bifrost Go（`:4001`）** 宣告式組態，**沒有網頁管理介面（Admin UI），也不需要 PostgreSQL**：所有 `/api/*` 管理端點由 Caddy 與 Bifrost 雙重封鎖（`404`＋`403`），所有金鑰與模型權限（ACL）皆由本機受保護檔案與 macOS Keychain 宣告產生。
+> **為什麼沒有網頁管理介面（Admin UI）？**
+> 本閘道刻意關閉所有網頁 UI 與 `/api/*` 管理端點（Caddy 回 `404`、Bifrost 回 `403`），避免網頁登入漏洞或誤加外部雲端模型導致文件外洩。所有金鑰皆由伺服器本機權限 `0600` 的單一 JSON 檔管理，改完重啟立即生效。
 
-## 金鑰架構與驗證流程
+---
+
+## 30 秒速查表
+
+所有操作都在伺服器本機（或 SSH 連上伺服器）進行，金鑰檔路徑固定為：
+
+```bash
+KEYS="$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
+```
+
+| 我想做什麼 | 怎麼做 |
+| :--- | :--- |
+| **看目前有哪些金鑰（只看名稱與尾碼）** | 見 [1. 查看現有金鑰](#1-查看現有金鑰) |
+| **發一把新金鑰給新系統** | 產隨機碼 → 加進 `bifrost-keys.json` → `scripts/service.sh restart` |
+| **改某把金鑰能用的模型** | 改該筆的 `"models"` → `scripts/service.sh restart` |
+| **零停機換新金鑰（輪替）** | 先加新金鑰並重啟 → 換掉呼叫端環境變數 → 再刪舊金鑰並重啟 |
+| **立刻作廢某把金鑰（撤銷／外洩）** | 從 `bifrost-keys.json` 刪掉該筆 → `scripts/service.sh restart`（立刻回 `401`） |
+| **查主金鑰（只限維運本機用）** | `security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w` |
+
+---
+
+## 金鑰運作邏輯一目了然
 
 ```mermaid
-flowchart TB
-  KC["macOS Keychain<br/>LITELLM_MASTER_KEY（主金鑰，全模型）"] --> REN["gateway/bifrost/render.py"]
-  KF["BIFROST_KEYS_FILE（0600 JSON）<br/>租戶／應用虛擬金鑰＋models 白名單"] --> REN
-  REN -->|"產生 0600 設定"| CFG["var/bifrost/config.json<br/>virtual_keys · routing_rules<br/>disable_content_logging: true"]
-  REN --> CAD["var/bifrost/Caddyfile<br/>封鎖 /api/* · 透傳擴充參數與租戶標頭"]
-  CFG --> BF["Bifrost (Go) :4001"]
-  CAD --> C4000["Caddy :4000"]
-  C4000 --> BF
+flowchart LR
+  KC["macOS Keychain<br/>主金鑰（維運本機用，全模型）"] --> REN["啟動時 render.py<br/>產生 0600 組態"]
+  KF["bifrost-keys.json (0600)<br/>應用金鑰＋各自 models 白名單"] --> REN
+  REN --> BF["Caddy :4000 → Bifrost :4001<br/>disable_content_logging: true"]
+  BF -->|"金鑰有效＋模型在白名單"| OK["200 OK（進入 OCR / Redact / MLX）"]
+  BF -->|"金鑰有效＋模型不在白名單"| ACL["403 Forbidden"]
+  BF -->|"金鑰無效或已刪除"| UNAUTH["401 Unauthorized"]
 ```
 
-### 金鑰種類與規則
-
-| 類型 | 存放位置 | 權限範圍 | 建議用途 |
-| :--- | :--- | :--- | :--- |
-| **主金鑰** | macOS Keychain（`LITELLM_MASTER_KEY`） | 全部模型（`*`） | 維運驗證、健康檢查、本機除錯；**不可交給外部應用** |
-| **租戶／應用金鑰** | `BIFROST_KEYS_FILE` 指定之 `0600` JSON 檔 | 依每筆 `models` 白名單限制（如 `["pp-ocr", "hybrid-ocr"]` 或 `["*"]`） | 每個應用程式／環境各發一把，方便單獨輪替或撤銷 |
-
-- **金鑰格式**：建議使用 `sk-bf-$(openssl rand -hex 24)`（48 位隨機十六進位字元）。若既有呼叫端使用舊版 `sk-...` 金鑰，`render.py` 與 Caddy 會自動透明補上 `sk-bf-` 對應，呼叫端無需修改。
-- **文件 API 隔離**：`/v1/documents/*` 會透過 `services/ocr/documents/identity.py` 以呼叫端金鑰向閘道反查 `/v1/models`，確認金鑰有效與模型權限，並以 `key:<sha256>` 區分各把金鑰建立的文件擁有權，彼此不可互讀。
-- **零內文落盤**：`render.py` 對全域與每一把虛擬金鑰強制寫入 `disable_content_logging: true`，影像、PDF 與辨識文字絕不寫進 `var/bifrost/logs.db` 或日誌檔。
+- **兩種金鑰分工**：
+  - **主金鑰**（macOS Keychain `LITELLM_MASTER_KEY`）：只給伺服器本機維運、健康檢查使用，**不要交給外部系統**。
+  - **應用／租戶金鑰**（`bifrost-keys.json`）：每個系統或環境（例如 `staging`、`prod`）各發一把，各自設定可呼叫的 `models` 白名單。
+- **三層隔離保證**：
+  1. **模型隔離**：呼叫白名單以外的模型直接回 `403`。
+  2. **文件隔離**：透過 `/v1/documents` 上傳的任務綁定該金鑰雜湊（`key:<sha256>`），不同金鑰互查回 `404`。
+  3. **零內文落盤**：全域與每把金鑰強制 `disable_content_logging: true`，影像與辨識文字絕不寫進資料庫或日誌。
+- **舊版 `sk-...` 金鑰相容**：新金鑰一律建議以 `sk-bf-` 開頭；若既有系統仍用舊版 `sk-...`，Caddy 與 `render.py` 會自動透明補齊前綴，呼叫端不用改程式碼。
 
 ---
 
-## 1. 讀取主金鑰
+## 標準檔案格式（`bifrost-keys.json`）
 
-在伺服器本機（或 SSH）執行：
+檔案必須是 JSON 陣列，權限保持 `0600`（僅服務帳號可讀）：
 
-```bash
-security unlock-keychain
-security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w
-```
-
-> [!CAUTION]
-> 主金鑰能呼叫所有模型。不要交給租戶、不要寫進程式碼，也不要貼到聊天室。
-
----
-
-## 2. 啟用並發放租戶／應用金鑰
-
-### 步驟 A：建立 `0600` 金鑰檔
-
-建議放於 `~/Library/Application Support/macos-ai-gateway/bifrost-keys.json`（不進版控）：
-
-```bash
-umask 077
-KEYS_FILE="$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
-K_APP="sk-bf-$(openssl rand -hex 24)"
-cat > "$KEYS_FILE" <<JSON
+```json
 [
   {
-    "id": "vk-app-staging",
+    "id": "vk-staging",
     "name": "app-staging",
-    "value": "$K_APP",
+    "value": "sk-bf-這裡放隨機產生的新金鑰",
     "models": ["pp-ocr", "hybrid-ocr"]
+  },
+  {
+    "id": "vk-prod",
+    "name": "app-prod",
+    "value": "sk-bf-這裡放另一把隨機產生的新金鑰",
+    "models": ["*"]
   }
 ]
-JSON
-chmod 600 "$KEYS_FILE"
 ```
 
-欄位說明：
-- `id`（選填）：穩定識別碼（省略時自動編號）。
-- `name`（選填）：可讀名稱，方便維運辨識。
-- `value`（必填）：明文金鑰字串。
-- `models`（選填，預設 `["*"]`）：允許呼叫的模型清單（可用未加前綴的名稱，如 `pp-ocr`、`hybrid-ocr`、`auto-ocr`、`apple-vision`、`sikadeer-ocr`、`redact`、`paddleocr-vl`、`uzhi-ocr`）。
+| 欄位 | 必填 | 說明 |
+| :--- | :--- | :--- |
+| `id` | 選填 | 穩定識別碼（省略時自動編號） |
+| `name` | 選填 | 可讀名稱，方便維運辨識是哪個系統或環境 |
+| `value` | **必填** | 金鑰明文字串，建議用 `echo "sk-bf-$(openssl rand -hex 24)"` 產生 |
+| `models` | 選填 | 允許呼叫的模型清單；省略或寫 `["*"]` 代表全部模型。可填：`apple-vision`、`pp-ocr`、`hybrid-ocr`、`auto-ocr`、`sikadeer-ocr`、`redact`、`paddleocr-vl`、`uzhi-ocr` |
 
-### 步驟 B：在 `settings.env` 指定檔案路徑並套用
+首次啟用時，確認 `settings.env` 已指向該檔案（做過一次即可）：
 
 ```bash
 SETTINGS="$HOME/Library/Application Support/macos-ai-gateway/settings.env"
 grep -q '^BIFROST_KEYS_FILE=' "$SETTINGS" 2>/dev/null || \
   echo "BIFROST_KEYS_FILE=\"$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json\"" >> "$SETTINGS"
-cd ~/macos-ai-gateway && scripts/service.sh restart && scripts/healthcheck.sh
 ```
 
 ---
 
-## 3. 驗收金鑰與模型權限（ACL）
+## 日常操作步驟
 
-發放後務必同時驗證「允許的模型回 `200`」與「未授權的模型回 `403`」：
+### 1. 查看現有金鑰
+
+**安全檢視（只印名稱、尾 4 碼與權限，不把明文印在螢幕上）：**
 
 ```bash
-# 允許的模型（預期 200）
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4000/v1/models \
-  -H "Authorization: Bearer $K_APP"
-
-# 越權模型（例如只授權 pp-ocr 卻呼叫 redact，預期 403）
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4000/v1/chat/completions \
-  -H "Authorization: Bearer $K_APP" -H 'Content-Type: application/json' \
-  -d '{"model":"redact","messages":[{"role":"user","content":"test"}]}'
+python3 -c '
+import json, os
+p = os.path.expanduser("~/Library/Application Support/macos-ai-gateway/bifrost-keys.json")
+for k in json.load(open(p)):
+    print(f"{k.get(\"name\"):24s}  ...{k[\"value\"][-4:]}  models={k.get(\"models\", [\"*\"])}")
+'
 ```
 
-確認通過後，透過安全管道（如密碼管理器）將金鑰交付給呼叫端；詳見[租戶手冊](tenant-guide.md)。
+**需要複製明文貼給呼叫端時：**
+
+```bash
+cat "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
+```
 
 ---
 
-## 4. 金鑰輪替、撤銷與外洩緊急處置
+### 2. 新增一把金鑰（或修改模型權限）
 
-- **輪替**：在 `bifrost-keys.json` 新增一筆新金鑰並 `scripts/service.sh restart`，待呼叫端換用新金鑰後，再刪除舊項目並重啟（即可達到零停機輪替）。
-- **撤銷或外洩**：
-  1. 立即從 `bifrost-keys.json` 移除外洩的金鑰項目（若是主金鑰外洩，改以 `security add-generic-password -a "$USER" -s LITELLM_MASTER_KEY -U -w "sk-bf-$(openssl rand -hex 24)"` 覆寫 Keychain）。
-  2. 立即執行 `cd ~/macos-ai-gateway && scripts/service.sh restart`。
-  3. 確認舊金鑰呼叫 `/v1/chat/completions` 回傳 `401`。
+1. 先產生一把全新隨機金鑰：
+   ```bash
+   echo "sk-bf-$(openssl rand -hex 24)"
+   ```
+2. 編輯檔案加入一筆（或修改既有項目的 `"models"`）：
+   ```bash
+   nano "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
+   chmod 600 "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
+   ```
+3. 重啟閘道使其生效：
+   ```bash
+   cd ~/macos-ai-gateway && scripts/service.sh restart
+   ```
 
 ---
 
-## 5. 隔離做到哪裡
+### 3. 驗收金鑰與模型權限
 
-- **模型隔離**：每把金鑰僅能呼叫其 `models` 白名單內的模型；跨模型呼叫由 Bifrost 回 `403`。
-- **文件隔離**：`/v1/documents` 每個任務綁定建立金鑰的 `key:<sha256>`，其他金鑰查詢或下載一律回 `404`。
-- **租戶公平排隊**：呼叫端可帶 `X-Tenant-Id`（或 `X-Project-Id`）與 `X-Priority`（`high`／`normal`／`low`），經 Caddy 映射為 `x-bf-eh-*` 傳給後端 `FairQueue` DRR 排程器；未帶標頭時由後端依 `Authorization` 雜湊推導租戶識別，避免單一呼叫端獨佔 GPU 或 worker。
+把剛發的金鑰放進暫時變數實測（測完即清除）：
+
+```bash
+read -rs "TEST_KEY?貼上新金鑰: " && echo
+
+# 應回 200（金鑰有效）
+curl -s -o /dev/null -w 'models: %{http_code}\n' http://127.0.0.1:4000/v1/models \
+  -H "Authorization: Bearer $TEST_KEY"
+
+# 若該金鑰未授權 redact，應回 403（ACL 生效）
+curl -s -o /dev/null -w 'redact: %{http_code}\n' http://127.0.0.1:4000/v1/chat/completions \
+  -H "Authorization: Bearer $TEST_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"redact","messages":[{"role":"user","content":"test"}]}'
+
+unset TEST_KEY
+```
+
+---
+
+### 4. 零停機輪替金鑰
+
+1. 用 `echo "sk-bf-$(openssl rand -hex 24)"` 產一把新金鑰。
+2. 在 `bifrost-keys.json` **新增一筆**（先保留舊的那筆），執行 `cd ~/macos-ai-gateway && scripts/service.sh restart`。
+3. 把呼叫端環境變數換成新金鑰並確認正常運作。
+4. 回到 `bifrost-keys.json` **刪掉舊的那筆**，再執行一次 `scripts/service.sh restart`。
+
+---
+
+### 5. 金鑰外洩或停用（立即撤銷）
+
+1. 從 `bifrost-keys.json` 刪除該筆項目，並立即重啟：
+   ```bash
+   nano "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"
+   cd ~/macos-ai-gateway && scripts/service.sh restart
+   ```
+2. 若是**主金鑰**外洩，覆寫 Keychain 並重啟：
+   ```bash
+   printf 'add-generic-password -a "%s" -s LITELLM_MASTER_KEY -U -w "sk-bf-%s"\n' \
+     "$USER" "$(openssl rand -hex 24)" | security -i
+   cd ~/macos-ai-gateway && scripts/service.sh restart
+   ```
+3. 確認舊金鑰呼叫 `/v1/models` 已回 `401`。
+
+---
+
+## 常見問題速查
+
+| 現象 | 原因與處理 |
+| :--- | :--- |
+| 呼叫回 `401` | 金鑰不在 `bifrost-keys.json`、拼錯，或改檔後忘了執行 `scripts/service.sh restart`。 |
+| 呼叫回 `403` | 金鑰有效，但目標模型不在該筆的 `"models"` 白名單內；補上模型名稱後重啟即可。 |
+| 開 `/ui` 或 `/api/*` 回 `404` | **正常行為**。本閘道刻意關閉管理介面以防外洩，請用本頁步驟管理。 |
+| 改完檔案後服務起不來 | 通常是 JSON 語法多／少逗號；用 `python3 -m json.tool "$HOME/Library/Application Support/macos-ai-gateway/bifrost-keys.json"` 即可立刻找出錯在哪一行。 |
