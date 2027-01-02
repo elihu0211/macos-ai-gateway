@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,37 @@ class BifrostGatewayTests(unittest.TestCase):
         for prov in cfg["providers"].values():
             self.assertTrue(prov["custom_provider_config"]["is_key_less"])
             self.assertTrue(prov["network_config"]["base_url"].startswith("http://127.0.0.1:"))
+
+        rules = {r["id"]: r for r in cfg["governance"]["routing_rules"]}
+        self.assertIn("route-pp-ocr", rules)
+        self.assertEqual(rules["route-pp-ocr"]["cel_expression"], 'model == "pp-ocr"')
+        self.assertEqual(rules["route-pp-ocr"]["targets"][0]["provider"], "local-ocr")
+        self.assertIn("route-redact", rules)
+        self.assertEqual(rules["route-redact"]["targets"][0]["provider"], "local-redact")
+        self.assertIn("route-uzhi-ocr", rules)
+        self.assertEqual(rules["route-uzhi-ocr"]["targets"][0]["provider"], "local-mlx-ocr")
+
+    def test_extra_keys_file_loads_and_enforces_zero_content_logging(self) -> None:
+        render = _load_render()
+        with tempfile.TemporaryDirectory() as tmp:
+            keys_path = Path(tmp) / "keys.json"
+            keys_path.write_text(json.dumps([
+                {"name": "app-a", "value": "sk-app-a-123", "models": ["pp-ocr", "hybrid-ocr"]},
+                {"name": "app-b", "value": "sk-bf-app-b-456"},
+            ]), encoding="utf-8")
+            extra = render.load_extra_keys(keys_path)
+            cfg = render.build_bifrost_config(
+                master_key="sk-master",
+                ports={"OCR_PORT": 8001, "REDACT_PORT": 8002, "MLX_OCR_PORT": 8004},
+                timeouts={"OCR_REQUEST_TIMEOUT": 600, "REDACT_REQUEST_TIMEOUT": 900, "MLX_OCR_REQUEST_TIMEOUT": 600},
+                extra_keys=extra,
+            )
+        vks = {k["name"]: k for k in cfg["governance"]["virtual_keys"]}
+        self.assertEqual(set(vks.keys()), {"master", "app-a", "app-b"})
+        self.assertEqual(vks["app-a"]["value"], "sk-bf-sk-app-a-123")
+        self.assertEqual(vks["app-b"]["value"], "sk-bf-app-b-456")
+        self.assertTrue(all(v["disable_content_logging"] is True for v in vks.values()))
+        self.assertEqual(vks["app-a"]["provider_configs"][0]["allowed_models"], ["pp-ocr", "hybrid-ocr"])
 
     def test_bifrost_caddyfile_routes_and_validates(self) -> None:
         render = _load_render()
