@@ -148,20 +148,20 @@ CI 本身不需要任何密鑰，因此用 `SKIP_GATED_MODELS=1` 略過需要授
 | `documents/` | 上面兩組 `unittest`，再經閘道跑一次 `services/ocr/examples/documents.py` |
 | `worker.py`、`jobs.py`、`src/`、`vision.py` | 每個模型各打一張（`smoke.py 8001` 會打有權重的每一個）；併發改動另照上一節 |
 | 偵測、裁切、仲裁門檻、前處理 | 用有標準答案的影像跑 `src/evaluate.py`，重量[OCR 實測](ocr-evaluation.md)的數字 |
-| `gateway/`、`deploy/` | `gateway/run.sh` 起得來、免前綴模型呼叫打得通、模型白名單 ACL 生效（允許 `200`／越權 `403`）、`/api/providers` 回 `404`、`tests/test_gateway_bifrost.py` 與 `tests/test_lan.py` 通過 |
-| `scripts/`、各服務的 `*.sh`、`gateway/run.sh`、`gateway/bifrost/*.sh` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh gateway/bifrost/*.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
+| `gateway/`、`deploy/` | `(cd gateway && go vet ./... && go test -v ./...)`、`gateway/run.sh` 起得來、免前綴模型呼叫打得通、模型白名單 ACL 生效（允許 `200`／越權 `403`）、`/api/providers` 回 `404`、`tests/test_gateway_native.py` 與 `tests/test_lan.py` 通過 |
+| `scripts/`、各服務的 `*.sh`、`gateway/run.sh` | `uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh`，改到 `update.sh` 加跑 `tests/`，再實際跑該腳本 |
 
-## 升級 Bifrost
+## 開發與測試原生 Go 閘道
 
-版本鎖定於 `gateway/bifrost/fetch.sh` 的 `VERSION`（以及可選的 `BIFROST_SHA256`）。升級步驟：
+閘道原始碼為單一零相依檔案 `gateway/main.go`（由 `scripts/build-native.sh` 編譯至 `var/gateway-native`）。修改後的驗證步驟：
 
-1. 更新 `gateway/bifrost/fetch.sh` 的版本號後執行 `gateway/bifrost/fetch.sh`。
-2. 執行 `uv run --project services/ocr python -m unittest tests/test_gateway_bifrost.py` 確認 `config.json` 與 `Caddyfile`（含 `caddy validate`）無誤。
-3. 啟動 `gateway/run.sh` 後實測 5 項契約：
+1. 執行 `(cd gateway && go vet ./... && go test -v ./...)` 確認所有契約、ACL、斷線中止與 `/key/info` 測試通過。
+2. 執行 `scripts/build-native.sh` 重建 `var/gateway-native`。
+3. 啟動 `gateway/run.sh` 後實測契約：
+   - `GET /v1/models` 回傳標準 `{"object":"list","data":[...]}`（無 provider 前綴且依金鑰 ACL 過濾）；
    - 免前綴模型（如 `pp-ocr`）回 `200`，擴充欄位（`task: "markdown"`）與 `X-Tenant-Id` 正確送達後端；
    - 越權模型回 `403`、無效金鑰回 `401`、`/api/providers` 回 `404`；
-   - `OPTIONS /v1/documents/uploads` 回 `204`（`Tus-Resumable: 1.0.0`）；
-   - `var/bifrost/` 全部 SQLite 與日誌檔無任何 base64 或 OCR 輸出殘留。
+   - `OPTIONS /v1/documents/uploads` 回 `204`（`Tus-Resumable: 1.0.0`）。
 
 ## 升級 OCR 模型
 

@@ -22,7 +22,7 @@ git clone https://github.com/elihu0211/ai-gateway.git ~/macos-ai-gateway
 cd ~/macos-ai-gateway && scripts/setup.sh
 ```
 
-腳本依 lockfile 安裝相依、下載模型與 `bifrost-http`（核對雜湊）並把主金鑰與文件密鑰存進 Keychain，最後印出 `Done.`
+腳本依 lockfile 安裝相依、編譯原生元件與 `var/gateway-native`、下載模型（核對雜湊）並把主金鑰與文件密鑰存進 Keychain，最後印出 `Done.`
 
 ## 3. 啟動 OCR 服務（第一個分頁）
 
@@ -38,7 +38,7 @@ cd ~/macos-ai-gateway && services/ocr/run.sh
 cd ~/macos-ai-gateway && gateway/run.sh
 ```
 
-閘道會自動在 `127.0.0.1:4001` 啟動 Bifrost、在 `127.0.0.1:4000` 啟動 Caddy 邊緣分流。在第三個分頁確認：
+原生 Go 閘道會直接監聽 `127.0.0.1:4000`。在第三個分頁確認：
 
 ```bash
 curl -s http://127.0.0.1:4000/health/readiness

@@ -1,10 +1,10 @@
 #!/bin/bash
-# 安裝相依套件、下載模型與 Bifrost 執行檔，並建立 Keychain 密鑰。可安全重複執行：既有金鑰與資料保留。
+# 安裝相依套件、編譯原生元件與閘道、下載模型，並建立 Keychain 密鑰。可安全重複執行：既有金鑰與資料保留。
 source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 
-for tool in uv caddy security openssl sqlite3; do
-  command -v "$tool" >/dev/null || die "$tool not found (brew install uv caddy)"
+for tool in uv go security openssl; do
+  command -v "$tool" >/dev/null || die "$tool not found (brew install uv go)"
 done
 
 # 放第一步，且不像下面其他項目只是警告：沒有它 OCR 服務無法讀取，而且更新期間，執行中服務自此之後被汰換的程序已經會載入
@@ -31,7 +31,6 @@ fi
 for name in $(services); do
   [ ! -x "services/$name/fetch.sh" ] || "services/$name/fetch.sh"
 done
-gateway/bifrost/fetch.sh
 
 echo "== secrets (kept in the Keychain; existing ones are not replaced)"
 kc_has LITELLM_MASTER_KEY || kc_set LITELLM_MASTER_KEY "sk-bf-$(openssl rand -hex 24)"

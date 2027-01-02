@@ -20,7 +20,6 @@
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 以明文 HTTP 開給區網 |
 | `GATEWAY_PORT` | 4000 | 閘道的埠。本手冊的指令與範例客戶端都寫 4000 |
-| `BIFROST_INTERNAL_PORT` | 4001 | `bifrost-http` 監聽於 `127.0.0.1` 的內部埠（由 Caddy 邊緣分流轉接） |
 | `BIFROST_KEYS_FILE` | 未設 | 額外虛擬金鑰 JSON 檔路徑（陣列，每筆含 `name`、`value` 與可選 `models`） |
 | `GATEWAY_LOCAL_HOST` | `127.0.0.1`；`GATEWAY_HOST` 是單一位址時跟著它 | 這台 Mac 自己連閘道用的位址 |
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
@@ -138,14 +137,14 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl` 
 
 | 指令 | 做什麼 |
 | :--- | :--- |
-| `scripts/setup.sh` | 依 lockfile 安裝服務、下載模型與 `bifrost-http`、建立 Keychain 密鑰；可重跑 |
+| `scripts/setup.sh` | 依 lockfile 安裝服務、編譯原生元件與 `var/gateway-native`、下載模型、建立 Keychain 密鑰；可重跑 |
 | `scripts/service.sh install` | 寫入並啟動各 LaunchAgent |
 | `scripts/service.sh status` | 工作狀態、服務健康與閘道 readiness |
 | `scripts/service.sh restart` | 重啟運行中的工作 |
 | `scripts/service.sh uninstall` | 移除 LaunchAgent；加 `--documents` 連同文件 API 的上傳檔與結果一起刪除 |
-| `scripts/update.sh` | 拉 CI 通過的新版、備份 SQLite、套用、冒煙測試，失敗退回 |
+| `scripts/update.sh` | 拉 CI 通過的新版、備份金鑰檔、套用、冒煙測試，失敗退回 |
 | `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
-| `scripts/backup.sh` | 以 `sqlite3 .backup` 備份 `var/bifrost/config.db`，輪替舊備份與過大紀錄 |
+| `scripts/backup.sh` | 備份 `BIFROST_KEYS_FILE`（若有設定），輪替舊備份與過大紀錄 |
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `scripts/release.sh v1.2.3 [帳號@伺服器]` | 在開發機簽章並[發布 `main` 最新的提交](operations.md#發布版本)；指定伺服器就立刻部署並回報結果 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
@@ -166,8 +165,7 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl` 
 
 | 預設埠 | 服務 | 監聽 |
 | :--- | :--- | :--- |
-| 4000 | Caddy 邊緣分流（閘道公開入口） | `GATEWAY_HOST` |
-| 4001 | Bifrost（Go）內部閘道 | 固定 `127.0.0.1` |
+| 4000 | 原生 Go 閘道（`var/gateway-native`） | `GATEWAY_HOST` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
 | 8004 | MLX OCR 服務（`paddleocr-vl`、`uzhi-ocr`） | 固定 `127.0.0.1` |

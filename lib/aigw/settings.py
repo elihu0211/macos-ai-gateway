@@ -95,7 +95,6 @@ class Gateway:
 
     gateway_host: str
     gateway_port: Port
-    bifrost_internal_port: Port
     bifrost_keys_file: Path | None
     gateway_local_host: str
     gateway_url: Url

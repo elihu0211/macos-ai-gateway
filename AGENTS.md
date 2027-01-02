@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Apple Silicon Mac 上自架的 AI 閘道：Caddy 邊緣分流（`:4000`）＋Bifrost Go 閘道（`:4001`）提供 OpenAI 相容端點、虛擬金鑰與模型 ACL，後面是 OCR（`:8001`）、去識別化（`:8002`）與 MLX OCR（`:8004`）服務。macOS 原生：Homebrew、launchd、Keychain、uv，不用容器、不用 PostgreSQL。
+Apple Silicon Mac 上自架的 AI 閘道：單一零相依原生 Go 閘道（`gateway/main.go` → `var/gateway-native`，`:4000`）提供標準 OpenAI 相容端點、虛擬金鑰與模型 ACL，後面是 OCR（`:8001`）、去識別化（`:8002`）與 MLX OCR（`:8004`）服務。macOS 原生：Homebrew、launchd、Keychain、uv，不用容器、不用資料庫。
 
 ## 指令
 
@@ -10,7 +10,7 @@ scripts/test.sh --live               # 服務已啟動時，另跑冒煙測試
 gh workflow run ci.yml --ref <分支>  # 完整 CI（test、install）
 ```
 
-- PR 上的 `ci` 只跑 `lint`，綠燈不代表測試過了。改到安裝腳本、launchd 或 `gateway/bifrost/`，合併前手動觸發完整 CI。
+- PR 上的 `ci` 只跑 `lint`（含 `go test`），綠燈不代表全部 macOS 測試過了。改到安裝腳本、launchd 或 `gateway/`，合併前手動觸發完整 CI。
 - 各 `run.sh` 不吃參數，`--help` 也會啟動真的服務：要知道行為就讀檔。
 - 伺服器更新時，是舊版 `scripts/update.sh` 執行新腳本，CI 兩邊都是新版：改 `update.sh`、`setup.sh`、`service.sh` 或 `healthcheck.sh`，合併前拿改動前的 `update.sh` 跑新腳本。
 - 各改動範圍要手動驗什麼：[改完要驗什麼](docs/zh-TW/development.md#改完要驗什麼)。

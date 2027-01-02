@@ -56,7 +56,7 @@ class UpdateJob(unittest.TestCase):
         for name, text in (("launchctl", LAUNCHCTL), ("curl", "#!/bin/bash\n"),
                            ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
             self.write(self.root / "var/bin" / name, text)
-        self.write(self.root / "var/bifrost-http", "#!/bin/bash\n")
+        self.write(self.root / "var/gateway-native", "#!/bin/bash\n")
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
