@@ -90,7 +90,7 @@ class BifrostGatewayTests(unittest.TestCase):
         text = render.build_caddyfile(listen_host="127.0.0.1", listen_port=4000, bifrost_port=4001, ocr_port=8001)
         self.assertIn("admin off", text)
         self.assertIn("header_up X-Gateway-Route documents", text)
-        self.assertIn("header_up X-Gateway-Route models", text)
+        self.assertIn("header_up X-Bifrost-Models 1", text)
         self.assertIn("header_up x-bf-passthrough-extra-params true", text)
         self.assertIn("header_up x-bf-eh-x-tenant-id {http.request.header.X-Tenant-Id}", text)
         self.assertIn("respond 404", text)
