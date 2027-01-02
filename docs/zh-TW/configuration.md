@@ -20,15 +20,10 @@
 | :--- | :--- | :--- |
 | `GATEWAY_HOST` | `127.0.0.1` | 閘道監聽位址；`0.0.0.0` 以明文 HTTP 開給區網 |
 | `GATEWAY_PORT` | 4000 | 閘道的埠。本手冊的指令與範例客戶端都寫 4000 |
-| `GATEWAY_ENGINE` | `litellm` | 閘道引擎：`litellm`（預設，相容既有 PostgreSQL 金鑰）或 `bifrost`（Go Bifrost＋Caddy 邊緣分流，免 PostgreSQL，需先執行 `gateway/bifrost/fetch.sh`） |
-| `BIFROST_INTERNAL_PORT` | 4001 | `GATEWAY_ENGINE=bifrost` 時 `bifrost-http` 監聽於 `127.0.0.1` 的內部埠（由 Caddy 轉接） |
-| `BIFROST_KEYS_FILE` | 未設 | `GATEWAY_ENGINE=bifrost` 時額外虛擬金鑰 JSON 檔路徑（陣列，每筆含 `name`、`value` 與可選 `models`），供移轉既有多把金鑰 |
+| `BIFROST_INTERNAL_PORT` | 4001 | `bifrost-http` 監聽於 `127.0.0.1` 的內部埠（由 Caddy 邊緣分流轉接） |
+| `BIFROST_KEYS_FILE` | 未設 | 額外虛擬金鑰 JSON 檔路徑（陣列，每筆含 `name`、`value` 與可選 `models`） |
 | `GATEWAY_LOCAL_HOST` | `127.0.0.1`；`GATEWAY_HOST` 是單一位址時跟著它 | 這台 Mac 自己連閘道用的位址 |
 | `GATEWAY_URL` | `http://GATEWAY_LOCAL_HOST:GATEWAY_PORT` | 腳本向哪個閘道查健康狀態與金鑰 |
-| `GATEWAY_WORKERS` | 1 | 閘道程序數；第二個沒有增加 OCR 吞吐（查證於 2026-12） |
-| `GATEWAY_MAX_REQUESTS` | 128 | 一個閘道程序同時處理的請求數，每件都整份放在記憶體；另有同樣多件最多等 1 秒，其餘回 503。開著的 `/events` 連線與管理介面的請求也算。調高 `OCR_QUEUE_*` 時一起調 |
-| `KEY_MAX_PARALLEL_REQUESTS` | 16 | 新金鑰沒有自訂上限時，同時能有幾件請求，超過回 429。0 為不限。既有金鑰不變 |
-| `KEY_RPM_LIMIT` | 600 | 同上，每分鐘的請求數 |
 | `REQUIRE_CI` | `true` | `update.sh` 只部署 CI 通過的提交；`false` 不檢查，但 `--release` 一律檢查 |
 | `AUTO_UPDATE` | 未設 | `true` 時每天 04:30 部署最新的已簽署版本標籤，見[自動更新](operations.md#自動更新) |
 | `WIREGUARD` | 未設 | `true` 時多一個 `wireguard` 工作，讓其他機器經 WireGuard 連入，見[改用 WireGuard](deploy-server.md#改用-wireguard) |
@@ -37,11 +32,6 @@
 | `LAN_ALLOW` | `private_ranges` | 可以呼叫的來源網段，空格分隔（加引號）；`private_ranges` 是所有私有位址 |
 | `LAN_CLIENT_CA` | 未設 | 用戶端憑證的 CA（PEM 檔路徑）。填了只放行持有它所簽憑證的呼叫端 |
 | `TRUST_LOCAL_PROXY` | 未設 | 用 Cloudflare Tunnel（`cloudflared`）或內部 HTTPS 轉進閘道時設 `true`，閘道才採用轉送來的來源位址 |
-| `API_DOCS` | 未設 | `true` 時不需登入即可讀 API 參考與 `/openapi.json` |
-| `DISABLE_ENV_LOGIN` | 未設 | `true` 停用共用的初始帳號 |
-| `UI_USERNAME` | `admin` | 初始帳號名稱 |
-| `LITELLM_LOG` | `WARNING` | 閘道紀錄層級：`INFO`、`WARNING`、`ERROR` 或 `CRITICAL`。設成 `DEBUG` 時閘道不啟動，因為它會寫出提示、影像與結果 |
-| `PGPORT` | 5432 | PostgreSQL 埠；改了要刪掉 Keychain 的 `LITELLM_DATABASE_URL` 再跑 `setup.sh` |
 | `LOG_DIR` | `~/Library/Logs/macos-ai-gateway` | 每個工作一份紀錄 |
 | `LOG_MAX_MB` | 20 | 紀錄超過這個大小就由備份工作輪替 |
 | `BACKUP_DIR` | `~/Library/Application Support/macos-ai-gateway/backups` | 資料庫備份 |
@@ -148,14 +138,14 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl` 
 
 | 指令 | 做什麼 |
 | :--- | :--- |
-| `scripts/setup.sh` | 依 lockfile 安裝閘道與服務、建密鑰與資料庫；可重跑 |
+| `scripts/setup.sh` | 依 lockfile 安裝服務、下載模型與 `bifrost-http`、建立 Keychain 密鑰；可重跑 |
 | `scripts/service.sh install` | 寫入並啟動各 LaunchAgent |
 | `scripts/service.sh status` | 工作狀態、服務健康與閘道 readiness |
 | `scripts/service.sh restart` | 重啟運行中的工作 |
 | `scripts/service.sh uninstall` | 移除 LaunchAgent；加 `--documents` 連同文件 API 的上傳檔與結果一起刪除 |
-| `scripts/update.sh` | 拉 CI 通過的新版、備份、套用、冒煙測試，失敗退回 |
-| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine、機器會睡眠或 PostgreSQL 不驗密碼時提出警告（不算失敗） |
-| `scripts/backup.sh` | 備份資料庫，輪替舊備份與過大紀錄 |
+| `scripts/update.sh` | 拉 CI 通過的新版、備份 SQLite、套用、冒煙測試，失敗退回 |
+| `scripts/healthcheck.sh` | 等服務就緒，每個引擎實際辨識一次；FileVault 沒開、文件會進 Time Machine 或機器會睡眠時提出警告（不算失敗） |
+| `scripts/backup.sh` | 以 `sqlite3 .backup` 備份 `var/bifrost/config.db`，輪替舊備份與過大紀錄 |
 | `scripts/update.sh --release` | 只部署最新且有可信簽章的版本標籤，其餘同 `update.sh`；供 `update` 工作使用 |
 | `scripts/release.sh v1.2.3 [帳號@伺服器]` | 在開發機簽章並[發布 `main` 最新的提交](operations.md#發布版本)；指定伺服器就立刻部署並回報結果 |
 | `services/<name>/run.sh`、`gateway/run.sh` | 前景執行，除錯用 |
@@ -176,24 +166,21 @@ Apple Silicon 原生 MLX BF16 VLM 服務（`services/mlx-ocr/`，`paddleocr-vl` 
 
 | 預設埠 | 服務 | 監聽 |
 | :--- | :--- | :--- |
-| 4000 | LiteLLM Proxy 與管理介面 | `GATEWAY_HOST` |
+| 4000 | Caddy 邊緣分流（閘道公開入口） | `GATEWAY_HOST` |
+| 4001 | Bifrost（Go）內部閘道 | 固定 `127.0.0.1` |
 | 8001 | OCR 服務 | 固定 `127.0.0.1` |
 | 8002 | 去識別化服務 | 固定 `127.0.0.1` |
 | 8004 | MLX OCR 服務（`paddleocr-vl`、`uzhi-ocr`） | 固定 `127.0.0.1` |
 | 8443 | 內部 HTTPS（Caddy），有設 `LAN_ADDRESS` 時 | `LAN_ADDRESS` |
-| 5432 | PostgreSQL | 依 PostgreSQL 設定 |
 | 每次啟動挑一個沒人用的 | WireGuard 通道的狀態，給 `scripts/wireguard_watch.py` 讀 | 固定 `127.0.0.1` |
 
 ## Keychain 項目
 
 | 名稱 | 誰建立 | 用途 |
 | :--- | :--- | :--- |
-| `LITELLM_MASTER_KEY` | `setup.sh` | 管理 API |
-| `LITELLM_SALT_KEY` | `setup.sh` | 加密資料庫裡的憑證；另外備份 |
+| `LITELLM_MASTER_KEY` | `setup.sh` | 閘道主金鑰（全模型權限，保留原 Keychain 名稱以相容既有部署） |
 | `DOCUMENTS_KEY` | `setup.sh` | 包住每份文件的金鑰，見[落地加密](security.md#文件-api-的落地加密) |
-| `LITELLM_UI_PASSWORD` | `setup.sh` | 初始帳號密碼 |
-| `LITELLM_DATABASE_URL` | `setup.sh` | 資料庫連線字串 |
-| `HF_TOKEN` | 你自己 | 只有下載權重時用 |
+| `HF_TOKEN` | 你自己 | 只有下載 gated 權重時用 |
 | `WIREGUARD_PRIVATE_KEY` | 你自己 | 這台 Mac 的 WireGuard 私鑰，只有用 WireGuard 時才有 |
 
 ## 檔案位置

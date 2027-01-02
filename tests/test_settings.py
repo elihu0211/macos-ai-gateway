@@ -9,9 +9,8 @@ import tempfile
 import unittest
 import unittest.mock
 from dataclasses import fields
-from typing import Any, cast, get_args
+from typing import get_args
 
-import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "lib"), str(ROOT / "services" / "ocr" / "src"), str(ROOT / "services" / "ocr")]
@@ -56,9 +55,9 @@ class Values(unittest.TestCase):
         self.assertEqual(load(Gateway, {"GATEWAY_PORT": ""}), load(Gateway, {}))
 
     def test_every_setting_that_cannot_be_used_is_named(self):
-        message = self.refused(Gateway, GATEWAY_PORT="99999", DISABLE_ENV_LOGIN="True", LOG_DIR="~/logs", BACKUP_KEEP="0",
+        message = self.refused(Gateway, GATEWAY_PORT="99999", TRUST_LOCAL_PROXY="True", LOG_DIR="~/logs", BACKUP_KEEP="0",
                                GATEWAY_URL="127.0.0.1:4000")
-        for name in ("GATEWAY_PORT", "DISABLE_ENV_LOGIN", "LOG_DIR", "BACKUP_KEEP", "GATEWAY_URL"):
+        for name in ("GATEWAY_PORT", "TRUST_LOCAL_PROXY", "LOG_DIR", "BACKUP_KEEP", "GATEWAY_URL"):
             self.assertIn(name, message)
         self.assertIn("OCR_QUEUE_FAST must be a whole number", self.refused(Ocr, OCR_QUEUE_FAST="many"))
         self.assertIn("REDACT_PDF_DPI must be 72 to 300", self.refused(Redact, REDACT_PDF_DPI="600"))
@@ -104,12 +103,10 @@ class Scripts(unittest.TestCase):
             self.write(self.checkout / "services" / name / "service.env", (ROOT / "services" / name / "service.env").read_text())
         self.home.mkdir()
         self.settings = self.home / "settings.env"
-        self.bin = self.checkout / "gateway/.venv/bin"  # env.sh 把它放在 PATH 最前面
-        self.stub("python", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
-        self.stub("security", "#!/bin/bash\necho postgresql://litellm:secret@127.0.0.1:5432/litellm\n")
-        # gateway/run.sh 在此讀取已安裝的 LiteLLM 是否會執行啟動 hook
-        self.proxy = self.checkout / "gateway/.venv/lib/python3.13/site-packages/litellm/proxy/proxy_server.py"
-        self.write(self.proxy, "LITELLM_WORKER_STARTUP_HOOKS\n")
+        self.bin = self.checkout / "var/bin"  # env.sh 把它放在 PATH 最前面
+        self.stub("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+        self.stub("security", "#!/bin/bash\necho sk-bf-test-master\n")
+        self.write(self.checkout / "var/bifrost-http", "#!/bin/bash\nsleep 10\n")
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +132,7 @@ class Scripts(unittest.TestCase):
         return dict(line.split("=", 1) for line in output.splitlines())
 
     def test_the_scripts_and_python_see_the_same(self):
-        for environ in ({}, {"OCR_PORT": "9001", "GATEWAY_PORT": "4100", "PGPORT": "", "LOG_DIR": "/a b/$c"}):
+        for environ in ({}, {"OCR_PORT": "9001", "GATEWAY_PORT": "4100", "LOG_DIR": "/a b/$c"}):
             self.assertEqual(self.seen_by_scripts(**environ), resolve({"HOME": str(self.home), **environ}))
 
     def test_settings_env_comes_before_the_environment(self):
@@ -147,95 +144,27 @@ class Scripts(unittest.TestCase):
         self.assertEqual(self.seen_by_scripts(GATEWAY_HOST="192.0.2.5")["GATEWAY_URL"], "http://192.0.2.5:4000")
         self.assertEqual(self.seen_by_scripts(GATEWAY_HOST="0.0.0.0")["GATEWAY_URL"], "http://127.0.0.1:4000")
 
-    def test_the_gateway_gets_the_ports_and_waits_as_long_as_a_job_may_run(self):
-        self.stub("litellm")
-        code, output, env = self.script("gateway/run.sh")
-        self.assertEqual(code, 0, output)
-        self.assertIn("--host 127.0.0.1 --port 4000 --num_workers 1", output)
-        self.assertEqual([env[name] for name in ("OCR_API_BASE", "REDACT_API_BASE", "OCR_DOCUMENTS_URL",
-                                                 "OCR_REQUEST_TIMEOUT", "REDACT_REQUEST_TIMEOUT", "UI_USERNAME")],
-                         ["http://127.0.0.1:8001/v1", "http://127.0.0.1:8002/v1", "http://127.0.0.1:8001/v1/documents",
-                          "600", "900", "admin"])
-        config = (ROOT / "gateway/config.yaml").read_text(encoding="utf-8")
-        for name in re.findall(r"os\.environ/(\w+)", config):
-            self.assertTrue(env.get(name), f"gateway/config.yaml reads {name}, which gateway/run.sh does not give")
-
-        _, output, env = self.script("gateway/run.sh", GATEWAY_PORT="4100", OCR_PORT="9001", REDACT_JOB_TIMEOUT="1800")
-        self.assertIn("--port 4100", output)
-        self.assertEqual((env["OCR_API_BASE"], env["REDACT_REQUEST_TIMEOUT"]), ("http://127.0.0.1:9001/v1", "1800"))
-
-    def gateway_config(self, **environ):
-        """啟動閘道所用的設定檔。"""
-        self.stub("litellm")
-        code, output, _ = self.script("gateway/run.sh", **environ)
-        self.assertEqual(code, 0, output)
-        found = re.search(r"--config (\S+)", output)
-        assert found, output
-        return cast("dict[str, Any]", yaml.safe_load((self.checkout / found[1]).read_text(encoding="utf-8")))
-
-    def test_a_new_key_gets_limits(self):
-        # 以數字型態：LiteLLM 把從環境讀到的值當文字傳遞，而資料庫會拒絕
-        given = self.gateway_config()["litellm_settings"]["default_key_generate_params"]
-        self.assertEqual(given, {"max_parallel_requests": 16, "rpm_limit": 600})
-        given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="4", KEY_RPM_LIMIT="0", TRUST_LOCAL_PROXY="true")
-        self.assertEqual(given["litellm_settings"]["default_key_generate_params"], {"max_parallel_requests": 4})
-        self.assertEqual(given["general_settings"]["trusted_proxy_ranges"], ["127.0.0.1/32"])
-        given = self.gateway_config(KEY_MAX_PARALLEL_REQUESTS="0", KEY_RPM_LIMIT="0")
-        self.assertFalse(given["litellm_settings"]["default_key_generate_params"])
-
-    def test_a_new_account_may_use_no_model(self):
-        given = self.gateway_config()["litellm_settings"]["default_internal_user_params"]
-        self.assertEqual(given, {"models": ["no-default-models"]})
-
-    def test_the_database_gets_no_error_texts(self):
-        kept_out = self.gateway_config()["general_settings"]["spend_logs_metadata_fields"]
-        self.assertEqual(kept_out, {"exclude": ["error_information"]})
-
-    def test_nothing_turns_on_the_recording_of_content(self):
-        self.stub("litellm")
-        self.settings.write_text("STORE_PROMPTS_IN_SPEND_LOGS=true\n")
-        code, output, env = self.script("gateway/run.sh", LITELLM_LOG="info")
-        self.assertEqual((code, env["STORE_PROMPTS_IN_SPEND_LOGS"], env["LITELLM_LOG"]), (0, "false", "info"), output)
-        for level in ("DEBUG", "debug", "verbose"):
-            code, output, _ = self.script("gateway/run.sh", LITELLM_LOG=level)
-            self.assertEqual(code, 1, output)
-            self.assertIn("LITELLM_LOG must be", output)
-            self.assertNotIn("--port", output)
-
-    def test_no_gateway_starts_that_would_give_away_its_services(self):
-        self.stub("litellm")
-        code, output, env = self.script("gateway/run.sh")
-        self.assertEqual((code, env["LITELLM_WORKER_STARTUP_HOOKS"], env["PYTHONPATH"]),
-                         (0, "hide_internals:install,record_caller:install,api_contract:install,documents_access:install,uploads_in_memory:install,uploads_route:install",
-                          f"{self.checkout / 'gateway'}:{self.checkout / 'lib'}"), output)
-        # 不讀該 hook 的 LiteLLM 會照常回應，所以不啟動它
-        self.write(self.proxy, "")
-        code, output, _ = self.script("gateway/run.sh")
-        self.assertEqual(code, 1, output)
-        self.assertIn("gateway/hide_internals.py needs", output)
-        self.assertNotIn("--port", output)
-
     def test_the_backup_keeps_as_many_as_asked(self):
-        self.stub("pg_dump", '#!/bin/bash\nwhile [ "$1" != -f ]; do shift; done\necho new >"$2"\n')
+        self.write(self.checkout / "var/bifrost/config.db", "dummy")
+        self.stub("sqlite3", "#!/bin/bash\nfile=${2#.backup \\'}\nfile=${file%\\'}\necho new >\"$file\"\n")
         for keep, expected, left in (("2", 0, [4]), ("none", 1, [1, 2, 3, 4])):
             backups = self.tmp / f"keep {keep}"
             for day in range(1, 5):
-                self.write(backups / f"litellm-2020010{day}-000000.dump", "old")
-                os.utime(backups / f"litellm-2020010{day}-000000.dump", (day, day))
+                self.write(backups / f"bifrost-2020010{day}-000000.sqlite", "old")
+                os.utime(backups / f"bifrost-2020010{day}-000000.sqlite", (day, day))
             code, output, _ = self.script("scripts/backup.sh", BACKUP_DIR=str(backups), BACKUP_KEEP=keep)
-            old = [day for day in range(1, 5) if (backups / f"litellm-2020010{day}-000000.dump").exists()]
+            old = [day for day in range(1, 5) if (backups / f"bifrost-2020010{day}-000000.sqlite").exists()]
             # 不論如何新備份都在；值無法使用時不刪除任何東西
             self.assertEqual((code, old, len(list(backups.iterdir()))), (expected, left, len(left) + 1), output)
 
     def test_nothing_starts_with_a_setting_that_cannot_be_used(self):
-        self.stub("litellm")
-        code, output, _ = self.script("gateway/run.sh", API_DOCS="yes")
+        self.stub("caddy")
+        code, output, _ = self.script("gateway/run.sh", TRUST_LOCAL_PROXY="yes")
         self.assertEqual(code, 1, output)
-        self.assertIn("API_DOCS must be true or false, not 'yes'", output)
-        self.assertNotIn("--port", output)
+        self.assertIn("TRUST_LOCAL_PROXY must be true or false, not 'yes'", output)
 
     def test_a_misspelt_name_in_settings_env_gets_a_hint(self):
-        self.settings.write_text("OCR_QUEU_FAST=1\nLITELLM_SALT_ROUNDS=1\nHTTPS_PROXY=http://x\n")
+        self.settings.write_text("OCR_QUEU_FAST=1\nHTTPS_PROXY=http://x\n")
         code, output = self.run_bash("-c", f'source "{self.checkout}/scripts/env.sh"; check_settings')
         self.assertEqual((code, output.count("warning:")), (0, 1), output)
         self.assertIn("did you mean OCR_QUEUE_FAST?", output)
@@ -245,19 +174,18 @@ class Lists(unittest.TestCase):
     """必須在多處說明的內容，各處說法一致。"""
 
     def test_the_gateway_offers_the_models_of_the_services(self):
+        import importlib.util
         import worker
         from documents.api import Model
 
-        listed = cast("dict[str, Any]", yaml.safe_load((ROOT / "gateway/config.yaml").read_text(encoding="utf-8")))["model_list"]
-        self.assertEqual({entry["model_name"] for entry in listed}, {*worker.MODELS, "redact", "paddleocr-vl", "uzhi-ocr"})
+        spec = importlib.util.spec_from_file_location("bifrost_render", ROOT / "gateway/bifrost/render.py")
+        assert spec and spec.loader
+        render = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render)
+        listed = [m for _, _, _, models in render.LOCAL_PROVIDERS for m in models]
+        self.assertEqual(set(listed), {*worker.MODELS, "redact", "paddleocr-vl", "uzhi-ocr"})
+        self.assertEqual(len(listed), len(set(listed)))
         self.assertEqual(set(get_args(Model)), set(worker.MODELS))
-
-    def test_a_model_has_one_entry(self):
-        # 同名的第二筆會讓閘道在兩者間分流，失敗的呼叫也可能打到服務兩次
-        listed = cast("dict[str, Any]", yaml.safe_load((ROOT / "gateway/config.yaml").read_text(encoding="utf-8")))["model_list"]
-        names = [entry["model_name"] for entry in listed]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertTrue(all(entry["litellm_params"]["model"] == f"openai/{entry['model_name']}" for entry in listed))
 
     def test_the_tunnel_publishes_the_calling_paths_only(self):
         tunnel = re.search(r"path: (\^.+)", (ROOT / "deploy/cloudflared.example.yml").read_text())

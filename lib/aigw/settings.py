@@ -95,19 +95,10 @@ class Gateway:
 
     gateway_host: str
     gateway_port: Port
-    gateway_engine: Annotated[str, OneOf(("LITELLM", "BIFROST"))]
     bifrost_internal_port: Port
     bifrost_keys_file: Path | None
     gateway_local_host: str
     gateway_url: Url
-    gateway_workers: Positive
-    gateway_max_requests: Positive
-    key_max_parallel_requests: Count
-    key_rpm_limit: Count
-    ui_username: str
-    litellm_log: Annotated[str, OneOf(("INFO", "WARNING", "ERROR", "CRITICAL"))]  # DEBUG 會把提示詞與結果寫進紀錄
-    api_docs: bool
-    disable_env_login: bool
     trust_local_proxy: bool
     require_ci: bool
     auto_update: bool
@@ -120,7 +111,6 @@ class Gateway:
     backup_dir: Path
     backup_keep: Positive
     log_max_mb: Positive
-    pgport: Port
 
 
 @dataclass(frozen=True)

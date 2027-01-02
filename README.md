@@ -7,7 +7,7 @@
 
 <p align="center">
   在 Apple Silicon Mac 上自架的 AI 閘道。<br>
-  一個 OpenAI 相容端點，後面接跑在自己機器上的模型，附金鑰、用量紀錄與管理介面。
+  一個 OpenAI 相容端點（Caddy＋Bifrost Go），後面接跑在自己機器上的 OCR、去識別化與 MLX VLM 服務。
 </p>
 
 <p align="center">
@@ -36,9 +36,9 @@
     <td width="33%" valign="top"><b>🚦 會排隊</b><br>有界佇列，滿了回 429；當掉或卡住的程序自動換掉。</td>
   </tr>
   <tr>
-    <td valign="top"><b>🔑 金鑰與用量</b><br>LiteLLM 的虛擬金鑰、預算與用量紀錄，存在 PostgreSQL。</td>
-    <td valign="top"><b>⚙️ macOS 原生</b><br>Homebrew、launchd、Keychain。用 Metal 與 Apple Vision，不用容器。</td>
-    <td valign="top"><b>🔁 安全更新</b><br>備份、套用、實際推論一次，失敗就退回。</td>
+    <td valign="top"><b>🔑 宣告式金鑰與隔離</b><br>Bifrost（Go）虛擬金鑰與模型白名單，主金鑰存 Keychain、租戶金鑰存 `0600` JSON、SQLite 儲存設定，免 PostgreSQL 且封鎖管理 API。</td>
+    <td valign="top"><b>⚙️ macOS 原生</b><br>Homebrew、launchd、Keychain。用 Metal、MLX 與 Apple Vision，不用容器。</td>
+    <td valign="top"><b>🔁 安全更新</b><br>備份 SQLite、套用、實際推論一次，失敗就退回。</td>
   </tr>
 </table>
 
@@ -54,7 +54,20 @@
 
 ## 🏗️ 架構
 
-<img src="docs/assets/architecture.zh-TW.png" alt="應用程式直接，或經由 Cloudflare Tunnel 或內部 HTTPS 呼叫 LiteLLM 閘道，閘道轉給只聽本機的 OCR、去識別化與 MLX OCR；OCR 服務用三個行程池分別跑快速引擎、雙讀與完整版，auto-ocr 的難頁再送 MLX OCR" width="100%">
+```mermaid
+flowchart LR
+  C["呼叫端<br/>OpenAI SDK / curl"] -->|"HTTPS / HTTP :4000"| ED["Caddy 邊緣分流 :4000<br/>封鎖 /api/* · 注入標頭"]
+  ED -->|"/v1/chat/completions<br/>/v1/models"| BF["Bifrost (Go) :4001<br/>虛擬金鑰 · 模型 ACL · CEL 路由<br/>disable_content_logging"]
+  ED -->|"/v1/documents/*<br/>含 tus 分段續傳"| OCR["OCR 服務 :8001<br/>fast / dual / full 池"]
+  BF -->|"local-ocr/*"| OCR
+  BF -->|"local-redact/*"| RED["去識別化服務 :8002<br/>PII / 視覺遮罩"]
+  BF -->|"local-mlx-ocr/*"| MLX["MLX OCR 服務 :8004<br/>PaddleOCR-VL-8bit · Uzhi-OCR"]
+  OCR -.->|"auto-ocr 難頁"| MLX
+  RED -.->|"OCR 辨識"| OCR
+  OCR -.->|"驗證金鑰與可用模型"| ED
+```
+
+完整元件說明、金鑰驗證與模型路由邏輯見[架構](docs/zh-TW/architecture.md)與[管理員手冊](docs/zh-TW/admin-manual.md)。
 
 ## 👀 範例
 
@@ -89,14 +102,14 @@ Weight 230 kg, checked
 需要裝有 [Homebrew](https://brew.sh/) 的 Apple Silicon Mac：
 
 ```bash
-brew install uv postgresql@18 node && brew services start postgresql@18
+brew install uv caddy
 ```
 
 ```bash
 git clone https://github.com/elihu0211/ai-gateway.git ~/macos-ai-gateway
 ```
 
-`setup.sh` 會下載全部模型，少一個就停下，所以先[取得兩個 SikaDeer 模型的授權](docs/zh-TW/deploy-server.md#5-取得模型授權)：
+`setup.sh` 會下載全部模型與 `bifrost-http`，少一個就停下，所以先[取得兩個 SikaDeer 模型的授權](docs/zh-TW/deploy-server.md#5-取得模型授權)：
 
 ```bash
 cd ~/macos-ai-gateway && scripts/setup.sh
@@ -106,7 +119,7 @@ cd ~/macos-ai-gateway && scripts/setup.sh
 cd ~/macos-ai-gateway && scripts/service.sh install
 ```
 
-接著到 <http://127.0.0.1:4000/ui> 登入。第一次請求照[快速上手](docs/zh-TW/getting-started.md)做；正式機器與讓其他電腦連入見[伺服器部署](docs/zh-TW/deploy-server.md)。
+主金鑰存放於 macOS Keychain（`LITELLM_MASTER_KEY`），租戶與應用金鑰透過 `BIFROST_KEYS_FILE` 管理（詳見[管理員手冊](docs/zh-TW/admin-manual.md)）。第一次請求照[快速上手](docs/zh-TW/getting-started.md)做；正式機器與讓其他電腦連入見[伺服器部署](docs/zh-TW/deploy-server.md)。
 
 ## 📚 文件
 

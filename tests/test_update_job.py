@@ -52,10 +52,11 @@ class UpdateJob(unittest.TestCase):
         self.write(self.root / "services/demo/service.env", "PORT=1\n")
         for name in ("config/defaults.env", "config/jobs.env", "lib/aigw/__init__.py", "lib/aigw/settings.py"):
             self.write(self.root / name, (ROOT / name).read_text())
-        # env.sh 把這個資料夾放在 PATH 最前面
-        for name, text in (("launchctl", LAUNCHCTL), ("curl", "#!/bin/bash\n"), ("litellm", "#!/bin/bash\n"),
-                           ("python", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
-            self.write(self.root / "gateway/.venv/bin" / name, text)
+        # env.sh 把 var/bin 放在 PATH 最前面
+        for name, text in (("launchctl", LAUNCHCTL), ("curl", "#!/bin/bash\n"),
+                           ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
+            self.write(self.root / "var/bin" / name, text)
+        self.write(self.root / "var/bifrost-http", "#!/bin/bash\n")
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)

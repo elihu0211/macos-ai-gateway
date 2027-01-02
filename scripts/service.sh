@@ -55,7 +55,6 @@ write_plist() {
   <key>Label</key><string>$PREFIX.$name</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>$ROOT/$script</string>$arguments</array>
   <key>EnvironmentVariables</key><dict>
-    <key>PGPORT</key><string>$PGPORT</string>
     <key>LOG_DIR</key><string>$LOG_DIR</string>
     <key>BACKUP_DIR</key><string>$BACKUP_DIR</string>
     <key>KEYCHAIN_PREFIX</key><string>${KEYCHAIN_PREFIX:-}</string>
@@ -103,11 +102,7 @@ install)
     die "launchd cannot read Documents, Desktop or Downloads (macOS privacy protection); move the project, for example to ~/macos-ai-gateway"
     ;;
   esac
-  if [ "${GATEWAY_ENGINE:-litellm}" = "bifrost" ]; then
-    [ -x "$ROOT/var/bifrost-http" ] || die "bifrost-http not installed, run gateway/bifrost/fetch.sh first"
-  else
-    [ -x "$ROOT/gateway/.venv/bin/litellm" ] || die "not installed, run scripts/setup.sh first"
-  fi
+  [ -x "$ROOT/var/bifrost-http" ] || die "bifrost-http not installed, run scripts/setup.sh first"
   check_settings
   keep=""
   # 持有鎖的 update.sh 會表明身分；前一版的不會，只能依名稱辨認

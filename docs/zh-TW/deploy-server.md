@@ -45,33 +45,13 @@ security unlock-keychain
 
 ## 4. 安裝工具
 
-先裝 [Homebrew](https://brew.sh/)，再裝相依並啟動 PostgreSQL：
+先裝 [Homebrew](https://brew.sh/)，再裝必要工具：
 
 ```bash
-brew install uv postgresql@18 node
+brew install uv caddy
 ```
 
-```bash
-brew services start postgresql@18
-```
-
-Homebrew 的 PostgreSQL 預設本機連線不驗密碼（`trust`）。其他人也能登入的機器請改為要密碼：替自己設密碼、存進 `~/.pgpass`，再把 `pg_hba.conf` 的 `trust` 改成 `scram-sha-256`。`setup.sh` 會讀 `~/.pgpass`。`healthcheck.sh` 會實際試一次不帶密碼能否連入，能連就提出警告。
-
-```bash
-export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
-```
-
-```bash
-psql -d postgres -c '\password'
-```
-
-```bash
-read -rs "PW?再輸入一次同樣的密碼: " && echo && printf '*:*:*:%s:%s\n' "$USER" "$PW" >> ~/.pgpass && chmod 600 ~/.pgpass; unset PW
-```
-
-```bash
-sed -i '' -E 's/trust$/scram-sha-256/' /opt/homebrew/var/postgresql@18/pg_hba.conf && brew services restart postgresql@18
-```
+閘道採用 Bifrost（Go）＋Caddy 邊緣分流，設定與金鑰以本機 SQLite（`var/bifrost/config.db`）、macOS Keychain 與 `0600` 的 `BIFROST_KEYS_FILE` 管理，無須安裝 PostgreSQL。
 
 ## 5. 取得模型授權
 

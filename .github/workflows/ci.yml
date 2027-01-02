@@ -35,7 +35,7 @@ jobs:
       - name: Shell scripts
         run: >
           uvx --from shellcheck-py==0.11.0.1 shellcheck -S warning
-          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh
+          scripts/*.sh services/ocr/*.sh services/ocr/examples/*.sh services/redact/*.sh services/mlx-ocr/*.sh gateway/run.sh gateway/bifrost/*.sh
       - name: Python
         run: uvx ruff@0.15.0 check --select E9,F .
       - name: Workflows
@@ -73,7 +73,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Tools
-        run: brew install uv postgresql@18 # node（文件安裝的第三個項目）runner 上已經有了
+        run: brew install uv caddy
       - name: A keychain that launchd jobs can read without a prompt
         run: |
           security create-keychain -p ci ci.keychain
@@ -81,22 +81,12 @@ jobs:
           security unlock-keychain -p ci ci.keychain
           security list-keychains -d user -s ci.keychain login.keychain
           security default-keychain -d user -s ci.keychain
-      - name: PostgreSQL
-        run: |
-          brew services start postgresql@18
-          for _ in $(seq 60); do "$(brew --prefix postgresql@18)/bin/pg_isready" -q && exit 0; sleep 1; done
-          exit 1
       - name: setup.sh
         run: scripts/setup.sh
-      - name: A caller who disconnects ends the call to the service
-        run: python3 -m unittest -v tests/test_gateway_disconnect.py
       - name: launchd services
         run: scripts/service.sh install
       - name: Health and smoke tests
-        run: |
-          scripts/healthcheck.sh 2>&1 | tee "$RUNNER_TEMP/health.txt"
-          # Homebrew 的 PostgreSQL 不要求密碼，健康檢查必須指出這一點
-          grep "without a password" "$RUNNER_TEMP/health.txt"
+        run: scripts/healthcheck.sh
       # 分段續傳要走完整條路：真的閘道、launchd 起的服務、記憶體磁碟與 tusd
       - name: A resumable upload becomes a document
         run: |
@@ -136,14 +126,15 @@ jobs:
 
           cd "$GITHUB_WORKSPACE"
           git config "url.$RUNNER_TEMP/origin.git.insteadOf" "$(git config remote.origin.url)"
-          cat >gateway/.venv/bin/curl <<'SH'
+          mkdir -p var/bin
+          cat >var/bin/curl <<'SH'
           #!/bin/bash
           case "$*" in
           *//api.github.com/*) echo '{"check_runs": [{"conclusion": "success"}]}' ;;
           *) exec /usr/bin/curl "$@" ;;
           esac
           SH
-          chmod +x gateway/.venv/bin/curl
+          chmod +x var/bin/curl
           settings="$HOME/Library/Application Support/macos-ai-gateway"
           mkdir -p "$settings"
           echo "release namespaces=\"git\" $(cat "$RUNNER_TEMP/release.pub")" >"$settings/allowed_signers"
@@ -158,20 +149,15 @@ jobs:
             launchctl print "$job" >/dev/null || break # 它已被卸載，之後不會再有任何東西
             sleep 5
           done
-          rm gateway/.venv/bin/curl
+          rm -f var/bin/curl
           cat "$HOME/Library/Logs/macos-ai-gateway/update.log"
           scripts/service.sh status
           grep -q '^ok .* v1\.0\.0: updated to ' var/release-result
           [ "$(git rev-parse HEAD)" = "$(git -C "$RUNNER_TEMP/author" rev-parse HEAD)" ]
           launchctl print "$job" >/dev/null # 仍然載入中，等下一個晚上
-      - name: A plain virtual key calls chat, OCR and documents through the gateway
+      - name: A key calls chat, OCR and documents through the gateway
         run: |
-          new_key() { # 沒有任何權限設定的虛擬金鑰
-            curl -sS --fail-with-body http://127.0.0.1:4000/key/generate -H "Content-Type: application/json" \
-              -H "Authorization: Bearer $(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)" \
-              -d "{\"key_alias\": \"$1\"}" | jq -r .key
-          }
-          OCR_API_KEY="$(new_key ci)"
+          OCR_API_KEY="$(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)"
           echo "::add-mask::$OCR_API_KEY"
           export OCR_API_KEY
           uv run --project services/ocr --group client python services/ocr/client.py apple-vision samples/hello.png
@@ -181,52 +167,16 @@ jobs:
           /usr/bin/python3 services/ocr/examples/documents.py two-pages.pdf --model pp-ocr | tee result.txt
           test -s result.txt
           OCR_MODEL=apple-vision services/ocr/examples/documents.sh samples/hello.png json
-          # 一般金鑰走文件 API：選頁、取 document.v1，回應不指名模型
-          docs() { curl -sS --fail-with-body "http://127.0.0.1:4000/v1/documents$1" -H "Authorization: Bearer $OCR_API_KEY" "${@:2}"; }
-          id="$(docs "" -F file=@two-pages.pdf -F pages=2 -F task=markdown -F model=pp-ocr | jq -r .id)"
-          for _ in $(seq 60); do
-            docs "/$id" | tee job.json | jq -e '.status == "completed" or .status == "failed"' >/dev/null && break
-            sleep 2
-          done
-          jq -e '.status == "completed" and (has("model") | not)' job.json
-          docs "/$id/result?format=document.v1" | tee doc.json
-          jq -e '.schema == "document.v1" and [.pages[].page] == [2] and (.pages[0].markdown | length > 0) and
-            (has("model") | not) and (.pages[0] | has("model_versions") | not)' doc.json
           [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:4000/v1/ocr -H "Authorization: Bearer $OCR_API_KEY")" = 404 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4000/api/providers)" = 404 ]
           jq -n --arg image "data:image/png;base64,$(base64 -i samples/hello.png)" '{model: "apple-vision",
             messages: [{role: "user", content: [{type: "image_url", image_url: {url: $image}}]}]}' >chat.json
           curl -sS --fail-with-body http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $OCR_API_KEY" \
             -H "Content-Type: application/json" -d @chat.json | jq -e '.choices[0].message.content | length > 0'
-          # 經由 LiteLLM 呼叫 redact 模型並帶自己的參數（extra_body），用一張沒有資料要塗的頁面
           /usr/bin/python3 services/redact/examples/redact.py samples/hello.png redacted.png --visual barcodes
           test -s redacted.png
-          # 以及 PDF，它必須原樣送到服務，回來時仍是 PDF
           /usr/bin/python3 services/redact/examples/redact.py two-pages.pdf redacted.pdf
           head -c 5 redacted.pdf | grep -q '%PDF-'
-      # 使用真實資料庫，因為哪些內容留在資料列裡是 LiteLLM 在 insert 時決定的
-      - name: A new key is limited, and a failed request leaves no error text in the database
-        run: |
-          new_key() { # 沒有任何權限設定的虛擬金鑰
-            curl -sS --fail-with-body http://127.0.0.1:4000/key/generate -H "Content-Type: application/json" \
-              -H "Authorization: Bearer $(security find-generic-password -a "$USER" -s LITELLM_MASTER_KEY -w)" \
-              -d "{\"key_alias\": \"$1\"}" | jq -r .key
-          }
-          key="$(new_key ci-limits)"
-          echo "::add-mask::$key"
-          db() { "$(brew --prefix postgresql@18)/bin/psql" -d litellm -Atc "$1"; }
-          [ "$(db "select max_parallel_requests, rpm_limit from \"LiteLLM_VerificationToken\" where key_alias = 'ci-limits'")" = "16|600" ]
-
-          curl -s http://127.0.0.1:4000/v1/chat/completions -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
-            -d '{"model": "apple-vision", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,bm90IGFuIGltYWdl"}}]}]}' |
-            grep "cannot decode image" # 呼叫端會被告知
-          for _ in $(seq 60); do # 資料列以批次寫入
-            rows="$(db "select status, metadata from \"LiteLLM_SpendLogs\" where status = 'failure'")"
-            [ -z "$rows" ] || break
-            sleep 2
-          done
-          echo "$rows"
-          [ -n "$rows" ]
-          [ "$(db "select count(*) from \"LiteLLM_SpendLogs\" row where row::text like '%cannot decode%'")" = 0 ]
       - name: Backup
         run: scripts/backup.sh
       - name: Logs

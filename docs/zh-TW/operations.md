@@ -333,22 +333,14 @@ launchctl kickstart gui/$(id -u)/local.macos-ai-gateway.registry
 
 ## 還原資料庫
 
-會刪掉目前的資料庫。現況還可能要用時，先跑一次 `scripts/backup.sh`。
-
-```bash
-export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
-```
+會覆寫目前的 Bifrost SQLite 資料庫。現況還可能要用時，先跑一次 `scripts/backup.sh`。
 
 ```bash
 scripts/service.sh uninstall
 ```
 
 ```bash
-dropdb --if-exists litellm && scripts/setup.sh
-```
-
-```bash
-pg_restore --no-owner --role=litellm -d litellm "備份檔路徑"
+mkdir -p ~/macos-ai-gateway/var/bifrost && cp "備份檔路徑" ~/macos-ai-gateway/var/bifrost/config.db && chmod 600 ~/macos-ai-gateway/var/bifrost/config.db
 ```
 
 ```bash
@@ -357,15 +349,9 @@ scripts/service.sh install
 
 ## 換一台機器
 
-1. 新機器照[伺服器部署](deploy-server.md)做到第 4 步，並 clone 專案。
-2. 放回原本的 salt key（否則 `setup.sh` 產生新的，舊憑證解不開）：
-
-```bash
-read -rs "KEY?LITELLM_SALT_KEY: " && echo && printf 'add-generic-password -a "%s" -s LITELLM_SALT_KEY -U -w "%s"\n' "$USER" "$KEY" | security -i; unset KEY
-```
-
-3. 複製舊機器的備份檔、`models/` 與 `settings.env`，再執行 `scripts/setup.sh`；有 `models/` 就不用重新下載。
-4. 照[還原資料庫](#還原資料庫)匯入。虛擬金鑰、使用者與用量隨資料庫帶過去；`admin` 密碼是新機器產生的。
+1. 新機器照[伺服器部署](deploy-server.md)做到第 4 步（`brew install uv caddy`），並 clone 專案。
+2. 複製舊機器的 `models/`、`settings.env` 與 `bifrost-keys.json`（權限 `0600`），再執行 `scripts/setup.sh`；有 `models/` 就不用重新下載。
+3. 若需沿用原本主金鑰，將舊機器的 `LITELLM_MASTER_KEY` 寫入新機器 Keychain，執行 `scripts/service.sh install` 即可由 `render.py` 自動重建 `var/bifrost/config.json`。
 
 有用 Cloudflare Tunnel 時，主機名與 Tunnel 都可以沿用，呼叫端不用改：
 
@@ -389,15 +375,15 @@ cloudflared service uninstall
 
 | 嚴重程度 | 期限 |
 | :--- | :--- |
-| 已被利用；或公開入口（LiteLLM、`cloudflared`）的重大、高風險漏洞 | 3 天。修不了就先關掉公開入口 |
+| 已被利用；或公開入口（Bifrost、Caddy、`cloudflared`）的重大、高風險漏洞 | 3 天。修不了就先關掉公開入口 |
 | 其他重大、高風險漏洞 | 14 天 |
 | 其餘更新 | 每月一次的維護時段 |
 
-| 元件 | 看哪裡 | 另有的限制（查證於 2026-12） | 在伺服器更新 |
+| 元件 | 看哪裡 | 另有的限制 | 在伺服器更新 |
 | :--- | :--- | :--- | :--- |
-| LiteLLM 與 Python 相依 | [安全公告](https://github.com/BerriAI/litellm/security/advisories)、Dependabot | [1.120 LTS](https://docs.litellm.ai/docs/enterprise/version_support) 預計 2027-01-26 前後推出，屆時改跟 LTS 線 | 開發端[升級](development.md#升級-litellm)後 `scripts/update.sh --release` |
+| Bifrost（Go 閘道） | [發布頁](https://github.com/maximhq/bifrost/releases) | 版本鎖定於 `gateway/bifrost/fetch.sh` | 更新 `BIFROST_VERSION` 後執行 `gateway/bifrost/fetch.sh` 並 `scripts/service.sh restart` |
+| Caddy | [發布頁](https://github.com/caddyserver/caddy/releases) | | `brew upgrade caddy`，再 `scripts/service.sh restart` |
 | `cloudflared` | [發布頁](https://github.com/cloudflare/cloudflared/releases) | 只[支援](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)最新版一年內的版本 | `brew upgrade cloudflared`，再 `launchctl kickstart -k gui/$(id -u)/com.cloudflare.cloudflared` |
-| PostgreSQL | [版本政策](https://www.postgresql.org/support/versioning/) | 第 18 版支援到 2030-11-14 | `brew upgrade postgresql@18`，再 `brew services restart postgresql@18` |
 | macOS | [Apple 安全性發布](https://support.apple.com/100100) | | `softwareupdate -l`、`sudo softwareupdate -i -a -R`（會重開機，要有人能解鎖登入） |
 
 ## 移除

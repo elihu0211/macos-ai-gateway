@@ -172,47 +172,31 @@ openssl s_client -connect ai.example.com:443 -servername ai.example.com </dev/nu
 **主金鑰、salt key、文件主金鑰、管理密碼與資料庫連線都在登入 Keychain，不用 `.env`。但能用服務帳號登入的人，可以直接匯出。** Keychain 防的是檔案被拿走，不防同一個帳號的人。
 
 - **要防維運人員，靠帳號隔離：** 服務用專用的 macOS 帳號執行，維運人員不拿它的密碼，也沒有 `sudo`。管理工作改用個人的管理帳號，見[改用個人管理員帳號](operations.md#改用個人管理員帳號)。專用帳號的完整流程未實測。
-- **Secure Enclave 放不進主金鑰。** 它只保管自己產生的 P-256 金鑰。LiteLLM 也需要明文的金鑰才能運作。
+- **Secure Enclave 放不進主金鑰。** 它只保管自己產生的 P-256 金鑰。主金鑰存於登入 Keychain（`LITELLM_MASTER_KEY`），租戶／應用金鑰存於 `0600` 權限的 `BIFROST_KEYS_FILE`，啟動時寫入 `0600` 的 `var/bifrost/config.json`。
 - **文件的主金鑰是 `DOCUMENTS_KEY`**，一樣能被服務帳號匯出。對外入口要保護的是 `~/.cloudflared/` 的[兩份憑證](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/local-management/tunnel-permissions/)：`cert.pem` 能管理帳號裡所有 Tunnel，建好就刪；`<UUID>.json` 能執行這個 Tunnel，拿到的人可以另開一個連線端，接走一部分請求（推論，未實測）。
 - **WireGuard 的私鑰也在登入 Keychain**（`WIREGUARD_PRIVATE_KEY`），啟動時經環境變數交給 wireproxy，不寫進設定檔。拿到它的人可以向對端冒充這台 Mac，收到對端送來的檔案與金鑰；外洩時[換一把](deploy-server.md#使用時要知道)，並請對端換掉公鑰。
-- **要讓 PostgreSQL 驗密碼。** Homebrew 的預設不驗，同一台 Mac 上的其他帳號可以直接讀寫資料庫。`healthcheck.sh` 發現時會警告，改法見[部署第 4 步](deploy-server.md#4-安裝工具)。
 
-### 8. LiteLLM 會不會記下檔案或辨識結果
+### 8. 閘道（Bifrost + Caddy）會不會記下檔案或辨識結果
 
-**正常的請求不會：影像、提示與辨識結果不寫入資料庫，也不寫入日誌。** 用帶記號的假資料實測過；測試時攔截的是寫入資料庫的最後一步，沒有接真的資料庫。
+**不會。** `gateway/bifrost/render.py` 強制對全域（`client.disable_content_logging: true`）與每一把虛擬金鑰（`disable_content_logging: true`）關閉內文記錄；實測送入 base64 影像與含個資文字並掃描 `var/bifrost/` 全部 SQLite 與日誌檔，結果均為零殘留。
 
-會留下的是用量紀錄，保存 90 天：時間、模型、金鑰代號、來源 IP、狀態，以及呼叫端自己填的 `user` 與標籤。所以不要在那些欄位放姓名或案號。
-
-來源 IP 是連到閘道的位址，請求內文裡寫的不採用。`/v1/responses` 這類路由的來源位址由 `gateway/record_caller.py` 補上。查外洩時要看請求從哪裡進來：
-
-- **經 Cloudflare Tunnel：** 記到的是 Cloudflare 看到的呼叫端位址，呼叫端自己加的 `X-Forwarded-For` 不會取代它。
-- **經 WireGuard 或 SSH tunnel：** 記到 `127.0.0.1`；對端也可以用 `X-Forwarded-For` 自己填一個，所以不能當證據。
-
-LiteLLM 有兩個環境變數會讓內容開始被記錄，所以 `settings.env` 打不開它們：閘道一律以 `STORE_PROMPTS_IN_SPEND_LOGS=false` 啟動，設了 `LITELLM_LOG=DEBUG` 則不啟動。
-
-剩下的缺口：
-
-- **閘道日誌裡有後端錯誤訊息的原文。** 資料庫只留失敗的狀態（這項改動之前的紀錄，文字會留到過期為止）。目前服務回的都是固定句型，不引用頁面文字；服務遇到意外錯誤時也只記類型。
-- **管理員仍能替團隊設定外部紀錄服務，並關掉該團隊的內容遮罩。** API 會接受；內容是否真的會送出，沒有實測。管理員不能從介面加模型，模型只從 `gateway/config.yaml` 載入。管理權限要限縮；沒有管理操作的稽核紀錄。
-
-日誌遮罩不能當成防線：LiteLLM 內建的過濾只認得金鑰的樣式，不認得姓名或身分證字號。所以做法是不寫，不是寫了再遮。
+- `/v1/documents/*`（含 tus 分段續傳）由 Caddy 直接串流至 OCR 服務，不經過 JSON 解析、不落閘道暫存檔。
+- `services/mlx-ocr` 以記憶體 `PIL.Image` 推論、`services/ocr` 以 `--stdin` 傳送影像給 Vision helper，皆不寫 `/tmp` 明文暫存檔。
 
 ### 9. 推論層與外部網路怎麼隔開
 
 | 元件 | 監聽位址 | 說明 |
 | :--- | :--- | :--- |
-| OCR、去識別化服務 | `127.0.0.1` | 寫死，不能用設定改 |
-| LiteLLM | 預設 `127.0.0.1` | `GATEWAY_HOST` 可以打開，但那是明文 HTTP，只適合測試 |
-| `cloudflared` | 不開對內的埠；本機有一個指標埠 | 往外連到 Cloudflare，只轉呼叫路徑，管理介面不公開 |
-| `caddy`（內部 HTTPS） | `LAN_ADDRESS` 的 8443 埠 | 只收 TLS 1.3，只轉呼叫路徑，只接受 `LAN_ALLOW` 的來源，可再要求用戶端憑證；管理 API 關閉。CA 私鑰在服務帳號的資料夾，拿到它的人能對信任該根憑證的電腦冒充伺服器 |
-| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000，不在這台 Mac 的網路介面上；往外連用一個隨機的 UDP 埠；本機有一個狀態埠 | 只有交換過公鑰的對端連得到；它轉的是整個連線，不分路徑。這台 Mac 上的任何程式都能從狀態埠看到對端的公鑰、位址與流量，看不到私鑰 |
+| OCR、去識別化、MLX OCR 服務 | `127.0.0.1` | 寫死，不能用設定改 |
+| Bifrost（Go 內部閘道） | `127.0.0.1:4001` | 僅收本機 Caddy 轉送，無管理帳號時 `/api/*` 預設回 `403` |
+| Caddy（閘道邊緣分流） | `GATEWAY_HOST:4000` | 只放行 `/v1/chat/completions`、`/v1/models`、`/v1/documents/*` 與 `/health/{liveliness,readiness}`；`/api/*` 與其餘路徑一律回 `404` 並移除 `Server` 標頭 |
+| `cloudflared` | 不開對內的埠；本機有一個指標埠 | 往外連到 Cloudflare，只轉呼叫路徑 |
+| `caddy`（內部 HTTPS） | `LAN_ADDRESS` 的 8443 埠 | 只收 TLS 1.3，只轉呼叫路徑，只接受 `LAN_ALLOW` 的來源，可再要求用戶端憑證；管理 API 關閉 |
+| `wireproxy`（WireGuard） | VPN 位址的 TCP 4000 | 只有交換過公鑰的對端連得到；因 Caddy 端已封鎖 `/api/*`，對端也無法操作管理端點 |
 
-- **對外入口沒有限流。** Cloudflare Free 只有[一條速率限制規則，而且只能依 IP 計數](https://developers.cloudflare.com/waf/rate-limiting-rules/)，部署步驟沒有設定它。改由 LiteLLM 限制每把金鑰：新金鑰預設同時 16 件、每分鐘 600 件，可以[另外指定](deploy-server.md#8-發金鑰)。在這個預設之前建的金鑰沒有上限，要自己補設。文件上傳不受閘道的速率限制，只有件數上限。
-- **WireGuard 的對端連得到管理介面與管理 API。** 它不像 Cloudflare Tunnel 能只放行呼叫路徑，只剩登入與金鑰擋著。在對端用防火牆或網路政策限制誰能連，並且不要把主金鑰交給對端。
+- **僅本機無金鑰 provider**：`var/bifrost/config.json` 僅宣告 `local-ocr`、`local-redact`、`local-mlx-ocr` 三個 `127.0.0.1` provider，不存在任何外部雲端模型，也沒有 Admin UI 可動態新增外部模型。
 - **綁 `127.0.0.1` 不分帳號。** 同一台 Mac 上的任何程式都能不帶金鑰使用推論服務，但看不到別人的文件工作。
 - **服務主動連出去的只有 [webhook](documents-api.md#webhook)。** 只送到管理員用 `scripts/webhook.sh` 登記的 `https://` 網址，請求裡指定不了；不跟轉址、不走系統 proxy。內容是工作編號、狀態、頁數與呼叫端自己給的 `metadata`，沒有檔名與辨識文字。簽章密鑰在文件資料夾的 `webhooks.json`，只有服務帳號讀得到，不進 Time Machine。
-- **閘道不向一般呼叫端透露內部位址與版本。** LiteLLM 會在回應標頭附 `x-litellm-model-api-base`（服務的本機位址與埠）與 `x-litellm-version`；有些錯誤訊息，以及模型清單（`/model/info`）、健康檢查（`/health`）、用量紀錄（`/spend/logs`）也寫出服務或資料庫的位址，後三者一般金鑰就能讀。`gateway/hide_internals.py` 在閘道裡處理非管理者收到的回應：拿掉這兩個標頭；這三種清單裡的本機位址改成 `hidden`，其他欄位照舊；其他路徑的 5xx 內文提到本機位址時，整段換成固定訊息，原文仍在閘道日誌。所以經 Cloudflare Tunnel、WireGuard 或在本機呼叫都一樣，狀態碼、`x-litellm-call-id` 與速率限制標頭照舊。其他成功的回應不動，因為呼叫端自己的內容可能本來就寫了這類位址。**管理者不受影響：** 主金鑰與管理介面看到原樣，方便維運與除錯；唯一例外是上傳的 `POST /v1/documents`，LiteLLM 在這裡不驗金鑰（`auth: false`），認不出管理者。LiteLLM 內建的 `include_litellm_headers: false` 會把 `x-litellm-*` 整批拿掉，也不管內文，所以不用它。
-- **只有管理者能跑閘道的 `/health`。** 它向每個模型送真實請求，金鑰的速率限制管不到，而 LiteLLM 原本讓任何金鑰呼叫。`gateway/hide_internals.py` 讓一般金鑰在送出任何請求前就得到 `403`；主金鑰、管理者與唯讀管理者照常使用。要知道閘道活著用 `/health/liveliness`，要看資料庫狀態用 `/health/readiness`，兩者都不呼叫模型。LiteLLM 限制路徑的設定 `admin_only_routes` 是企業版功能，`background_health_checks` 則會讓閘道定時自己呼叫每個模型，所以兩者都不用。
 
 ## 記憶體、引擎與惡意檔案
 

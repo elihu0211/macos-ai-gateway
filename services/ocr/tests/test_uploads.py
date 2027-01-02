@@ -1,12 +1,12 @@
-"""分段續傳，整條路徑：閘道的轉送（gateway/uploads_route.py）、服務、真的 tusd。
+"""分段續傳，整條路徑：閘道轉送（Caddy 邊緣分流契約）、服務、真的 tusd。
 
 需要 var/tusd/tusd（services/ocr/tusd.sh），沒有時略過。
 """
 import asyncio
 import base64
 import pathlib
+import re
 import socket
-import sys
 import tempfile
 import unittest
 import urllib.parse
@@ -14,18 +14,48 @@ import urllib.parse
 import test_documents_api as harness
 
 ROOT = harness.ROOT
-sys.path.append(str(ROOT / "gateway"))
 
 import httpx  # noqa: E402
 from starlette.applications import Starlette  # noqa: E402
+from starlette.requests import ClientDisconnect, Request  # noqa: E402
+from starlette.responses import JSONResponse, Response  # noqa: E402
 from starlette.routing import Route  # noqa: E402
 
-import uploads_route  # noqa: E402
 import worker  # noqa: E402
+from aigw import errors  # noqa: E402
 from documents import uploads  # noqa: E402
 
 TUSD = ROOT / "var" / "tusd" / "tusd"
 PATH = "/v1/documents/uploads"
+METHODS = ["OPTIONS", "POST", "HEAD", "PATCH", "DELETE"]
+HOP = {"connection", "keep-alive", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding",
+       "upgrade", "host"}
+
+
+def _proxy_route(target: str, client: httpx.AsyncClient):
+    """模擬 Caddy 將 /v1/documents/uploads/* 原樣串流給 OCR 服務並補上 X-Gateway-Route。"""
+    async def forward(request: Request) -> Response:
+        upload_id = request.path_params.get("upload_id")
+        if upload_id is not None and not re.fullmatch(r"[0-9a-f]+", upload_id):
+            said, sent = errors.answer(404, "no such upload")
+            return JSONResponse(said, 404, sent)
+        headers = [(name, value) for name, value in request.headers.items()
+                   if name not in HOP and name != "x-gateway-route"]
+        headers.append(("x-gateway-route", "documents"))
+        body = request.stream() if request.method in ("POST", "PATCH") else None
+        url = target + request.url.path[len("/v1/documents"):]
+        try:
+            reply = await client.request(request.method, url, headers=headers, content=body)
+        except ClientDisconnect:
+            return Response(status_code=499)
+        except httpx.HTTPError:
+            said, sent = errors.answer(503, "the service cannot be reached, retry later")
+            return JSONResponse(said, 503, sent)
+        kept = {name: value for name, value in reply.headers.items()
+                if name not in HOP and name not in ("content-length", "server", "date")}
+        return Response(reply.content, reply.status_code, kept)
+
+    return forward
 
 
 def metadata(**fields: str) -> str:
@@ -45,8 +75,8 @@ class Resumable(harness.Served):
         self.addCleanup(setattr, worker.app.state, "uploads", None)
         client = httpx.AsyncClient(trust_env=False)
         self.addAsyncCleanup(client.aclose)
-        forward = uploads_route.route(self.base + "/v1/documents", client)
-        front = Starlette(routes=[Route(path, forward, methods=uploads_route.METHODS)
+        forward = _proxy_route(self.base + "/v1/documents", client)
+        front = Starlette(routes=[Route(path, forward, methods=METHODS)
                                   for path in (PATH, PATH + "/{upload_id}")])
         self.front = await self.serve(front)
 
